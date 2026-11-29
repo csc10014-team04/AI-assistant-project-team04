@@ -17,6 +17,7 @@ from kivymd.uix.label import MDLabel
 from kivymd.uix.textfield import MDTextField, MDTextFieldHintText
 from kivymd.uix.menu import MDDropdownMenu
 from kivymd.uix.filemanager import MDFileManager
+from kivymd.uix.progressindicator import MDCircularProgressIndicator
 from kivymd.uix.selectioncontrol import MDCheckbox
 from kivymd.app import MDApp
 
@@ -1083,6 +1084,17 @@ class ImportStep1Modal(ModalView):
         self.lbl_file.bind(width=lambda inst, val: setattr(inst, 'text_size', (val, None)))
         self.middle_card.add_widget(self.lbl_file)
 
+        # Vòng xoay loading hiển thị khi đang tải lên và phân tích tệp
+        self.loading_spinner = MDCircularProgressIndicator(
+            size_hint=(None, None),
+            size=(dp(36), 0),
+            pos_hint={"center_x": 0.5},
+            color=[0, 51/255, 204/255, 1],
+            opacity=0,
+            active=False,
+        )
+        self.middle_card.add_widget(self.loading_spinner)
+
         # Nút nhấn mở File Manager
         btn_select = MDButton(
             MDButtonText(text="CHOOSE FILE FROM DEVICE"),
@@ -1124,10 +1136,11 @@ class ImportStep1Modal(ModalView):
         self.add_widget(layout)
 
         # Cấu hình File Manager hỗ trợ cả CSV/TXT và ảnh PNG/JPEG/JPG
+        # Tắt preview=True để tránh lỗi FitImage phóng to tràn khung trên màn hình PC toàn màn hình
         self.file_manager = MDFileManager(
             exit_manager=self.exit_manager,
             select_path=self.select_path,
-            preview=True,
+            preview=False,
         )
         self.file_manager.ext = [
             ".csv", ".txt", ".md", ".pdf", ".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tiff", ".tif",
@@ -1193,6 +1206,13 @@ class ImportStep1Modal(ModalView):
     def exit_manager(self, *args):
         self.file_manager.close()
 
+    def _set_loading(self, is_loading):
+        """Bật/tắt vòng xoay loading khi tải và phân tích file."""
+        if hasattr(self, "loading_spinner"):
+            self.loading_spinner.active = is_loading
+            self.loading_spinner.opacity = 1 if is_loading else 0
+            self.loading_spinner.height = dp(36) if is_loading else 0
+
     def analyze_data(self, instance):
         if not self.selected_path or not os.path.isfile(self.selected_path):
             self.lbl_file.text = "Error: File does not exist or none selected!"
@@ -1203,6 +1223,7 @@ class ImportStep1Modal(ModalView):
         self.lbl_file.theme_text_color = "Hint"
         self.btn_analyze.disabled = True
         self.btn_analyze_text.text = "ANALYZING..."
+        self._set_loading(True)
 
         api.upload_timetable_file(
             file_path=self.selected_path,
@@ -1212,6 +1233,7 @@ class ImportStep1Modal(ModalView):
         )
         
     def on_parse_success(self, req, result):
+        self._set_loading(False)
         self.btn_analyze.disabled = False
         self.btn_analyze_text.text = "ANALYZE"
         try:
@@ -1222,6 +1244,7 @@ class ImportStep1Modal(ModalView):
             self.lbl_file.theme_text_color = "Error"
 
     def on_parse_failure(self, req, res):
+        self._set_loading(False)
         self.btn_analyze.disabled = False
         self.btn_analyze_text.text = "ANALYZE"
         error_msg = "Cannot parse file"
@@ -1246,6 +1269,7 @@ class ImportStep1Modal(ModalView):
         self.lbl_file.theme_text_color = "Error"
 
     def on_parse_error(self, req, err):
+        self._set_loading(False)
         self.btn_analyze.disabled = False
         self.btn_analyze_text.text = "ANALYZE"
         self.lbl_file.text = f"Error: {err}"
@@ -1414,14 +1438,14 @@ class EditImportRowModal(ModalView):
 class ImportStep2Modal(ModalView):
     def __init__(self, preview_data, **kwargs):
         super().__init__(**kwargs)
-        self.size_hint = (0.95, 0.9)
+        self.size_hint = (0.95, 0.92)
         self.auto_dismiss = False
         self.preview_data = preview_data or {}
 
         layout = MDBoxLayout(
             orientation='vertical',
-            padding=dp(15),
-            spacing=dp(10),
+            padding=dp(12),
+            spacing=dp(6),
             md_bg_color=[1, 1, 1, 1],
             radius=[dp(12)]
         )
@@ -1431,7 +1455,7 @@ class ImportStep2Modal(ModalView):
                 font_style="Title",
                 bold=True,
                 size_hint_y=None,
-                height=dp(35),
+                height=dp(28),
             )
         )
 
@@ -1463,25 +1487,35 @@ class ImportStep2Modal(ModalView):
             for row in self.invalid_rows
         )
         if needs_dates:
+            # Sắp xếp 2 ô ngày thành 1 hàng (50% - 50%) và nút APPLY ALL ở dưới để tiêu đề không bị tràn khung
             batch_box = MDBoxLayout(
-                orientation='horizontal',
-                spacing=dp(6),
+                orientation='vertical',
+                spacing=dp(4),
                 size_hint_y=None,
-                height=dp(64),
+                adaptive_height=True,
                 padding=[dp(8), dp(6), dp(8), dp(6)],
                 md_bg_color=[0.94, 0.96, 1.0, 1.0],
                 radius=[dp(8)],
             )
+            dates_row = MDBoxLayout(
+                orientation='horizontal',
+                spacing=dp(8),
+                size_hint_y=None,
+                height=dp(44),
+            )
             self.tf_batch_first = MDTextField(
-                MDTextFieldHintText(text="Term First (DD/MM/YYYY)"),
+                MDTextFieldHintText(text="First (DD/MM/YYYY)"),
                 mode="outlined",
-                size_hint_x=0.36,
+                size_hint_x=0.5,
             )
             self.tf_batch_last = MDTextField(
-                MDTextFieldHintText(text="Term Last (DD/MM/YYYY)"),
+                MDTextFieldHintText(text="Last (DD/MM/YYYY)"),
                 mode="outlined",
-                size_hint_x=0.36,
+                size_hint_x=0.5,
             )
+            dates_row.add_widget(self.tf_batch_first)
+            dates_row.add_widget(self.tf_batch_last)
+
             btn_apply_dates = Button(
                 text="APPLY ALL",
                 font_size=dp(12),
@@ -1489,17 +1523,16 @@ class ImportStep2Modal(ModalView):
                 background_normal='',
                 background_color=[0, 51 / 255, 204 / 255, 1],
                 color=[1, 1, 1, 1],
-                size_hint=(0.28, None),
-                height=dp(44),
-                pos_hint={'center_y': 0.5},
+                size_hint=(1, None),
+                height=dp(32),
                 on_release=self._apply_batch_dates,
             )
-            batch_box.add_widget(self.tf_batch_first)
-            batch_box.add_widget(self.tf_batch_last)
+            batch_box.add_widget(dates_row)
             batch_box.add_widget(btn_apply_dates)
             layout.add_widget(batch_box)
 
-        scroll = ScrollView()
+        # Để size_hint=(1, 1) không ép min_y để ScrollView tự mở rộng xuống dưới lấp đầy khoảng trống còn lại
+        scroll = ScrollView(size_hint=(1, 1))
         self.list_layout = MDBoxLayout(orientation='vertical', spacing=dp(10), adaptive_height=True)
 
         # Render Thẻ Xanh (Hợp lệ) bằng MDBoxLayout (tránh FBO ripple crash)
@@ -1620,32 +1653,32 @@ class ImportStep2Modal(ModalView):
             orientation='horizontal',
             size_hint_y=None,
             adaptive_height=True,
-            spacing=dp(8),
-            padding=[dp(6), dp(6), dp(6), dp(6)],
+            spacing=dp(6),
+            padding=[dp(6), dp(4), dp(6), dp(4)],
             md_bg_color=[0.95, 0.95, 0.98, 1],
             radius=[dp(8)],
         )
         self.chk_replace = MDCheckbox(
             active=False,
             size_hint=(None, None),
-            size=(dp(36), dp(36)),
+            size=(dp(32), dp(32)),
             pos_hint={'center_y': 0.5},
             color_active=[0, 51/255, 204/255, 1],
         )
         self.chk_replace.bind(active=lambda *_: self._refresh_summary_and_button())
-        desc_box = MDBoxLayout(orientation='vertical', size_hint_x=1, adaptive_height=True, spacing=dp(2))
+        desc_box = MDBoxLayout(orientation='vertical', size_hint_x=1, adaptive_height=True, spacing=dp(1))
         lbl_replace_title = MDLabel(
             text="Replace all previously imported schedules",
             bold=True,
             font_style="Body",
-            role="medium",
+            role="small",
             theme_text_color="Primary",
             size_hint_y=None,
             adaptive_height=True,
         )
         lbl_replace_title.bind(width=lambda inst, val: setattr(inst, "text_size", (val, None)))
         lbl_replace_desc = MDLabel(
-            text="When checked: Clears previously imported schedules not in this file. Manual & AI events are untouched.",
+            text="Clears old imported schedules only (Manual & AI events untouched).",
             font_style="Label",
             role="small",
             theme_text_color="Hint",
@@ -1663,13 +1696,15 @@ class ImportStep2Modal(ModalView):
         self.lbl_status = MDLabel(
             text="",
             theme_text_color="Error",
-            adaptive_height=True,
             size_hint_y=None,
+            height=0,
+            opacity=0,
         )
         self.lbl_status.bind(width=lambda inst, val: setattr(inst, 'text_size', (val, None)))
+        self.lbl_status.bind(text=self._sync_status_height)
         layout.add_widget(self.lbl_status)
 
-        btn_box = MDBoxLayout(orientation='horizontal', spacing=dp(10), size_hint_y=None, height=dp(50))
+        btn_box = MDBoxLayout(orientation='horizontal', spacing=dp(10), size_hint_y=None, height=dp(44))
         self.btn_next = MDButton(
             MDButtonText(text="CHECK CONFLICTS", text_color=[1, 1, 1, 1]),
             style="filled",
@@ -1688,12 +1723,12 @@ class ImportStep2Modal(ModalView):
         def _sync_btn_box_layout(inst, width):
             if width < dp(340):
                 inst.orientation = 'vertical'
-                inst.height = dp(104)
+                inst.height = dp(96)
                 self.btn_next.size_hint_x = 1
                 btn_cancel.size_hint_x = 1
             else:
                 inst.orientation = 'horizontal'
-                inst.height = dp(50)
+                inst.height = dp(44)
                 self.btn_next.size_hint_x = 0.65
                 btn_cancel.size_hint_x = 0.35
 
@@ -1703,6 +1738,16 @@ class ImportStep2Modal(ModalView):
         layout.add_widget(btn_box)
         self.add_widget(layout)
         self._refresh_summary_and_button()
+
+    def _sync_status_height(self, instance, value):
+        """Thu gọn chiều cao lbl_status về 0 khi không có thông báo để nhường không gian cho ScrollView."""
+        if not value:
+            instance.height = 0
+            instance.opacity = 0
+        else:
+            instance.texture_update()
+            instance.height = max(dp(20), instance.texture_size[1])
+            instance.opacity = 1
 
     def _unresolved_count(self):
         return sum(

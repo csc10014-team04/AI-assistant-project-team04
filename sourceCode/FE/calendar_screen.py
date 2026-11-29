@@ -1047,7 +1047,9 @@ class CalendarHomeScreen(MDScreen):
             self.content_sm.transition.direction = 'right'
             self.content_sm.current = "month_view"
             self.btn_menu.icon = "menu"
-            self.update_top_title()
+            # Vẽ lại lịch tháng ngay từ cache và đồng bộ lại từ server để phản ánh mọi thay đổi vừa thực hiện ở lịch tuần
+            self.render_month_view()
+            Clock.schedule_once(lambda dt: store.refresh(api), 0.05)
         # Nếu đang ở chế độ xem tháng (icon là menu), tiến hành mở SideBarMenu
         else:
             self.side_menu.open()
@@ -1059,6 +1061,7 @@ class CalendarHomeScreen(MDScreen):
             self.content_sm.transition.direction = 'left'
             self.content_sm.current = "week_view"
             self.btn_menu.icon = "arrow-left"
+            Clock.schedule_once(lambda dt: store.refresh(api), 0.05)
 
     def render_month_view(self):
         self.update_top_title()
