@@ -8,6 +8,13 @@ from kivy.uix.label import Label
 from kivy.utils import platform
 from kivymd.app import MDApp
 
+if platform == "android":
+    # KivyMD 2.0.0 M3CommonRipple renders an Fbo + custom GLSL shader on touch, which
+    # triggers SIGSEGV in libGLESv2_adreno.so on Qualcomm Adreno GPUs (Galaxy S20 Ultra).
+    from kivymd.uix.behaviors.ripple_behavior import CommonRipple
+
+    CommonRipple.ripple_effect.defaultvalue = False
+
 from notifier import request_android_notification_permission
 from screen_manager import AppScreenManager
 
