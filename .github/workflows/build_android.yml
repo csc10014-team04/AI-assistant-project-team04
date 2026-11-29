@@ -79,23 +79,50 @@ jobs:
           pip install "cython>=0.29.36,<3.1" buildozer
 
       # Clone p4a truoc, patch libffi recipe de bo autoreconf
-      # Ly do: autoreconf -fi trong libffi recipe loi vi LT_SYS_SYMBOL_USCORE khong duoc tim thay
-      #        trong env dict ma p4a truyen cho subprocess (khong ke thua ACLOCAL_PATH tu shell).
-      #        Tarball libffi release da co san configure pre-generated -> bo autoreconf la an toan.
+      # Dung Python thay vi sed de patch chinh xac hon (tranh loi CRLF, multi-line, v.v.)
       - name: Clone python-for-android and patch libffi recipe
         run: |
           git clone --depth 1 https://github.com/kivy/python-for-android.git /tmp/p4a
           
-          RECIPE=/tmp/p4a/pythonforandroid/recipes/libffi/__init__.py
-          echo "--- libffi recipe BEFORE patch ---"
-          grep -n "autoreconf\|autoupdate" "$RECIPE" || echo "(no autoreconf lines found)"
+          echo "=== FULL libffi recipe (cat -n) ==="
+          cat -n /tmp/p4a/pythonforandroid/recipes/libffi/__init__.py
+          echo "=== END ==="
           
-          # Xoa dong goi autoreconf (-fi) - tarball da co configure pre-generated
-          sed -i '/sh\.autoreconf/d' "$RECIPE"
-          sed -i '/sh\.autoupdate/d' "$RECIPE"
+          python3 << 'PYEOF'
+          import re, sys
           
-          echo "--- libffi recipe AFTER patch ---"
-          grep -n "autoreconf\|autoupdate\|def build_arch\|shprint\|configure" "$RECIPE" | head -20
+          path = '/tmp/p4a/pythonforandroid/recipes/libffi/__init__.py'
+          with open(path) as f:
+              content = f.read()
+          
+          # In tat ca dong lien quan autoreconf
+          print("=== Lines with 'autoreconf': ===")
+          for i, line in enumerate(content.splitlines(), 1):
+              if 'autoreconf' in line or 'autoupdate' in line:
+                  print(f"  Line {i}: {line!r}")
+          
+          # Xoa tat ca dong chua autoreconf hoac autoupdate
+          lines = content.splitlines(keepends=True)
+          patched = [l for l in lines if 'autoreconf' not in l and 'autoupdate' not in l]
+          removed = len(lines) - len(patched)
+          print(f"Removed {removed} line(s)")
+          
+          with open(path, 'w') as f:
+              f.writelines(patched)
+          
+          # Xac nhan
+          with open(path) as f:
+              final = f.read()
+          if 'autoreconf' in final:
+              print("ERROR: autoreconf still in file!", file=sys.stderr)
+              sys.exit(1)
+          else:
+              print("OK: autoreconf removed successfully")
+          PYEOF
+          
+          echo "=== build_arch section after patch ==="
+          grep -n "def build_arch\|shprint\|configure\|autoreconf" \
+            /tmp/p4a/pythonforandroid/recipes/libffi/__init__.py | head -20
 
       - name: Patch buildozer.spec to use pre-installed SDK/NDK and local p4a
         working-directory: sourceCode/FE
