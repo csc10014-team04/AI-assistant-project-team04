@@ -51,3 +51,12 @@ def test_FB06_timeout_is_a_strict_positive_number_and_wired_into_the_chat_reques
 def test_FB07_offline_parser_handles_time_ranges_and_clock_times(text, title, minutes):
     r = fallback.parse_request(text)
     assert (r["title"], r["duration_minutes"]) == (title, minutes)
+
+
+@pytest.mark.parametrize("text,expected_title", [
+    ("I want to play Identity V morning at 9am, schedule it", "play Identity V"),
+    ("I want to play Identity V tomorrow morning at 9am for 2 hours, help me schedule it", "play Identity V"),
+    ("I also have a conference on Sunday, help me schedule it", "conference"),
+])
+def test_FB08_offline_parser_strips_english_dates_tod_and_boilerplate(text, expected_title):
+    assert fallback.parse_request(text)["title"] == expected_title
