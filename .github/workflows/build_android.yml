@@ -53,8 +53,6 @@ jobs:
           distribution: "temurin"
           java-version: "17"
 
-      # Cai system deps + ANT qua apt (tranh buildozer tu tai ANT 1.9.4 tu internet)
-      # libtool-bin + autoconf-archive: cung cap m4 macros (LT_SYS_SYMBOL_USCORE) can cho libffi build
       - name: Install system dependencies and ANT
         run: |
           sudo apt-get update
@@ -63,45 +61,51 @@ jobs:
             zlib1g-dev libncurses5-dev libncursesw5-dev cmake libffi-dev \
             libssl-dev automake build-essential ccache lld \
             python3-dev libc6-dev-i386 lib32z1 lib32stdc++6
-          # Them thu muc libtool m4 macros vao ACLOCAL_PATH de autoreconf tim duoc
-          echo "ACLOCAL_PATH=/usr/share/aclocal" >> "$GITHUB_ENV"
           mkdir -p ~/.buildozer/android/platform/
           ln -sf /usr/share/ant ~/.buildozer/android/platform/apache-ant-1.9.4
 
-      # Fix sdkmanager path: buildozer tim o path cu (tools/bin/), SDK hien dai dung path moi (cmdline-tools/latest/bin/)
-      # Giai phap: symlink path cu -> path moi
       - name: Fix sdkmanager path and accept SDK licenses
         run: |
           SDK=/usr/local/lib/android/sdk
-          SDKMGR_NEW="$SDK/cmdline-tools/latest/bin/sdkmanager"
-          SDKMGR_OLD="$SDK/tools/bin/sdkmanager"
           sudo mkdir -p "$SDK/tools/bin"
-          sudo ln -sf "$SDKMGR_NEW" "$SDKMGR_OLD"
+          sudo ln -sf "$SDK/cmdline-tools/latest/bin/sdkmanager" "$SDK/tools/bin/sdkmanager"
           sudo ln -sf "$SDK/cmdline-tools/latest/bin/avdmanager" "$SDK/tools/bin/avdmanager" || true
-          echo "--- Verify symlink ---"
-          ls -la "$SDK/tools/bin/"
-          # Chap nhan tat ca license va cai cac component can thiet
-          yes | "$SDKMGR_NEW" --licenses || true
-          "$SDKMGR_NEW" "platform-tools" "platforms;android-34" "build-tools;34.0.0" || true
+          yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --licenses || true
+          "$SDK/cmdline-tools/latest/bin/sdkmanager" "platform-tools" "platforms;android-34" "build-tools;34.0.0" || true
 
-      # Cai Buildozer + Cython + p4a tu GitHub main
-      - name: Install Buildozer and python-for-android
+      - name: Install Buildozer and Cython
         run: |
           python -m pip install --upgrade pip
-          pip install \
-            "cython>=0.29.36,<3.1" \
-            buildozer \
-            git+https://github.com/kivy/python-for-android.git
+          pip install "cython>=0.29.36,<3.1" buildozer
 
-      # Patch buildozer.spec (chi trong runner, khong commit) de chi den SDK/NDK co san
-      - name: Patch buildozer.spec to use pre-installed SDK and NDK
+      # Clone p4a truoc, patch libffi recipe de bo autoreconf
+      # Ly do: autoreconf -fi trong libffi recipe loi vi LT_SYS_SYMBOL_USCORE khong duoc tim thay
+      #        trong env dict ma p4a truyen cho subprocess (khong ke thua ACLOCAL_PATH tu shell).
+      #        Tarball libffi release da co san configure pre-generated -> bo autoreconf la an toan.
+      - name: Clone python-for-android and patch libffi recipe
+        run: |
+          git clone --depth 1 https://github.com/kivy/python-for-android.git /tmp/p4a
+          
+          RECIPE=/tmp/p4a/pythonforandroid/recipes/libffi/__init__.py
+          echo "--- libffi recipe BEFORE patch ---"
+          grep -n "autoreconf\|autoupdate" "$RECIPE" || echo "(no autoreconf lines found)"
+          
+          # Xoa dong goi autoreconf (-fi) - tarball da co configure pre-generated
+          sed -i '/sh\.autoreconf/d' "$RECIPE"
+          sed -i '/sh\.autoupdate/d' "$RECIPE"
+          
+          echo "--- libffi recipe AFTER patch ---"
+          grep -n "autoreconf\|autoupdate\|def build_arch\|shprint\|configure" "$RECIPE" | head -20
+
+      - name: Patch buildozer.spec to use pre-installed SDK/NDK and local p4a
         working-directory: sourceCode/FE
         run: |
           SDK=/usr/local/lib/android/sdk
           NDK="$SDK/ndk/27.3.13750724"
-          sed -i "/^\[buildozer\]/i android.sdk_path = $SDK\nandroid.ndk_path = $NDK\n" buildozer.spec
+          # Them sdk_path, ndk_path va tro buildozer den p4a da patch
+          sed -i "/^\[buildozer\]/i android.sdk_path = $SDK\nandroid.ndk_path = $NDK\np4a.source_dir = /tmp/p4a\n" buildozer.spec
           echo "--- Verify patch ---"
-          grep -E "sdk_path|ndk_path|^android.ndk" buildozer.spec
+          grep -E "sdk_path|ndk_path|p4a.source_dir|^android.ndk" buildozer.spec
 
       - name: Cache Buildozer directories
         uses: actions/cache@v4
@@ -109,12 +113,11 @@ jobs:
           path: |
             sourceCode/FE/.buildozer
             ~/.buildozer
-          key: ${{ runner.os }}-buildozer-py312-ndk27-${{ hashFiles('sourceCode/FE/buildozer.spec') }}
+          key: ${{ runner.os }}-buildozer-py312-ndk27-patched-${{ hashFiles('sourceCode/FE/buildozer.spec') }}
           restore-keys: |
-            ${{ runner.os }}-buildozer-py312-ndk27-
+            ${{ runner.os }}-buildozer-py312-ndk27-patched-
             ${{ runner.os }}-buildozer-
 
-      # Build APK - neu loi se in 150 dong log cuoi + tat ca dong ERROR/Exception ra stdout
       - name: Build Android APK with Buildozer
         working-directory: sourceCode/FE
         run: |
@@ -135,7 +138,6 @@ jobs:
             exit $BUILD_STATUS
           fi
 
-      # Kiem tra thu muc bin/ truoc khi upload
       - name: List bin directory
         run: ls -lh sourceCode/FE/bin/ || echo "bin/ directory is empty or missing"
 
