@@ -1,4 +1,5 @@
 from datetime import datetime
+import webbrowser
 from kivy.metrics import dp
 from kivy.core.window import Window
 from kivy.utils import platform, escape_markup
@@ -46,6 +47,7 @@ from kivymd.uix.label import MDLabel
 from kivy.metrics import dp
 from kivy.graphics import Color, RoundedRectangle, Line
 from datetime import datetime
+import webbrowser
 
 class EventCard(ButtonBehavior, MDBoxLayout):
     """
@@ -902,50 +904,89 @@ class SearchScreen(MDScreen):
             )
             return
 
-        # Khung hiển thị câu trả lời
+        is_fallback = bool(res.get("fallback_mode"))
+        # Khung hiển thị câu trả lời hoặc thông báo trạng thái fallback
         ans_box = MDBoxLayout(
-            orientation='vertical', padding=dp(15), spacing=dp(10),
-            md_bg_color=WHITE_COLOR, radius=[dp(12)], adaptive_height=True
+            orientation='vertical', padding=dp(15), spacing=dp(8),
+            md_bg_color=[0.93, 0.96, 1.0, 1] if is_fallback else WHITE_COLOR,
+            radius=[dp(12)], adaptive_height=True
+        )
+        ans_title = (
+            "Academic Search (Direct Official Excerpts)"
+            if is_fallback
+            else "Answer from Academic Assistant:"
         )
         ans_box.add_widget(MDLabel(
-            text="Answer from Academic Assistant:",
-            bold=True, theme_text_color="Primary", font_style="Title", role="small", adaptive_height=True
+            text=ans_title,
+            bold=True,
+            theme_text_color="Custom" if is_fallback else "Primary",
+            text_color=BLUE_COLOR if is_fallback else BLACK_COLOR,
+            font_style="Title", role="small", adaptive_height=True
         ))
         ans_text = res.get("answer") or res.get("message") or "No matching information found for this question."
-        ans_box.add_widget(MDLabel(
-            text=ans_text,
-            font_style="Body", role="medium", adaptive_height=True
-        ))
+        if ans_text.startswith("[Note: ") and "\n\n" in ans_text:
+            note_part, body_part = ans_text.split("\n\n", 1)
+            ans_box.add_widget(MDLabel(
+                text=note_part,
+                theme_text_color="Secondary",
+                italic=True,
+                font_style="Body", role="small", adaptive_height=True
+            ))
+            ans_box.add_widget(MDLabel(
+                text=body_part,
+                font_style="Body", role="medium", adaptive_height=True
+            ))
+        else:
+            ans_box.add_widget(MDLabel(
+                text=ans_text,
+                font_style="Body", role="medium", adaptive_height=True
+            ))
         self.results_box.add_widget(ans_box)
         self._last_academic_query = query
         self._has_academic_result = True
 
-        # Danh sách trích dẫn nguồn (citations)
+        # Danh sách trích dẫn nguồn chính thức (mỗi nguồn là một thẻ độc lập bên dưới)
         citations = res.get("citations") or []
         if citations:
             cite_container = MDBoxLayout(
-                orientation='vertical', padding=dp(12), spacing=dp(8),
-                md_bg_color=[0.96, 0.96, 0.98, 1], radius=[dp(10)], adaptive_height=True
+                orientation='vertical', padding=dp(12), spacing=dp(10),
+                md_bg_color=[0.95, 0.96, 0.98, 1], radius=[dp(12)], adaptive_height=True
             )
             cite_container.add_widget(MDLabel(
-                text="Reference citations:",
-                bold=True, theme_text_color="Secondary", font_style="Label", role="large", adaptive_height=True
+                text="Official Sources (click URL to verify):",
+                bold=True, theme_text_color="Primary",
+                font_style="Title", role="small", adaptive_height=True
             ))
             for i, c in enumerate(citations, 1):
-                src = c.get("source", "Academic Document")
-                txt = c.get("text", "")
-                cite_box = MDBoxLayout(orientation='vertical', spacing=dp(3), adaptive_height=True)
-                cite_box.add_widget(MDLabel(
-                    text=f"[{i}] {src}", bold=True,
-                    theme_text_color="Custom", text_color=BLUE_COLOR,
-                    font_style="Label", role="medium", adaptive_height=True
-                ))
-                cite_box.add_widget(MDLabel(
+                src = (c.get("source") or "https://hcmus.edu.vn/").strip()
+                txt = (c.get("text") or "").strip()
+                cite_card = MDBoxLayout(
+                    orientation='vertical', padding=dp(12), spacing=dp(6),
+                    md_bg_color=WHITE_COLOR, radius=[dp(10)], adaptive_height=True
+                )
+                cite_card.add_widget(MDLabel(
                     text=txt,
-                    theme_text_color="Secondary",
-                    font_style="Body", role="small", adaptive_height=True
+                    theme_text_color="Primary",
+                    font_style="Body", role="medium", adaptive_height=True
                 ))
-                cite_container.add_widget(cite_box)
+                if src.startswith(("http://", "https://")):
+                    safe_src = escape_markup(src)
+                    url_lbl = MDLabel(
+                        text=f"[b][ref={safe_src}][u]Source [{i}]: {safe_src}[/u][/ref][/b]",
+                        markup=True,
+                        theme_text_color="Custom", text_color=BLUE_COLOR,
+                        font_style="Label", role="medium", adaptive_height=True
+                    )
+                    url_lbl.bind(on_ref_press=lambda _lbl, url: webbrowser.open(url))
+                    cite_card.add_widget(url_lbl)
+                else:
+                    cite_card.add_widget(MDLabel(
+                        text=f"Source [{i}]: {src}",
+                        bold=True,
+                        theme_text_color="Custom", text_color=BLUE_COLOR,
+                        font_style="Label", role="medium", adaptive_height=True
+                    ))
+                cite_container.add_widget(cite_card)
             self.results_box.add_widget(cite_container)
 
     def _on_academic_error(self, req, err, req_seq=None):
