@@ -20,7 +20,7 @@ version = 1.0.0
 # - requests, urllib3, certifi, charset-normalizer, idna: g盻絞 HTTP API t盻嬖 Backend FastAPI
 # - plyer, pyjnius: c蘯ｧu n盻訴 g盻絞 API native Android (ch盻肱 file, thﾃｴng bﾃ｡o, AlarmManager)
 # - materialyoucolor, materialshapes, asyncgui, asynckivy, pillow: ph盻･ thu盻冂 b蘯ｯt bu盻冂 c盻ｧa KivyMD 2.0.0 & x盻ｭ lﾃｽ 蘯｣nh
-requirements = python3==3.12.10,kivy==2.3.1,kivymd==2.0.0,requests,urllib3,certifi,charset-normalizer,idna,plyer,materialyoucolor==3.0.4,materialshapes==0.3,asyncgui==0.6.3,asynckivy==0.6.4,pyjnius,pillow
+requirements = python3==3.12.10,hostpython3==3.12.10,kivy==2.3.1,kivymd==2.0.0,requests,urllib3,certifi,charset-normalizer,idna,plyer,materialyoucolor==3.0.4,materialshapes==0.3,asyncgui==0.6.3,asynckivy==0.6.4,pyjnius,pillow
 
 # C蘯･u hﾃｬnh hﾆｰ盻嬾g mﾃn hﾃｬnh d盻皇 (portrait) vﾃ khﾃｴng 蘯ｩn thanh tr蘯｡ng thﾃ｡i h盻・th盻創g
 orientation = portrait
