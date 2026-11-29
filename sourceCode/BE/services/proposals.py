@@ -21,8 +21,9 @@ from models import (
     UserPreference,
     ensure_aware,
 )
-from services.nlu import NluResult
+from services.nlu import NluResult, rule_based_understand
 from services.search_engine import find_user_free_slots
+from services.temporal import resolve_date_hint
 from services.validator import check_hard_conflict
 
 DEFAULT_REMINDER_OFFSET_MIN = 30
@@ -392,7 +393,8 @@ def create_proposal(
 
 
 def _create_events(
-    db: Session, owner_id: int, task: Task, slots: list[TimeSlot], source: EventSource, proposal_id: int | None
+    db: Session, owner_id: int, task: Task, slots: list[TimeSlot], source: EventSource,
+    proposal_id: int | None, deadline_at: datetime | None = None,
 ) -> tuple[list[Event], list[Reminder]]:
     """validate every block against the user's calendar, then insert Event + default Reminder rows."""
     lo = min(s.start for s in slots) - timedelta(hours=1)
@@ -424,8 +426,43 @@ def _create_events(
         db.add(reminder)
         events.append(event)
         reminders.append(reminder)
+    if deadline_at is not None:
+        deadline_event = Event(
+            owner_id=owner_id,
+            task_id=task.id,
+            proposal_id=proposal_id,
+            title=task.title,
+            kind=EventKind.DEADLINE,
+            source=source,
+            start_time=to_db_utc(deadline_at),
+            end_time=to_db_utc(deadline_at),
+            is_hard=True,
+            priority=task.priority,
+        )
+        db.add(deadline_event)
+        db.flush()
+        reminder = Reminder(owner_id=owner_id, event_id=deadline_event.id, offset_minutes=DEFAULT_REMINDER_OFFSET_MIN)
+        db.add(reminder)
+        events.append(deadline_event)
+        reminders.append(reminder)
     db.flush()
     return events, reminders
+
+
+def _proposal_deadline_at(proposal: Proposal) -> datetime | None:
+    """Resolve an explicit due date from the persisted prompt, anchored to proposal creation time."""
+    current: Proposal | None = proposal
+    while current is not None:
+        if current.source_prompt and current.created_at:
+            parsed = rule_based_understand(current.source_prompt)
+            if parsed.deadline_hint:
+                due_date = resolve_date_hint(
+                    parsed.deadline_hint,
+                    from_db_to_vn(current.created_at),
+                ).end
+                return datetime.combine(due_date, time(23, 59), tzinfo=VN_TZ)
+        current = current.parent
+    return None
 
 
 def confirm_proposal(db: Session, owner_id: int, proposal_id: int) -> ConfirmResult:
@@ -434,7 +471,8 @@ def confirm_proposal(db: Session, owner_id: int, proposal_id: int) -> ConfirmRes
     if proposal.status != ProposalStatus.PROPOSED:
         raise ProposalError(409, f"proposal is already {proposal.status.value}")
     events, reminders = _create_events(
-        db, owner_id, proposal.task, _slots_of(proposal), EventSource.AI_CREATED, proposal.id
+        db, owner_id, proposal.task, _slots_of(proposal), EventSource.AI_CREATED, proposal.id,
+        deadline_at=_proposal_deadline_at(proposal),
     )
     proposal.status = ProposalStatus.CONFIRMED
     proposal.task.status = TaskStatus.SCHEDULED

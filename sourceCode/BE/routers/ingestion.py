@@ -49,6 +49,7 @@ from services.validator import (  # noqa: E402
 
 _logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v1/ingestion", tags=["ingestion"])
+MAX_FILE_BYTES = 10 * 1024 * 1024
 
 
 # ============================================================================
@@ -457,7 +458,9 @@ async def parse_preview(
     raw_content: Optional[str] = Form(default=None, description="Alternative: paste raw timetable text"),
     default_first_date: Optional[str] = Form(default=None),
     default_last_date: Optional[str] = Form(default=None),
+    current_user: User = Depends(get_current_user),
 ) -> ParsePreviewResponse:
+    _ = current_user
     has_default_first = bool(default_first_date and default_first_date.strip())
     has_default_last = bool(default_last_date and default_last_date.strip())
     if has_default_first != has_default_last:
@@ -487,9 +490,7 @@ async def parse_preview(
     # 1. Resolve content source: file upload takes priority over raw_content form field
     if file is not None:
         filename = file.filename or ""  # must be set before extraction (it picks the parser by extension)
-        file_bytes = await file.read()
-
-        MAX_FILE_BYTES = 10 * 1024 * 1024  # 10 MB
+        file_bytes = await file.read(MAX_FILE_BYTES + 1)
         if len(file_bytes) > MAX_FILE_BYTES:
             raise HTTPException(
                 status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
@@ -567,7 +568,11 @@ async def parse_preview(
         "conflict detection (Step 3)."
     ),
 )
-async def resolve_preview(body: ResolvePreviewRequest) -> ResolvePreviewResponse:
+async def resolve_preview(
+    body: ResolvePreviewRequest,
+    current_user: User = Depends(get_current_user),
+) -> ResolvePreviewResponse:
+    _ = current_user
     skip_set: set[int] = set(body.skipped_line_numbers)
 
     corrected_non_skipped = [row for row in body.corrected_rows if row.line_number not in skip_set]
