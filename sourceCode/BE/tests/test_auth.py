@@ -189,17 +189,25 @@ def test_update_username_and_uniqueness(
     # case 1: user A tries to change username to user B's username -> must fail with 409 Conflict
     conflict_res = client.patch(
         "/api/v1/auth/username",
-        json={"new_username": user_b_name},
+        json={"new_username": user_b_name, "current_password": "Password123!"},
         headers=headers_a,
     )
     assert conflict_res.status_code == 409
     assert "already taken" in conflict_res.json()["detail"]
 
-    # case 2: user A changes username to an unused name -> succeeds with 200
+    # case 2: wrong current_password is rejected with 401
+    bad_pw_res = client.patch(
+        "/api/v1/auth/username",
+        json={"new_username": _unique_username("user_alpha_denied"), "current_password": "WrongPassword!"},
+        headers=headers_a,
+    )
+    assert bad_pw_res.status_code == 401
+
+    # case 3: user A changes username to an unused name -> succeeds with 200
     updated_name = _unique_username("user_alpha_renamed")
     ok_res = client.patch(
         "/api/v1/auth/username",
-        json={"new_username": updated_name},
+        json={"new_username": updated_name, "current_password": "Password123!"},
         headers=headers_a,
     )
     assert ok_res.status_code == 200
@@ -269,3 +277,86 @@ def test_mysql_utc_roundtrip_check_constraints_and_owner_isolation(
     with pytest.raises((IntegrityError, OperationalError)):
         db_session.flush()
     nested.rollback()
+
+
+def test_security_password_policy_lockout_refresh_logout_and_change_password(
+    client: TestClient,
+) -> None:
+    """verify S7 (lockout), S8/S12 (password strength + >72B safety), S9 (refresh/logout), S11 (change-password)."""
+    from routers.auth import reset_login_rate_limiter
+    from services.security import ACCESS_TOKEN_EXPIRE_MINUTES, clear_revoked_tokens
+
+    reset_login_rate_limiter()
+    clear_revoked_tokens()
+    assert ACCESS_TOKEN_EXPIRE_MINUTES <= 60
+
+    uname = _unique_username("sec_hard")
+
+    # S8 & S12: short, common-weak, repetitive, single-class, username-matching, and >72-byte passwords rejected (422)
+    for bad_pw in ("Abc123!", "password123", "12345678", "aaaaaaaa", uname, "A" * 73 + "1"):
+        res_bad = client.post(
+            "/api/v1/auth/register",
+            json={"username": uname, "password": bad_pw, "display_name": "Sec User"},
+        )
+        assert res_bad.status_code == 422, f"expected 422 for weak/invalid password {bad_pw!r}"
+
+    strong_pw = "StrongSec#2026"
+    reg = client.post(
+        "/api/v1/auth/register",
+        json={"username": uname, "password": strong_pw, "display_name": "Sec User"},
+    )
+    assert reg.status_code == 201
+    reg_body = reg.json()
+    access_1 = reg_body["access_token"]
+    refresh_1 = reg_body["refresh_token"]
+    assert refresh_1
+
+    # S9: refresh token must not be accepted as a Bearer access token
+    assert client.get("/api/v1/reminders/audit", headers={"Authorization": f"Bearer {refresh_1}"}).status_code == 401
+
+    # S12: login with >72-byte password returns clean 401, never HTTP 500
+    overlong_login = client.post("/api/v1/auth/login", json={"username": uname, "password": "A" * 80})
+    assert overlong_login.status_code == 401
+
+    # S9: refresh rotates tokens cleanly and revokes the old refresh token
+    ref = client.post("/api/v1/auth/refresh", json={"refresh_token": refresh_1})
+    assert ref.status_code == 200
+    ref_body = ref.json()
+    access_2 = ref_body["access_token"]
+    refresh_2 = ref_body["refresh_token"]
+    assert access_2 and refresh_2 and refresh_2 != refresh_1
+    assert client.post("/api/v1/auth/refresh", json={"refresh_token": refresh_1}).status_code == 401
+
+    # S11: change-password revokes old tokens and issues working new tokens
+    new_pw = "NewStrongSec#2027"
+    chg = client.post(
+        "/api/v1/auth/change-password",
+        json={"current_password": strong_pw, "new_password": new_pw},
+        headers={"Authorization": f"Bearer {access_2}"},
+    )
+    assert chg.status_code == 200
+    access_3 = chg.json()["access_token"]
+    refresh_3 = chg.json()["refresh_token"]
+    assert client.get("/api/v1/reminders/audit", headers={"Authorization": f"Bearer {access_1}"}).status_code == 401
+    assert client.get("/api/v1/reminders/audit", headers={"Authorization": f"Bearer {access_2}"}).status_code == 401
+    assert client.post("/api/v1/auth/refresh", json={"refresh_token": refresh_2}).status_code == 401
+    assert client.get("/api/v1/reminders/audit", headers={"Authorization": f"Bearer {access_3}"}).status_code == 200
+
+    # S9: logout revokes active access and refresh tokens immediately
+    out = client.post(
+        "/api/v1/auth/logout",
+        json={"refresh_token": refresh_3},
+        headers={"Authorization": f"Bearer {access_3}"},
+    )
+    assert out.status_code == 200
+    assert client.get("/api/v1/reminders/audit", headers={"Authorization": f"Bearer {access_3}"}).status_code == 401
+    assert client.post("/api/v1/auth/refresh", json={"refresh_token": refresh_3}).status_code == 401
+
+    # S7: 5 consecutive failed logins trigger HTTP 429 lockout
+    reset_login_rate_limiter()
+    for _ in range(5):
+        r_fail = client.post("/api/v1/auth/login", json={"username": uname, "password": "WrongPassword#1"})
+        assert r_fail.status_code == 401
+    r_locked = client.post("/api/v1/auth/login", json={"username": uname, "password": new_pw})
+    assert r_locked.status_code == 429
+    reset_login_rate_limiter()

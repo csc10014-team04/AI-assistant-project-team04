@@ -25,7 +25,7 @@ def _register(client, prefix: str = "cov") -> dict:
     uname = f"{prefix}_{uuid.uuid4().hex[:8]}"
     res = client.post(
         "/api/v1/auth/register",
-        json={"username": uname, "password": "Password123", "display_name": "Coverage User"},
+        json={"username": uname, "password": "StrongPass@2026", "display_name": "Coverage User"},
     )
     assert res.status_code == 201, res.text
     body = res.json()
@@ -946,6 +946,55 @@ def test_academic_fallback_dedup_language_urls_and_sentence_chunking(client, mon
     )
     assert res_en["fallback_mode"] is True
     assert res_en["answer"].startswith(search_engine.ENGLISH_QUERY_VN_OUTPUT_NOTE)
+
+
+def test_structured_kb_excludes_pending_rows(db_session):
+    from database import UTC_TZ
+    from services.kb_models import KbFaculty, KbLecturer, KbSource
+
+    suffix = uuid.uuid4().hex[:6]
+    src = KbSource(
+        site_id=f"s17_{suffix}",
+        url=f"https://fit.hcmus.edu.vn/test-s17-{suffix}",
+        url_hash=f"h_s17_{suffix}",
+        title="Test S17",
+        fetched_at=datetime.now(UTC_TZ).replace(tzinfo=None),
+    )
+    db_session.add(src)
+    db_session.flush()
+    fac = KbFaculty(
+        site_id=f"s17_{suffix}",
+        name="Khoa Test S17",
+        name_folded="khoa test s17",
+        home_url="https://fit.hcmus.edu.vn",
+        source_id=src.id,
+    )
+    db_session.add(fac)
+    db_session.flush()
+    db_session.add_all([
+        KbLecturer(
+            faculty_id=fac.id,
+            source_id=src.id,
+            full_name="Giảng Viên Chờ Duyệt S17",
+            name_folded="giang vien cho duyet s17",
+            review_status="PENDING",
+            is_active=True,
+        ),
+        KbLecturer(
+            faculty_id=fac.id,
+            source_id=src.id,
+            full_name="Giảng Viên Đã Duyệt S17",
+            name_folded="giang vien da duyet s17",
+            review_status="APPROVED",
+            is_active=True,
+        ),
+    ])
+    db_session.flush()
+
+    hits = search_engine._retrieve_structured_kb_hits(db_session, "giang vien duyet s17", top_k=5)
+    joined = " ".join(h.text for h in hits)
+    assert "Giảng Viên Đã Duyệt S17" in joined
+    assert "Giảng Viên Chờ Duyệt S17" not in joined
 
 
 def test_ocr_line_band_sorting_and_image_upscaling():
