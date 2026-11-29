@@ -304,8 +304,14 @@ class ManualFallbackModal(ModalView):
             
         btn_box = MDBoxLayout(orientation='horizontal', size_hint_y=None, height=dp(45), spacing=dp(10))
         self.btn_confirm = MDButton(
-            MDButtonText(text="CONFIRM", text_color=WHITE_COLOR, font_style="Label", role="small"),
-            style="filled", md_bg_color=BLUE_COLOR, size_hint_x=0.6,
+            MDButtonText(
+                text="CONFIRM",
+                theme_text_color="Custom", text_color=WHITE_COLOR,
+                font_style="Label", role="small",
+            ),
+            style="filled",
+            theme_bg_color="Custom", md_bg_color=BLUE_COLOR,
+            size_hint_x=0.6,
             disabled=(len(self.slot_items) == 0),
             on_release=self.on_confirm
         )
@@ -430,15 +436,51 @@ class ProposalCard(MDBoxLayout):
         self.add_widget(self.status_lbl)
 
     def _build_buttons_ui(self):
-        self.btn_layout = MDBoxLayout(orientation='horizontal', spacing=dp(4), adaptive_height=True)
+        self.btn_layout = MDBoxLayout(orientation='horizontal', spacing=dp(6), adaptive_height=True)
         
-        btn_confirm = MDButton(MDButtonText(text="Confirm", text_color=WHITE_COLOR, font_style="Label", role="small"), style="filled", md_bg_color=BLUE_COLOR, on_release=self.on_confirm, size_hint_x=1)
-        btn_reject = MDButton(MDButtonText(text="Reject", text_color=WHITE_COLOR, font_style="Label", role="small"), style="filled", md_bg_color=BLUE_COLOR, on_release=self.on_reject, size_hint_x=1)
-        btn_reschedule = MDButton(MDButtonText(text="Reschedule", text_color=WHITE_COLOR, font_style="Label", role="small"), style="filled", md_bg_color=BLUE_COLOR, on_release=self.on_reschedule, size_hint_x=1)
+        btn_confirm = MDButton(
+            MDButtonText(
+                text="Confirm",
+                theme_text_color="Custom", text_color=WHITE_COLOR,
+                font_style="Label", role="small",
+            ),
+            style="filled",
+            theme_bg_color="Custom", md_bg_color=BLUE_COLOR,
+            on_release=self.on_confirm, size_hint_x=1,
+        )
+        btn_reject = MDButton(
+            MDButtonText(
+                text="Reject",
+                theme_text_color="Custom", text_color=WHITE_COLOR,
+                font_style="Label", role="small",
+            ),
+            style="filled",
+            theme_bg_color="Custom", md_bg_color=[0.75, 0.15, 0.15, 1],
+            on_release=self.on_reject, size_hint_x=1,
+        )
+        btn_reschedule = MDButton(
+            MDButtonText(
+                text="Reschedule",
+                theme_text_color="Custom", text_color=WHITE_COLOR,
+                font_style="Label", role="small",
+            ),
+            style="filled",
+            theme_bg_color="Custom", md_bg_color=[0.14, 0.32, 0.58, 1],
+            on_release=self.on_reschedule, size_hint_x=1,
+        )
         
         self.buttons = [btn_confirm, btn_reject, btn_reschedule]
         for btn in self.buttons: self.btn_layout.add_widget(btn)
         self.add_widget(self.btn_layout)
+        self.reschedule_hint_lbl = MDLabel(
+            text="Tip: Tap 'Reschedule' first before typing if you want to adjust the time.",
+            font_style="Body",
+            role="small",
+            theme_text_color="Custom",
+            text_color=(0.38, 0.42, 0.48, 1),
+            adaptive_height=True,
+        )
+        self.add_widget(self.reschedule_hint_lbl)
 
     def update_canvas(self, *args):
         self.bg_rect.pos = self.pos
@@ -537,6 +579,10 @@ class ProposalCard(MDBoxLayout):
         self._clear_active_reschedule_ref()
         self.btn_layout.opacity = 0
         self.btn_layout.height = 0
+        if hasattr(self, "reschedule_hint_lbl"):
+            self.reschedule_hint_lbl.text = ""
+            self.reschedule_hint_lbl.opacity = 0
+            self.reschedule_hint_lbl.height = 0
         self.status_lbl.text = status_msg
         self.status_lbl.opacity = 1
         self._set_buttons_disabled(True)
@@ -913,9 +959,12 @@ class ChatAssistantScreen(MDScreen):
             msg = result.get("message") or "You may want to search schedules or query academic regulations."
             self.append_ai_message(msg)
             nav_btn = MDButton(
-                MDButtonText(text=f"Switch to {redirect_label}", text_color=WHITE_COLOR),
+                MDButtonText(
+                    text=f"Switch to {redirect_label}",
+                    theme_text_color="Custom", text_color=WHITE_COLOR,
+                ),
                 style="filled",
-                md_bg_color=BLUE_COLOR,
+                theme_bg_color="Custom", md_bg_color=BLUE_COLOR,
                 size_hint=(None, None),
                 size=(dp(220), dp(40)),
                 pos_hint={"center_x": 0.5},
