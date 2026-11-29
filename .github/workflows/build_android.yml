@@ -1,0 +1,74 @@
+name: Build Android APK (FE)
+
+# Kích hoạt workflow khi:
+# 1. Có thay đổi trong thư mục sourceCode/FE hoặc file workflow này trên nhánh main
+# 2. Hoặc bấm nút "Run workflow" thủ công trên tab Actions của GitHub
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "sourceCode/FE/**"
+      - ".github/workflows/build_android.yml"
+  workflow_dispatch:
+
+jobs:
+  build-android:
+    name: Build APK with Buildozer
+    runs-on: ubuntu-latest
+
+    steps:
+      # Bước 1: Tải mã nguồn từ repository về máy ảo Ubuntu của GitHub
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      # Bước 2: Làm sạch token đăng nhập cá nhân & lịch sử chat trên runner trước khi đóng gói APK
+      # (Giữ lại settings.base_url nếu có, chỉ xóa phần auth để tránh lộ token trong APK)
+      - name: Sanitize local session files before packaging
+        run: |
+          python3 - << 'EOF'
+          import json
+          from pathlib import Path
+
+          auth_path = Path("sourceCode/FE/auth_session.json")
+          if auth_path.exists():
+              try:
+                  data = json.loads(auth_path.read_text(encoding="utf-8"))
+              except Exception:
+                  data = {}
+              cleaned = {}
+              if isinstance(data, dict) and isinstance(data.get("settings"), dict):
+                  cleaned["settings"] = data["settings"]
+              auth_path.write_text(json.dumps(cleaned, ensure_ascii=False), encoding="utf-8")
+
+          chat_path = Path("sourceCode/FE/chat_history_db.json")
+          if chat_path.exists():
+              chat_path.write_text('{"user_guest": {"sessions": []}}', encoding="utf-8")
+          EOF
+
+      # Bước 3: Cache thư mục .buildozer để các lần build sau nhanh hơn (không phải tải lại SDK/NDK)
+      - name: Cache Buildozer global and local directories
+        uses: actions/cache@v4
+        with:
+          path: |
+            sourceCode/FE/.buildozer
+            ~/.buildozer
+          key: ${{ runner.os }}-buildozer-${{ hashFiles('sourceCode/FE/buildozer.spec') }}
+          restore-keys: |
+            ${{ runner.os }}-buildozer-
+
+      # Bước 4: Chạy Buildozer để biên dịch file .apk từ sourceCode/FE/buildozer.spec
+      - name: Build Android APK with Buildozer
+        uses: ArtemSBerg/buildozer-action@v1
+        with:
+          workdir: sourceCode/FE
+          command: buildozer android debug
+          buildozer_version: stable
+
+      # Bước 5: Tải file .apk vừa build lên mục Artifacts của GitHub Actions để tải về điện thoại
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: university-life-assistant-apk
+          path: sourceCode/FE/bin/*.apk
+          if-no-files-found: error
