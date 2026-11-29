@@ -54,14 +54,17 @@ jobs:
           java-version: "17"
 
       # Cai system deps + ANT qua apt (tranh buildozer tu tai ANT 1.9.4 tu internet)
+      # libtool-bin + autoconf-archive: cung cap m4 macros (LT_SYS_SYMBOL_USCORE) can cho libffi build
       - name: Install system dependencies and ANT
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            git zip unzip autoconf libtool pkg-config ant \
+            git zip unzip autoconf autoconf-archive libtool libtool-bin m4 pkg-config ant \
             zlib1g-dev libncurses5-dev libncursesw5-dev cmake libffi-dev \
             libssl-dev automake build-essential ccache lld \
             python3-dev libc6-dev-i386 lib32z1 lib32stdc++6
+          # Them thu muc libtool m4 macros vao ACLOCAL_PATH de autoreconf tim duoc
+          echo "ACLOCAL_PATH=/usr/share/aclocal" >> "$GITHUB_ENV"
           mkdir -p ~/.buildozer/android/platform/
           ln -sf /usr/share/ant ~/.buildozer/android/platform/apache-ant-1.9.4
 
