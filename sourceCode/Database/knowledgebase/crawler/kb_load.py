@@ -29,7 +29,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 if str(BE_DIR) not in sys.path:
     sys.path.insert(0, str(BE_DIR))
 
-from kb_crawler import fold  # noqa: E402
+from services.rag import fold  # noqa: E402
 from services.kb_models import (  # noqa: E402
     KbAchievement, KbBase, KbDepartment, KbFaculty, KbLecturer, KbProgram, KbSource,
 )
