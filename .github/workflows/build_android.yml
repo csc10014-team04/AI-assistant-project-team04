@@ -62,8 +62,6 @@ jobs:
             zlib1g-dev libncurses5-dev libncursesw5-dev cmake libffi-dev \
             libssl-dev automake build-essential ccache lld \
             python3-dev libc6-dev-i386 lib32z1 lib32stdc++6
-          # Buildozer tim ANT tai ~/.buildozer/android/platform/apache-ant-*/
-          # Symlink ANT da cai qua apt den path buildozer mong doi
           mkdir -p ~/.buildozer/android/platform/
           ln -sf /usr/share/ant ~/.buildozer/android/platform/apache-ant-1.9.4
 
@@ -85,16 +83,14 @@ jobs:
             git+https://github.com/kivy/python-for-android.git
 
       # Patch buildozer.spec (chi trong runner, khong commit) de chi den SDK/NDK co san
-      # Cach duy nhat de buildozer dung SDK pre-installed (env var bi buildozer ghi de)
       - name: Patch buildozer.spec to use pre-installed SDK and NDK
         working-directory: sourceCode/FE
         run: |
           SDK=/usr/local/lib/android/sdk
           NDK="$SDK/ndk/27.3.13750724"
-          # Them vao cuoi section [app] truoc [buildozer]
           sed -i "/^\[buildozer\]/i android.sdk_path = $SDK\nandroid.ndk_path = $NDK\n" buildozer.spec
-          echo "--- buildozer.spec (sdk/ndk lines) ---"
-          grep -E "sdk_path|ndk_path|ndk\s*=" buildozer.spec
+          echo "--- Verify patch ---"
+          grep -E "sdk_path|ndk_path|^android.ndk" buildozer.spec
 
       - name: Cache Buildozer directories
         uses: actions/cache@v4
@@ -107,24 +103,30 @@ jobs:
             ${{ runner.os }}-buildozer-py312-ndk27-
             ${{ runner.os }}-buildozer-
 
-      # Build APK - capture full log va in ERROR lines neu that bai
+      # Build APK - neu loi se in 150 dong log cuoi + tat ca dong ERROR/Exception ra stdout
       - name: Build Android APK with Buildozer
         working-directory: sourceCode/FE
         run: |
-          set -o pipefail
           buildozer -v android debug 2>&1 | tee /tmp/buildozer.log
-        continue-on-error: true
+          BUILD_STATUS=${PIPESTATUS[0]}
+          if [ $BUILD_STATUS -ne 0 ]; then
+            echo ""
+            echo "================================================"
+            echo "  BUILD FAILED — LAST 150 LINES OF BUILD LOG"
+            echo "================================================"
+            tail -150 /tmp/buildozer.log
+            echo ""
+            echo "================================================"
+            echo "  ERROR / EXCEPTION LINES"
+            echo "================================================"
+            grep -nE "(^\s*# (ERROR|Command failed)|Traceback|^\s+File \"|Exception|FAILED|[Ee]rror:|cannot|No such file)" \
+              /tmp/buildozer.log | tail -60 || echo "(no matching lines)"
+            exit $BUILD_STATUS
+          fi
 
-      - name: Show error details if build failed
-        if: failure()
-        run: |
-          echo "===== LAST 100 LINES OF BUILD LOG ====="
-          tail -100 /tmp/buildozer.log
-          echo ""
-          echo "===== ERROR / EXCEPTION LINES ====="
-          grep -nE "(ERROR|Error|Traceback|Exception|FAILED|fatal|cannot|No such)" \
-            /tmp/buildozer.log | tail -40 || echo "(no matching lines)"
-          exit 1
+      # Kiem tra thu muc bin/ truoc khi upload
+      - name: List bin directory
+        run: ls -lh sourceCode/FE/bin/ || echo "bin/ directory is empty or missing"
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
