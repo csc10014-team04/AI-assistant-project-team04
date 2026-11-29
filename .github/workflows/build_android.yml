@@ -57,7 +57,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            git zip unzip autoconf autoconf-archive libtool libtool-bin m4 pkg-config ant \
+            git zip unzip autoconf autoconf-archive libtool libtool-bin libltdl-dev m4 pkg-config ant \
             zlib1g-dev libncurses5-dev libncursesw5-dev cmake libffi-dev \
             libssl-dev automake build-essential ccache lld \
             python3-dev libc6-dev-i386 lib32z1 lib32stdc++6
@@ -78,66 +78,9 @@ jobs:
           python -m pip install --upgrade pip
           pip install "cython>=0.29.36,<3.1" buildozer
 
-      # -------------------------------------------------------------------
-      # PRIMARY FIX: Fake autoreconf shim
-      # autoconf 2.72+ (Ubuntu 26) fails on LT_SYS_SYMBOL_USCORE macro.
-      # libffi release tarball already has a pre-generated configure script,
-      # so autoreconf is unnecessary. We shadow it with a no-op binary.
-      # echo to GITHUB_PATH prepends /tmp/fake-bin to PATH for ALL next steps.
-      # -------------------------------------------------------------------
-      - name: Create autoreconf shim (bypass LT_SYS_SYMBOL_USCORE on autoconf 2.72+)
-        run: |
-          mkdir -p /tmp/fake-bin
-          printf '#!/bin/bash\necho "[autoreconf-shim] Skipping - using pre-generated configure from tarball"\nexit 0\n' \
-            > /tmp/fake-bin/autoreconf
-          chmod +x /tmp/fake-bin/autoreconf
-          echo "/tmp/fake-bin" >> "$GITHUB_PATH"
-          echo "=== Installed autoreconf shim ==="
-          cat /tmp/fake-bin/autoreconf
-          echo "which autoreconf will resolve to:"
-          which autoreconf || echo "(not found yet - takes effect next step)"
-
-      # -------------------------------------------------------------------
-      # Clone p4a + patch libffi recipe file (belt-and-suspenders backup).
-      # Uses python3 script written to file to avoid YAML heredoc indent issues.
-      # -------------------------------------------------------------------
-      - name: Clone p4a and patch libffi recipe
+      - name: Clone python-for-android
         run: |
           git clone --depth 1 https://github.com/kivy/python-for-android.git /tmp/p4a
-          RECIPE=/tmp/p4a/pythonforandroid/recipes/libffi/__init__.py
-
-          echo "=== Full libffi recipe (before patch) ==="
-          cat -n "$RECIPE"
-
-          # Write Python patch script to a file first (avoids YAML/Python indentation conflict)
-          cat > /tmp/patch_libffi.py << 'PYEOF'
-          import sys
-          path = sys.argv[1]
-          with open(path) as f:
-              lines = f.readlines()
-          removed = [l.rstrip() for l in lines if 'autoreconf' in l]
-          if removed:
-              print(f"Removing {len(removed)} line(s) containing 'autoreconf':")
-              for r in removed:
-                  print(f"  > {r}")
-          else:
-              print("WARNING: No line with 'autoreconf' found in recipe!")
-          with open(path, 'w') as f:
-              f.writelines(l for l in lines if 'autoreconf' not in l)
-          print("Patch complete.")
-          PYEOF
-
-          python3 /tmp/patch_libffi.py "$RECIPE"
-
-          echo "=== After patch: check for autoreconf ==="
-          grep -n "autoreconf" "$RECIPE" && echo "WARNING: autoreconf still present!" \
-            || echo "OK: autoreconf removed from recipe file"
-
-          echo "=== build_arch section after patch ==="
-          grep -n "def build_arch\|shprint\|configure\|sh\." "$RECIPE" | head -25
-
-          echo "=== Confirm shim is in PATH for this step ==="
-          which autoreconf && autoreconf --version || echo "(shim active)"
 
       - name: Patch buildozer.spec (sdk/ndk paths + local p4a)
         working-directory: sourceCode/FE
@@ -154,9 +97,9 @@ jobs:
           path: |
             sourceCode/FE/.buildozer
             ~/.buildozer
-          key: ${{ runner.os }}-buildozer-py312-ndk27-shimfix-${{ hashFiles('sourceCode/FE/buildozer.spec') }}
+          key: ${{ runner.os }}-buildozer-py312-ndk27-libltdl-${{ hashFiles('sourceCode/FE/buildozer.spec') }}
           restore-keys: |
-            ${{ runner.os }}-buildozer-py312-ndk27-shimfix-
+            ${{ runner.os }}-buildozer-py312-ndk27-libltdl-
             ${{ runner.os }}-buildozer-
 
       - name: Build Android APK with Buildozer
