@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 from kivy.uix.button import Button
 from kivy.metrics import dp
@@ -232,17 +233,18 @@ class AuthScreen(MDScreen):
         self.register_container.bind(minimum_height=self.update_sm_height)
         self.oauth_container.bind(minimum_height=self.update_sm_height)
 
-        # Nhãn hiển thị URL Backend hiện tại ngay dưới form đăng nhập
-        self.server_url_label = MDLabel(
-            text=f"Server: {api.base_url}",
-            halign="center",
-            theme_text_color="Hint",
-            font_style="Body",
-            role="small",
-            size_hint_y=None,
-            height=dp(20),
-        )
-        self.main_container.add_widget(self.server_url_label)
+        # Chỉ hiển thị URL Backend trên màn hình đăng nhập khi bật biến môi trường debug
+        if os.getenv("SHOW_SERVER_URL", "0").strip().lower() in {"1", "true", "yes"}:
+            self.server_url_label = MDLabel(
+                text=f"Server: {api.base_url}",
+                halign="center",
+                theme_text_color="Hint",
+                font_style="Body",
+                role="small",
+                size_hint_y=None,
+                height=dp(20),
+            )
+            self.main_container.add_widget(self.server_url_label)
 
         # Nút bánh răng ở góc trên phải để mở hộp thoại đổi IP Server
         top_right = AnchorLayout(anchor_x="right", anchor_y="top", padding=[dp(8), dp(8)])
