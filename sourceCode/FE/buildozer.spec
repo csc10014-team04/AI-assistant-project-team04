@@ -1,4 +1,4 @@
-﻿[app]
+[app]
 
 # Tﾃｪn 盻ｩng d盻･ng hi盻ハ th盻・trﾃｪn thi蘯ｿt b盻・vﾃ ﾄ黛ｻ杵h danh package Android
 title = University Life Assistant
