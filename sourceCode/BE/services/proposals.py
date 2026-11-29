@@ -59,8 +59,12 @@ def _slots_of(proposal: Proposal) -> list[TimeSlot]:
 
 def _search_window(nlu: NluResult, now_vn: datetime, fallback_start: date | None = None) -> tuple[datetime, datetime]:
     """convert the NLU date window into aware datetimes; never search the past."""
-    start_day = nlu.window_start or fallback_start or now_vn.date()
-    end_day = nlu.window_end or (start_day + timedelta(days=DEFAULT_WINDOW_DAYS - 1))
+    if fallback_start is not None and (nlu.window_start is None or nlu.date_assumed):
+        start_day = fallback_start
+        end_day = fallback_start + timedelta(days=DEFAULT_WINDOW_DAYS - 1)
+    else:
+        start_day = nlu.window_start or fallback_start or now_vn.date()
+        end_day = nlu.window_end or (start_day + timedelta(days=DEFAULT_WINDOW_DAYS - 1))
     ws = datetime.combine(start_day, time(0), tzinfo=VN_TZ)
     we = datetime.combine(end_day + timedelta(days=1), time(0), tzinfo=VN_TZ)
     return max(ws, round_up_to_15m(now_vn)), we
