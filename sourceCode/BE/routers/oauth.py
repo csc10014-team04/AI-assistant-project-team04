@@ -13,7 +13,12 @@ from sqlalchemy.orm import Session
 
 from database import get_db
 from models import AuthIdentity, AuthProvider, User, UserPreference
-from services.security import JWT_ALGORITHM as ALGORITHM, JWT_SECRET_KEY, create_access_token
+from services.security import (
+    JWT_ALGORITHM as ALGORITHM,
+    JWT_SECRET_KEY,
+    create_access_token,
+    create_refresh_token,
+)
 
 router = APIRouter(prefix="/api/v1/auth/oauth", tags=["auth"])
 
@@ -52,6 +57,7 @@ class ExchangeRequest(BaseModel):
 
 class OAuthTokenResponse(BaseModel):
     access_token: str
+    refresh_token: str | None = None
     token_type: str = "bearer"
     user_id: int
     display_name: str
@@ -122,7 +128,9 @@ def fetch_profile(provider: str, code: str, redirect_uri: str) -> tuple[str, str
     subject = data.get(cfg["id_field"])
     if subject in (None, ""):
         raise HTTPException(502, "provider returned no user id")
-    name = data.get(cfg["name_field"]) or data.get("login") or data.get("email") or f"{provider}-user"
+    email_raw = data.get("email")
+    email_alias = email_raw.split("@", 1)[0].strip() if isinstance(email_raw, str) and "@" in email_raw else ""
+    name = data.get(cfg["name_field"]) or data.get("login") or email_alias or f"{provider}-user"
     return str(subject), str(name)[:100]
 
 
@@ -151,6 +159,7 @@ def exchange(provider: str, body: ExchangeRequest, db: Session = Depends(get_db)
         raise HTTPException(status_code=404, detail="user not found")
     return OAuthTokenResponse(
         access_token=create_access_token(resolved_user.id),
+        refresh_token=create_refresh_token(resolved_user.id),
         user_id=resolved_user.id,
         display_name=resolved_user.display_name,
         is_new_user=is_new,

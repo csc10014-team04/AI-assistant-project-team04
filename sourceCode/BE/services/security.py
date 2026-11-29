@@ -2,6 +2,8 @@
 # duty: pic reads, understands, maintains, and fixes any issues in this module.
 import logging
 import os
+import threading
+import uuid
 from datetime import datetime, timedelta
 
 import bcrypt
@@ -21,7 +23,13 @@ _warned_default_jwt = False
 
 JWT_SECRET_KEY = os.getenv("JWT_SECRET_KEY", _DEFAULT_JWT_SECRET)
 JWT_ALGORITHM = "HS256"
-ACCESS_TOKEN_EXPIRE_MINUTES = int(os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", "1440"))
+ACCESS_TOKEN_EXPIRE_MINUTES = int(os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", "30"))
+REFRESH_TOKEN_EXPIRE_MINUTES = int(os.getenv("REFRESH_TOKEN_EXPIRE_MINUTES", "10080"))
+MAX_BCRYPT_PASSWORD_BYTES = 72
+
+_REVOKE_LOCK = threading.Lock()
+_REVOKED_JTIS: dict[str, float] = {}
+_USER_TOKEN_GEN: dict[int, int] = {}
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/v1/auth/login")
 
@@ -46,37 +54,76 @@ def validate_security_config() -> None:
 def hash_password(plain_password: str) -> str:
     """
     input: plain_password (str) submitted during account registration.
-    core logic: generate a random per-password salt and compute bcrypt digest.
+    core logic: enforce bcrypt 72-byte UTF-8 ceiling, generate per-password salt, and compute digest.
     output: str containing utf-8 bcrypt hash string safe for mysql storage.
-    typical flow: plain str -> encode utf-8 -> bcrypt.hashpw with salt -> decode utf-8.
+    typical flow: plain str -> validate <= 72 bytes -> bcrypt.hashpw with salt -> decode utf-8.
     """
+    raw_bytes = plain_password.encode("utf-8")
+    if len(raw_bytes) > MAX_BCRYPT_PASSWORD_BYTES:
+        raise ValueError("password must not exceed 72 UTF-8 bytes")
     salt = bcrypt.gensalt()  # random 16-byte salt prevents rainbow-table attacks
-    hashed = bcrypt.hashpw(plain_password.encode("utf-8"), salt)
+    hashed = bcrypt.hashpw(raw_bytes, salt)
     return hashed.decode("utf-8")
 
 
 def verify_password(plain_password: str, hashed_password: str) -> bool:
     """
     input: plain_password (str) from login attempt and hashed_password (str) from db.
-    core logic: run constant-time bcrypt comparison while catching malformed hash formats.
-    output: bool (True when password matches digest, False on mismatch or corrupted hash).
-    typical flow: valid password -> True; wrong password -> False; invalid salt string -> False.
+    core logic: guard bcrypt 72-byte ceiling and run constant-time comparison while catching bad hashes.
+    output: bool (True when password matches digest, False on mismatch, oversize input, or bad hash).
+    typical flow: valid password -> True; wrong or >72B password -> False; invalid salt -> False.
     """
     try:
-        return bcrypt.checkpw(
-            plain_password.encode("utf-8"),
-            hashed_password.encode("utf-8"),
-        )
+        raw_bytes = plain_password.encode("utf-8")
+        if len(raw_bytes) > MAX_BCRYPT_PASSWORD_BYTES:
+            return False  # reject >72-byte input cleanly without crashing bcrypt 5
+        return bcrypt.checkpw(raw_bytes, hashed_password.encode("utf-8"))
     except ValueError:
         return False  # avoid 500 crash if stored hash format is corrupted
+
+
+def revoke_token(jti: str, exp_timestamp: float | None = None) -> None:
+    """mark a specific token jti as revoked until its expiry timestamp."""
+    if not jti:
+        return
+    now_ts = datetime.now(UTC_TZ).timestamp()
+    exp_ts = float(exp_timestamp) if exp_timestamp is not None else (now_ts + REFRESH_TOKEN_EXPIRE_MINUTES * 60)
+    with _REVOKE_LOCK:
+        stale = [k for k, v in _REVOKED_JTIS.items() if v <= now_ts]
+        for k in stale:
+            del _REVOKED_JTIS[k]
+        _REVOKED_JTIS[jti] = exp_ts
+
+
+def revoke_user_tokens(user_id: int) -> int:
+    """advance per-user token generation so all previously issued access/refresh tokens become invalid."""
+    with _REVOKE_LOCK:
+        next_gen = _USER_TOKEN_GEN.get(int(user_id), 0) + 1
+        _USER_TOKEN_GEN[int(user_id)] = next_gen
+        return next_gen
+
+
+def clear_revoked_tokens() -> None:
+    """reset in-memory revocation tables (for test isolation)."""
+    with _REVOKE_LOCK:
+        _REVOKED_JTIS.clear()
+        _USER_TOKEN_GEN.clear()
+
+
+def _is_token_revoked(user_id: int, jti: str | None, gen: int) -> bool:
+    now_ts = datetime.now(UTC_TZ).timestamp()
+    with _REVOKE_LOCK:
+        if jti and _REVOKED_JTIS.get(jti, 0.0) > now_ts:
+            return True
+        return gen < _USER_TOKEN_GEN.get(int(user_id), 0)
 
 
 def create_access_token(user_id: int, expires_delta: timedelta | None = None) -> str:
     """
     input: user_id (int) and optional custom lifetime expires_delta (timedelta | None).
-    core logic: build jwt claims (sub, iat, exp) in utc and sign with HS256 secret key.
-    output: str containing compact signed jwt bearer token.
-    typical flow: compute utc now & exp -> pack sub=str(user_id) -> jwt.encode -> token str.
+    core logic: build jwt claims (sub, type='access', jti, gen, iat, exp) in utc and sign with HS256.
+    output: str containing compact signed jwt access token.
+    typical flow: compute utc now & exp -> pack claims -> jwt.encode -> token str.
     """
     now = datetime.now(UTC_TZ)
     expire = now + (
@@ -84,21 +131,42 @@ def create_access_token(user_id: int, expires_delta: timedelta | None = None) ->
         if expires_delta is not None
         else timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
     )
+    with _REVOKE_LOCK:
+        gen = _USER_TOKEN_GEN.get(int(user_id), 0)
     payload = {
         "sub": str(user_id),  # rfc 7519 requires subject claim as string
+        "type": "access",
+        "jti": uuid.uuid4().hex,
+        "gen": gen,
         "iat": now,
         "exp": expire,
     }
     return jwt.encode(payload, JWT_SECRET_KEY, algorithm=JWT_ALGORITHM)
 
 
-def decode_access_token(token: str) -> int:
-    """
-    input: token (str) extracted from HTTP Authorization Bearer header.
-    core logic: verify HS256 signature and expiration timestamp, then parse integer user_id.
-    output: int representing authenticated user_id (or raises HTTP 401 on any token flaw).
-    typical flow: valid token -> int(sub); expired/tampered/missing sub -> raise 401.
-    """
+def create_refresh_token(user_id: int, expires_delta: timedelta | None = None) -> str:
+    """issue a longer-lived refresh JWT bound to user_id and current revocation generation."""
+    now = datetime.now(UTC_TZ)
+    expire = now + (
+        expires_delta
+        if expires_delta is not None
+        else timedelta(minutes=REFRESH_TOKEN_EXPIRE_MINUTES)
+    )
+    with _REVOKE_LOCK:
+        gen = _USER_TOKEN_GEN.get(int(user_id), 0)
+    payload = {
+        "sub": str(user_id),
+        "type": "refresh",
+        "jti": uuid.uuid4().hex,
+        "gen": gen,
+        "iat": now,
+        "exp": expire,
+    }
+    return jwt.encode(payload, JWT_SECRET_KEY, algorithm=JWT_ALGORITHM)
+
+
+def decode_access_token_claims(token: str) -> dict:
+    """decode and verify access JWT claims including signature, expiry, token type, and revocation."""
     credentials_error = HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
         detail="invalid or expired authentication token",
@@ -109,8 +177,54 @@ def decode_access_token(token: str) -> int:
         sub = payload.get("sub")
         if sub is None:
             raise credentials_error  # reject token missing subject claim
-        return int(sub)
+        tok_type = payload.get("type")
+        if tok_type is not None and tok_type != "access":
+            raise credentials_error  # never accept refresh token as bearer access token
+        user_id = int(sub)
+        jti = str(payload.get("jti") or "")
+        gen = int(payload.get("gen") or 0)
+        if _is_token_revoked(user_id, jti or None, gen):
+            raise credentials_error
+        return payload
+    except HTTPException:
+        raise
     except (jwt.PyJWTError, ValueError, TypeError) as exc:
+        raise credentials_error from exc
+
+
+def decode_access_token(token: str) -> int:
+    """
+    input: token (str) extracted from HTTP Authorization Bearer header.
+    core logic: verify HS256 signature, expiration, type, and revocation, then parse integer user_id.
+    output: int representing authenticated user_id (or raises HTTP 401 on any token flaw).
+    typical flow: valid token -> int(sub); expired/tampered/revoked -> raise 401.
+    """
+    return int(decode_access_token_claims(token)["sub"])
+
+
+def decode_refresh_token(token: str) -> tuple[int, str, float]:
+    """verify a refresh JWT and return (user_id, jti, exp_timestamp) or raise HTTP 401."""
+    credentials_error = HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail="invalid or expired refresh token",
+        headers={"WWW-Authenticate": "Bearer"},
+    )
+    try:
+        payload = jwt.decode(token, JWT_SECRET_KEY, algorithms=[JWT_ALGORITHM])
+        if payload.get("type") != "refresh":
+            raise credentials_error
+        user_id = int(payload["sub"])
+        jti = str(payload.get("jti") or "")
+        if not jti:
+            raise credentials_error
+        gen = int(payload.get("gen") or 0)
+        if _is_token_revoked(user_id, jti, gen):
+            raise credentials_error
+        exp_ts = float(payload.get("exp") or 0.0)
+        return user_id, jti, exp_ts
+    except HTTPException:
+        raise
+    except (jwt.PyJWTError, KeyError, ValueError, TypeError) as exc:
         raise credentials_error from exc
 
 
