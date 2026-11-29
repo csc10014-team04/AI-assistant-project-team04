@@ -618,6 +618,9 @@ def test_assistant_reset_wide_window_english_dates_and_normalizer(client, monkey
     # pure english tokens must not be rewritten into vietnamese diacritics
     assert "gap" in normalize_text("Mind the gap vs other").text.lower()
     assert nlu.rule_based_understand("play soccer on Friday from 2pm to 5pm for 1 hour").title == "play soccer"
+    assert nlu.rule_based_understand("I want to play Identity V morning at 9am, schedule it").title == "play Identity V"
+    assert nlu.rule_based_understand("I want to play Identity V in the morning, help me schedule it").title == "play Identity V"
+    assert nlu.rule_based_understand("I also have a conference on Sunday, help me schedule it").title == "conference"
 
     # english weekday & iso date resolution
     ref = datetime(2026, 11, 24, 9, 0, tzinfo=VN_TZ)  # tuesday
@@ -665,6 +668,284 @@ def test_assistant_reset_wide_window_english_dates_and_normalizer(client, monkey
 def test_search_date_word_boundary_ctdl_not_thursday():
     meta = search_engine.optimize_search_query("ctdl", datetime(2026, 11, 24, 9, 0, tzinfo=VN_TZ))
     assert meta["date_hint"] is None and meta["window_start"] is None
+
+
+def test_casual_durations_and_one_sided_clock_bounds():
+    cases = [
+        ("one and a half hr", 90),
+        ("1 n a half pls", 90),
+        ("an hour and a half", 90),
+        ("1 hr n a half", 90),
+        ("two and a half hours", 150),
+        ("half an hour", 30),
+        ("half hr", 30),
+        ("a quarter of an hour", 15),
+        ("a couple hours", 120),
+        ("one hr", 60),
+        ("thirty mins", 30),
+        ("45m", 45),
+        ("1h30m", 90),
+        ("một tiếng rưỡi", 90),
+        ("nửa tiếng", 30),
+    ]
+    for phrase, expected in cases:
+        assert nlu.extract_duration_minutes(phrase) == expected, phrase
+        assert nlu.has_duration_phrase(phrase) is True, phrase
+
+    bare_res = nlu.rule_based_understand("1 n a half pls")
+    assert bare_res.intent == "schedule_task"
+    assert bare_res.duration_minutes == 90
+    assert bare_res.title is None
+
+    titled_res = nlu.rule_based_understand("play basketball for one and a half hr")
+    assert titled_res.intent == "schedule_task"
+    assert titled_res.duration_minutes == 90
+    assert titled_res.title == "play basketball"
+
+    # one-sided clock bounds must constrain requested_start/end without inventing fake duration
+    assert nlu.parse_clock_constraint("i want to play on dec 26, after 3pm") == (900, 1380)
+    assert nlu.extract_time_range_minutes("i want to play on dec 26, after 3pm") is None
+    assert nlu.parse_clock_constraint("before 5pm") == (360, 1020)
+    assert nlu.parse_clock_constraint("sau 3h") == (900, 1380)
+    assert nlu.parse_clock_constraint("at 4pm") == (960, 1380)
+
+
+def test_reschedule_after_3pm_does_not_redirect_to_search(client, monkeypatch):
+    from datetime import timedelta
+
+    u = _register(client, "resched_3pm")
+    target_day = datetime.now(VN_TZ).date() + timedelta(days=20)
+    day_hint = target_day.strftime("%b %d").lower()
+    target_day_2 = target_day + timedelta(days=2)
+    day_hint_2 = target_day_2.strftime("%b %d").lower()
+
+    replies = iter([
+        {"intent": "schedule_task", "title": "play basketball", "duration_minutes": 90, "date_hint": None},
+        {"intent": "reschedule", "title": None, "duration_minutes": None, "date_hint": day_hint},
+        {"intent": "reschedule", "title": None, "duration_minutes": None, "date_hint": day_hint_2},
+        {"intent": "query_schedule", "title": None, "duration_minutes": None, "date_hint": None},
+    ])
+    monkeypatch.setattr(
+        nlu.httpx,
+        "Client",
+        lambda *a, **kw: REAL_HTTPX_CLIENT(
+            transport=httpx.MockTransport(
+                lambda req: httpx.Response(200, json={"choices": [{"message": {"content": json.dumps(next(replies))}}]})
+            )
+        ),
+    )
+
+    # 1. initial proposal
+    r1 = client.post(
+        "/api/v1/assistant/understand",
+        headers=u["h"],
+        json={"prompt": "play basketball 1.5 hr"},
+    )
+    assert r1.status_code == 200
+    p1 = r1.json()["proposal"]
+    assert p1 is not None
+
+    # 2. reschedule with date + "after 3pm" -> must land >= 15:00 on target_day
+    r2 = client.post(
+        "/api/v1/assistant/understand",
+        headers=u["h"],
+        json={"prompt": f"i want to play on {day_hint}, after 3pm", "reschedule_proposal_id": p1["id"]},
+    )
+    assert r2.status_code == 200
+    body2 = r2.json()
+    assert body2["redirect_target"] is None
+    p2 = body2["proposal"]
+    assert p2 is not None
+    p2_start = datetime.fromisoformat(p2["start_time"]).astimezone(VN_TZ)
+    assert p2_start.date() == target_day
+    assert p2_start.hour >= 15
+
+    # 3. reschedule to target_day_2 without time constraint (gets < 15:00 slot like 08:00/12:00),
+    # then reschedule with bare "after 3pm please" while LLM guesses query_schedule -> must stay on target_day_2 & >= 15:00
+    r3 = client.post(
+        "/api/v1/assistant/understand",
+        headers=u["h"],
+        json={"prompt": f"i want to play on {day_hint_2}", "reschedule_proposal_id": p2["id"]},
+    )
+    assert r3.status_code == 200 and r3.json()["proposal"] is not None
+    p3 = r3.json()["proposal"]
+
+    r4 = client.post(
+        "/api/v1/assistant/understand",
+        headers=u["h"],
+        json={"prompt": "after 3pm please", "reschedule_proposal_id": p3["id"]},
+    )
+    assert r4.status_code == 200
+    body4 = r4.json()
+    assert body4["redirect_target"] is None
+    p4 = body4["proposal"]
+    assert p4 is not None
+    p4_start = datetime.fromisoformat(p4["start_time"]).astimezone(VN_TZ)
+    assert p4_start.date() == target_day_2
+    assert p4_start.hour >= 15
+
+
+def test_academic_rag_vietnamese_vs_english_bilingual_policy(client, monkeypatch, tmp_path):
+    u = _register(client, "rag_bilingual")
+    monkeypatch.setattr(rag, "RAG_DIR", tmp_path)
+
+    handbook = (
+        "Quy chế học vụ ngành Công nghệ Thông tin (CNTT): Sinh viên cần tích lũy tối thiểu 138 tín chỉ "
+        "và đạt chuẩn ngoại ngữ đầu ra để xét tốt nghiệp.\n"
+    ).encode("utf-8")
+    up_ok = client.post(
+        "/api/v1/search/academic/documents",
+        headers=u["h"],
+        files={"file": ("quy_che_cntt.txt", handbook, "text/plain")},
+    )
+    assert up_ok.status_code == 200
+
+    # language detector must skip accented Vietnamese, unaccented Vietnamese, and course codes
+    assert search_engine._is_english_academic_query("Điều kiện tốt nghiệp ngành CNTT?") is False
+    assert search_engine._is_english_academic_query("hoc phi mot tin chi bao nhieu") is False
+    assert search_engine._is_english_academic_query("dieu kien tot nghiep cntt") is False
+    assert search_engine._is_english_academic_query("giang vien le hoai bac") is False
+    assert search_engine._is_english_academic_query("CSC10004") is False
+    assert search_engine._is_english_academic_query("How many credits are required to graduate in CNTT?") is True
+
+    prompts_seen: list[list[dict]] = []
+
+    def dispatch(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        msgs = body.get("messages") or []
+        prompts_seen.append(msgs)
+        sys_msg = msgs[0]["content"] if msgs else ""
+        if "concise Vietnamese search keywords" in sys_msg:
+            return httpx.Response(200, json={"choices": [{"message": {"content": "điều kiện tốt nghiệp tín chỉ công nghệ thông tin"}}]})
+        return httpx.Response(200, json={"choices": [{"message": {"content": "Sinh viên ngành CNTT cần tích lũy tối thiểu 138 tín chỉ để xét tốt nghiệp."}}]})
+
+    monkeypatch.setattr(
+        search_engine.httpx,
+        "Client",
+        lambda *a, **kw: REAL_HTTPX_CLIENT(transport=httpx.MockTransport(dispatch)),
+    )
+
+    # 1. unaccented Vietnamese -> 0 translation calls (only 1 synthesis call), Vietnamese output, NO English note
+    res_vn_unacc = client.post(
+        "/api/v1/search/academic/ask",
+        headers=u["h"],
+        json={"query": "dieu kien tot nghiep nganh cntt"},
+    )
+    assert res_vn_unacc.status_code == 200
+    b_vn = res_vn_unacc.json()
+    assert len(prompts_seen) == 1
+    assert search_engine.ENGLISH_QUERY_VN_OUTPUT_NOTE not in b_vn["answer"]
+    assert "138 tín chỉ" in b_vn["answer"]
+
+    # 2. English query -> calls EN->VN keyword translation + VN RAG synthesis, preserves Vietnamese answer + English note
+    prompts_seen.clear()
+    res_en = client.post(
+        "/api/v1/search/academic/ask",
+        headers=u["h"],
+        json={"query": "What is the minimum credit requirement for graduation in CNTT?"},
+    )
+    assert res_en.status_code == 200
+    b_en = res_en.json()
+    assert len(prompts_seen) == 2
+    assert prompts_seen[1][0]["content"].find("in Vietnamese") != -1
+    assert b_en["answer"].startswith(search_engine.ENGLISH_QUERY_VN_OUTPUT_NOTE)
+    assert "138 tín chỉ" in b_en["answer"]
+
+    # 3. English query when translation LLM times out -> falls back cleanly to static _KB_ABBREVIATIONS without crash
+    def trans_timeout_rag_ok(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        msgs = body.get("messages") or []
+        sys_msg = msgs[0]["content"] if msgs else ""
+        if "concise Vietnamese search keywords" in sys_msg:
+            raise httpx.ReadTimeout("translation timed out")
+        return httpx.Response(200, json={"choices": [{"message": {"content": "Theo quy chế, cần tối thiểu 138 tín chỉ để xét tốt nghiệp."}}]})
+
+    monkeypatch.setattr(
+        search_engine.httpx,
+        "Client",
+        lambda *a, **kw: REAL_HTTPX_CLIENT(transport=httpx.MockTransport(trans_timeout_rag_ok)),
+    )
+    res_en_dict_fb = client.post(
+        "/api/v1/search/academic/ask",
+        headers=u["h"],
+        json={"query": "How many credits for graduation in CNTT?"},
+    )
+    assert res_en_dict_fb.status_code == 200
+    b_en_fb = res_en_dict_fb.json()
+    assert b_en_fb["fallback_mode"] is False
+    assert b_en_fb["answer"].startswith(search_engine.ENGLISH_QUERY_VN_OUTPUT_NOTE)
+    assert "138 tín chỉ" in b_en_fb["answer"]
+
+
+def test_academic_fallback_dedup_language_urls_and_sentence_chunking(client, monkeypatch, tmp_path):
+    # 1. ambiguous Vietnamese phrases must NOT trigger English detection or English note
+    for vn_phrase in ("mang may tinh", "may tinh mang", "diem ren luyen", "dinh ba tien"):
+        assert search_engine._is_english_academic_query(vn_phrase) is False
+    assert search_engine._is_english_academic_query("computer network") is True
+    assert "originally written in Vietnamese" in search_engine.ENGLISH_QUERY_VN_OUTPUT_NOTE
+
+    # 2. sentence-aware chunk_text must never split mid-word/mid-sentence on overlap or discard tail text
+    long_doc = (
+        "Khoa Công nghệ Thông tin có chín phòng máy tính thực hành kết nối internet tốc độ cao. "
+        "Các máy tính được bảo trì thường xuyên và nâng cấp định kỳ hàng năm để phục vụ sinh viên nghiên cứu. "
+        "Sinh viên phải tuân thủ quy định sử dụng AI có trách nhiệm trong học tập và thi cử tại trường."
+    )
+    chunks = rag.chunk_text(long_doc, size=140, overlap=95)
+    assert len(chunks) >= 2
+    assert all(len(c) <= 140 for c in chunks)
+    assert "trí tuệ" not in chunks[1]
+    assert chunks[1].startswith(("Các máy", "Sinh viên"))
+    assert "thi cử tại trường." in chunks[-1]
+
+    # 3. _parse_uniinfo_markdown extracts public source_url and strips frontmatter + decorative runs
+    crawler_path = Path(__file__).resolve().parents[2] / "Database" / "knowledgebase" / "crawler" / "load_into_backend_kb.py"
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("_test_kb_loader", crawler_path)
+    loader_mod = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(loader_mod)
+    sample_md = (
+        "---\n"
+        "title: \"Thong bao diem ren luyen\"\n"
+        "source_url: https://hcmus.edu.vn/diem-ren-luyen-hk2/\n"
+        "---\n\n"
+        "## Điểm rèn luyện sinh viên\n"
+        "Thông báo chính thức —————————— Kết quả rèn luyện học kỳ 2.\n"
+    )
+    src_url, body = loader_mod._parse_uniinfo_markdown(sample_md, "hcmus")
+    assert src_url == "https://hcmus.edu.vn/diem-ren-luyen-hk2/"
+    assert "---" not in body and "##" not in body and "————" not in body
+
+    # 4. offline LLM fallback answer must stay concise (zero duplicated excerpt or internal .md refs)
+    rag_dir = tmp_path / "rag"
+    rag.VectorIndex(search_engine.ACADEMIC_KB_OWNER_ID, directory=rag_dir).replace_source(
+        src_url, [body] + chunks
+    )
+    monkeypatch.setenv("RAG_DATA_DIR", str(rag_dir))
+    u = _register(client, "fb_dedup")
+    def _offline(_req: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectTimeout("ai offline")
+
+    monkeypatch.setattr(
+        search_engine.httpx,
+        "Client",
+        lambda *a, **kw: REAL_HTTPX_CLIENT(transport=httpx.MockTransport(_offline)),
+    )
+    res_vn = search_engine.ask_academic_knowledge_base(
+        "diem ren luyen", db=None, user_id=u["id"], directory=rag_dir
+    )
+    assert res_vn["fallback_mode"] is True
+    assert "ai assistant is currently busy" in res_vn["answer"].lower()
+    assert search_engine.ENGLISH_QUERY_VN_OUTPUT_NOTE not in res_vn["answer"]
+    assert all(c["source"].startswith("https://") for c in res_vn["citations"])
+    assert res_vn["citations"][0]["source"] not in res_vn["answer"]
+    assert res_vn["citations"][0]["text"][:25] not in res_vn["answer"]
+
+    res_en = search_engine.ask_academic_knowledge_base(
+        "computer network", db=None, user_id=u["id"], directory=rag_dir
+    )
+    assert res_en["fallback_mode"] is True
+    assert res_en["answer"].startswith(search_engine.ENGLISH_QUERY_VN_OUTPUT_NOTE)
 
 
 def test_ocr_line_band_sorting_and_image_upscaling():
