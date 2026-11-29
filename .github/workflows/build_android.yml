@@ -47,11 +47,12 @@ jobs:
               chat_path.write_text('{"user_guest": {"sessions": []}}', encoding="utf-8")
           EOF
 
-      # Bước 3: Cài đặt Python 3.12 và Java 17 (phục vụ Android SDK / Gradle)
-      - name: Set up Python 3.12
+      # Bước 3: Cài đặt Python 3.11 (runner build tool) và Java 17 (phục vụ Android SDK / Gradle)
+      # Lưu ý: p4a sẽ tự biên dịch Python 3.11.11 cho Android theo buildozer.spec
+      - name: Set up Python 3.11
         uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: "3.11"
 
       - name: Set up Java 17
         uses: actions/setup-java@v4
@@ -59,16 +60,17 @@ jobs:
           distribution: "temurin"
           java-version: "17"
 
-      # Bước 4: Cài đặt các gói hệ thống Ubuntu và Buildozer + Cython
+      # Bước 4: Cài đặt các gói hệ thống Ubuntu và Buildozer + Cython + p4a mới nhất
       - name: Install system dependencies and Buildozer
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             git zip unzip autoconf libtool pkg-config \
-            zlib1g-dev libncurses-dev cmake libffi-dev \
-            libssl-dev automake build-essential ccache lld
+            zlib1g-dev libncurses5-dev libncursesw5-dev cmake libffi-dev \
+            libssl-dev automake build-essential ccache lld \
+            python3-dev libc6-dev-i386 lib32z1 lib32stdc++6
           python -m pip install --upgrade pip
-          pip install buildozer "cython>=0.29.36,<3.1"
+          pip install buildozer "cython>=0.29.36,<3.1" python-for-android
 
       # Bước 5: Cache thư mục .buildozer để các lần build sau nhanh hơn (không phải tải lại SDK/NDK)
       - name: Cache Buildozer global and local directories

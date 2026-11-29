@@ -20,7 +20,7 @@ version = 1.0.0
 # - requests, urllib3, certifi, charset-normalizer, idna: gọi HTTP API tới Backend FastAPI
 # - plyer, pyjnius: cầu nối gọi API native Android (chọn file, thông báo, AlarmManager)
 # - materialyoucolor, materialshapes, asyncgui, asynckivy, pillow: phụ thuộc bắt buộc của KivyMD 2.0.0 & xử lý ảnh
-requirements = python3==3.12.10,kivy==2.3.1,kivymd==2.0.0,requests,urllib3,certifi,charset-normalizer,idna,plyer,materialyoucolor,materialshapes,asyncgui,asynckivy,pyjnius,pillow
+requirements = python3==3.11.11,kivy==2.3.1,kivymd==2.0.0,requests,urllib3,certifi,charset-normalizer,idna,plyer,materialyoucolor==3.0.4,materialshapes==0.3,asyncgui==0.6.3,asynckivy==0.6.4,pyjnius,pillow
 
 # Cấu hình hướng màn hình dọc (portrait) và không ẩn thanh trạng thái hệ thống
 orientation = portrait
