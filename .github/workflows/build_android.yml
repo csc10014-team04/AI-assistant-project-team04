@@ -78,49 +78,28 @@ jobs:
           python -m pip install --upgrade pip
           pip install "cython>=0.29.36,<3.1" buildozer
 
-      # Clone p4a truoc, patch libffi recipe de bo autoreconf
-      # Viet script ra file de tranh loi IndentationError khi dung heredoc trong yaml
+      # Clone p4a va patch libffi recipe: xoa dong autoreconf bang grep -v
+      # (tranh YAML parse error cua heredoc Python - Python script o column 0 vi pham YAML block indent)
       - name: Clone python-for-android and patch libffi recipe
         run: |
           git clone --depth 1 https://github.com/kivy/python-for-android.git /tmp/p4a
-          
-          echo "=== FULL libffi recipe (cat -n) ==="
-          cat -n /tmp/p4a/pythonforandroid/recipes/libffi/__init__.py
-          echo "=== END ==="
-          
-          # Viet patch script ra file (tranh IndentationError cua heredoc trong yaml)
-          cat > /tmp/patch_libffi.py << 'PEOF'
-import sys
+          RECIPE=/tmp/p4a/pythonforandroid/recipes/libffi/__init__.py
 
-path = '/tmp/p4a/pythonforandroid/recipes/libffi/__init__.py'
-with open(path) as f:
-    lines = f.readlines()
+          echo "=== Lines with autoreconf ==="
+          grep -n "autoreconf" "$RECIPE" || echo "(none found)"
 
-print("=== Lines containing 'autoreconf': ===")
-for i, line in enumerate(lines, 1):
-    if 'autoreconf' in line:
-        print(f"  Line {i}: {line.rstrip()!r}")
+          echo "=== Full libffi recipe ==="
+          cat -n "$RECIPE"
 
-patched = [l for l in lines if 'autoreconf' not in l and 'autoupdate' not in l]
-removed = len(lines) - len(patched)
-print(f"Removed {removed} line(s)")
+          # Xoa tat ca dong chua "autoreconf" bang grep -v (don gian, khong co heredoc)
+          grep -v "autoreconf" "$RECIPE" > /tmp/libffi_patched.py
+          mv /tmp/libffi_patched.py "$RECIPE"
 
-with open(path, 'w') as f:
-    f.writelines(patched)
+          echo "=== Verify: grep autoreconf after patch ==="
+          grep -n "autoreconf" "$RECIPE" && echo "ERROR: still found!" || echo "OK: autoreconf removed"
 
-with open(path) as f:
-    final = f.read()
-if 'autoreconf' in final:
-    print("ERROR: autoreconf still in file!", file=sys.stderr)
-    sys.exit(1)
-print("SUCCESS: autoreconf removed from libffi recipe")
-PEOF
-          
-          python3 /tmp/patch_libffi.py
-          
-          echo "=== build_arch after patch ==="
-          grep -n "def build_arch\|shprint\|autoreconf\|configure\|sh\." \
-            /tmp/p4a/pythonforandroid/recipes/libffi/__init__.py | head -20
+          echo "=== build_arch section ==="
+          grep -n "def build_arch\|shprint\|configure\|sh\." "$RECIPE" | head -20
 
       - name: Patch buildozer.spec to use pre-installed SDK/NDK and local p4a
         working-directory: sourceCode/FE
