@@ -1,8 +1,8 @@
 name: Build Android APK (FE)
 
-# Kích hoạt workflow khi:
-# 1. Có thay đổi trong thư mục sourceCode/FE hoặc file workflow này trên nhánh main hoặc Front-end
-# 2. Hoặc bấm nút "Run workflow" thủ công trên tab Actions của GitHub
+# Kich hoat workflow khi:
+# 1. Co thay doi trong thu muc sourceCode/FE hoac file workflow nay tren nhanh main hoac Front-end
+# 2. Hoac bam nut "Run workflow" thu cong tren tab Actions cua GitHub
 on:
   push:
     branches:
@@ -19,12 +19,11 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      # Bước 1: Tải mã nguồn từ repository về máy ảo Ubuntu của GitHub
+      # Buoc 1: Tai ma nguon tu repository ve may ao Ubuntu cua GitHub
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      # Bước 2: Làm sạch token đăng nhập cá nhân & lịch sử chat trên runner trước khi đóng gói APK
-      # (Giữ lại settings.base_url nếu có, chỉ xóa phần auth để tránh lộ token trong APK)
+      # Buoc 2: Lam sach token dang nhap ca nhan & lich su chat truoc khi dong goi APK
       - name: Sanitize local session files before packaging
         run: |
           python3 - << 'EOF'
@@ -47,12 +46,13 @@ jobs:
               chat_path.write_text('{"user_guest": {"sessions": []}}', encoding="utf-8")
           EOF
 
-      # Bước 3: Cài đặt Python 3.11 (runner build tool) và Java 17 (phục vụ Android SDK / Gradle)
-      # Lưu ý: p4a sẽ tự biên dịch Python 3.11.11 cho Android theo buildozer.spec
-      - name: Set up Python 3.11
+      # Buoc 3: Cai dat Python 3.12 (runner build tool) va Java 17 (Android SDK / Gradle)
+      # Ghi chu: p4a se tu bien dich Python 3.12.10 cho Android tu source theo buildozer.spec
+      #          Android NDK r27b (2024) ho tro Python 3.12.x tot hon r25b
+      - name: Set up Python 3.12
         uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
+          python-version: "3.12"
 
       - name: Set up Java 17
         uses: actions/setup-java@v4
@@ -60,8 +60,8 @@ jobs:
           distribution: "temurin"
           java-version: "17"
 
-      # Bước 4: Cài đặt các gói hệ thống Ubuntu và Buildozer + Cython + p4a mới nhất
-      - name: Install system dependencies and Buildozer
+      # Buoc 4: Cai cac goi he thong Ubuntu can cho cross-compile ARM Android
+      - name: Install system dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
@@ -69,27 +69,36 @@ jobs:
             zlib1g-dev libncurses5-dev libncursesw5-dev cmake libffi-dev \
             libssl-dev automake build-essential ccache lld \
             python3-dev libc6-dev-i386 lib32z1 lib32stdc++6
-          python -m pip install --upgrade pip
-          pip install buildozer "cython>=0.29.36,<3.1" python-for-android
 
-      # Bước 5: Cache thư mục .buildozer để các lần build sau nhanh hơn (không phải tải lại SDK/NDK)
+      # Buoc 5: Cai Buildozer + Cython + python-for-android tu GitHub main
+      # Dung p4a tu git de co day du recipe Python 3.12 + NDK r27b
+      - name: Install Buildozer and python-for-android
+        run: |
+          python -m pip install --upgrade pip
+          pip install \
+            "cython>=0.29.36,<3.1" \
+            buildozer \
+            git+https://github.com/kivy/python-for-android.git
+
+      # Buoc 6: Cache thu muc .buildozer de cac lan build sau nhanh hon (khong phai tai lai SDK/NDK)
       - name: Cache Buildozer global and local directories
         uses: actions/cache@v4
         with:
           path: |
             sourceCode/FE/.buildozer
             ~/.buildozer
-          key: ${{ runner.os }}-buildozer-${{ hashFiles('sourceCode/FE/buildozer.spec') }}
+          key: ${{ runner.os }}-buildozer-py312-ndk27b-${{ hashFiles('sourceCode/FE/buildozer.spec') }}
           restore-keys: |
+            ${{ runner.os }}-buildozer-py312-ndk27b-
             ${{ runner.os }}-buildozer-
 
-      # Bước 6: Chạy Buildozer để biên dịch file .apk từ sourceCode/FE/buildozer.spec
+      # Buoc 7: Chay Buildozer de bien dich file .apk tu sourceCode/FE/buildozer.spec
       - name: Build Android APK with Buildozer
         working-directory: sourceCode/FE
         run: |
           buildozer -v android debug
 
-      # Bước 7: Tải file .apk vừa build lên mục Artifacts của GitHub Actions để tải về điện thoại
+      # Buoc 8: Tai file .apk vua build len muc Artifacts cua GitHub Actions de tai ve dien thoai
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:

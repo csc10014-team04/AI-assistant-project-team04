@@ -1,53 +1,53 @@
-[app]
+﻿[app]
 
-# Tên ứng dụng hiển thị trên thiết bị và định danh package Android
+# Tﾃｪn 盻ｩng d盻･ng hi盻ハ th盻・trﾃｪn thi蘯ｿt b盻・vﾃ ﾄ黛ｻ杵h danh package Android
 title = University Life Assistant
 package.name = universityassistant
 package.domain = org.team04
 
-# Thư mục mã nguồn gốc (chứa main.py) và các phần mở rộng file được đóng gói vào APK
+# Thﾆｰ m盻･c mﾃ｣ ngu盻渡 g盻祖 (ch盻ｩa main.py) vﾃ cﾃ｡c ph蘯ｧn m盻・r盻冢g file ﾄ柁ｰ盻｣c ﾄ妥ｳng gﾃｳi vﾃo APK
 source.dir = .
 source.include_exts = py,png,jpg,jpeg,kv,atlas,json,xml
 
-# Biểu tượng ứng dụng (sử dụng file icon trong assets/)
-# Lưu ý: Buildozer/Android yêu cầu định dạng .png; nếu build báo lỗi với .ico, cần chuyển icon.ico -> icon.png
+# Bi盻ブ tﾆｰ盻｣ng 盻ｩng d盻･ng (s盻ｭ d盻･ng file icon trong assets/)
+# Lﾆｰu ﾃｽ: Buildozer/Android yﾃｪu c蘯ｧu ﾄ黛ｻ杵h d蘯｡ng .png; n蘯ｿu build bﾃ｡o l盻擁 v盻嬖 .ico, c蘯ｧn chuy盻ハ icon.ico -> icon.png
 icon.filename = %(source.dir)s/assets/icon.png
 
-# Phiên bản ứng dụng
+# Phiﾃｪn b蘯｣n 盻ｩng d盻･ng
 version = 1.0.0
 
-# Danh sách thư viện Python & Android bridge cần đóng gói (chuẩn Python 3.12.10, Kivy 2.3.1, KivyMD 2.0.0)
-# - requests, urllib3, certifi, charset-normalizer, idna: gọi HTTP API tới Backend FastAPI
-# - plyer, pyjnius: cầu nối gọi API native Android (chọn file, thông báo, AlarmManager)
-# - materialyoucolor, materialshapes, asyncgui, asynckivy, pillow: phụ thuộc bắt buộc của KivyMD 2.0.0 & xử lý ảnh
-requirements = python3==3.11.11,kivy==2.3.1,kivymd==2.0.0,requests,urllib3,certifi,charset-normalizer,idna,plyer,materialyoucolor==3.0.4,materialshapes==0.3,asyncgui==0.6.3,asynckivy==0.6.4,pyjnius,pillow
+# Danh sﾃ｡ch thﾆｰ vi盻㌻ Python & Android bridge c蘯ｧn ﾄ妥ｳng gﾃｳi (chu蘯ｩn Python 3.12.10, Kivy 2.3.1, KivyMD 2.0.0)
+# - requests, urllib3, certifi, charset-normalizer, idna: g盻絞 HTTP API t盻嬖 Backend FastAPI
+# - plyer, pyjnius: c蘯ｧu n盻訴 g盻絞 API native Android (ch盻肱 file, thﾃｴng bﾃ｡o, AlarmManager)
+# - materialyoucolor, materialshapes, asyncgui, asynckivy, pillow: ph盻･ thu盻冂 b蘯ｯt bu盻冂 c盻ｧa KivyMD 2.0.0 & x盻ｭ lﾃｽ 蘯｣nh
+requirements = python3==3.12.10,kivy==2.3.1,kivymd==2.0.0,requests,urllib3,certifi,charset-normalizer,idna,plyer,materialyoucolor==3.0.4,materialshapes==0.3,asyncgui==0.6.3,asynckivy==0.6.4,pyjnius,pillow
 
-# Cấu hình hướng màn hình dọc (portrait) và không ẩn thanh trạng thái hệ thống
+# C蘯･u hﾃｬnh hﾆｰ盻嬾g mﾃn hﾃｬnh d盻皇 (portrait) vﾃ khﾃｴng 蘯ｩn thanh tr蘯｡ng thﾃ｡i h盻・th盻創g
 orientation = portrait
 fullscreen = 0
 
-# Quyền Android cần thiết:
-# - INTERNET, ACCESS_NETWORK_STATE: kết nối mạng và kiểm tra trạng thái kết nối tới Backend
-# - POST_NOTIFICATIONS: bắt buộc trên Android 13+ (API 33+) để hiển thị thông báo nhắc lịch
-# - SCHEDULE_EXACT_ALARM, USE_EXACT_ALARM: đặt báo thức nhắc giờ học/deadline chính xác từng phút
-# - RECEIVE_BOOT_COMPLETED, WAKE_LOCK: khôi phục lịch nhắc khi khởi động lại máy và đánh thức thiết bị
-android.permissions = INTERNET,ACCESS_NETWORK_STATE,POST_NOTIFICATIONS,SCHEDULE_EXACT_ALARM,USE_EXACT_ALARM,RECEIVE_BOOT_COMPLETED,WAKE_LOCK
+# Quy盻］ Android c蘯ｧn thi蘯ｿt:
+# - INTERNET, ACCESS_NETWORK_STATE: k蘯ｿt n盻訴 m蘯｡ng vﾃ ki盻ノ tra tr蘯｡ng thﾃ｡i k蘯ｿt n盻訴 t盻嬖 Backend
+# - POST_NOTIFICATIONS: b蘯ｯt bu盻冂 trﾃｪn Android 13+ (API 33+) ﾄ黛ｻ・hi盻ハ th盻・thﾃｴng bﾃ｡o nh蘯ｯc l盻議h
+# - SCHEDULE_EXACT_ALARM, USE_EXACT_ALARM: ﾄ黛ｺｷt bﾃ｡o th盻ｩc nh蘯ｯc gi盻・h盻皇/deadline chﾃｭnh xﾃ｡c t盻ｫng phﾃｺt
+# - RECEIVE_BOOT_COMPLETED, WAKE_LOCK: khﾃｴi ph盻･c l盻議h nh蘯ｯc khi kh盻殃 ﾄ黛ｻ冢g l蘯｡i mﾃ｡y vﾃ ﾄ妥｡nh th盻ｩc thi蘯ｿt b盻・android.permissions = INTERNET,ACCESS_NETWORK_STATE,POST_NOTIFICATIONS,SCHEDULE_EXACT_ALARM,USE_EXACT_ALARM,RECEIVE_BOOT_COMPLETED,WAKE_LOCK
 
-# Phiên bản Android SDK / API mục tiêu (Android 14 - API 34) và tối thiểu (Android 8.0 - API 26)
+# Phiﾃｪn b蘯｣n Android SDK / API m盻･c tiﾃｪu (Android 14 - API 34) vﾃ t盻訴 thi盻ブ (Android 8.0 - API 26)
 android.api = 34
 android.minapi = 26
-android.ndk = 25b
+android.ndk = 27b
 android.archs = arm64-v8a,armeabi-v7a
 android.accept_sdk_license = True
 
-# Đưa file cấu hình bảo mật mạng vào thư mục res/xml của gói build Android
-# (cho phép HTTP nội bộ khi test với Backend FastAPI trên LAN / Emulator)
+# ﾄ脆ｰa file c蘯･u hﾃｬnh b蘯｣o m蘯ｭt m蘯｡ng vﾃo thﾆｰ m盻･c res/xml c盻ｧa gﾃｳi build Android
+# (cho phﾃｩp HTTP n盻冓 b盻・khi test v盻嬖 Backend FastAPI trﾃｪn LAN / Emulator)
 android.add_resources = android_res/xml/network_security_config.xml:xml/network_security_config.xml
 
-# URL Backend được cấu hình động lúc chạy qua biến môi trường ASSISTANT_API_URL hoặc auth_session.json.
+# URL Backend ﾄ柁ｰ盻｣c c蘯･u hﾃｬnh ﾄ黛ｻ冢g lﾃｺc ch蘯｡y qua bi蘯ｿn mﾃｴi trﾆｰ盻拵g ASSISTANT_API_URL ho蘯ｷc auth_session.json.
 
 [buildozer]
 
-# Mức độ chi tiết log khi build (2 = hiển thị đầy đủ tiến trình debug)
+# M盻ｩc ﾄ黛ｻ・chi ti蘯ｿt log khi build (2 = hi盻ハ th盻・ﾄ黛ｺｧy ﾄ黛ｻｧ ti蘯ｿn trﾃｬnh debug)
 log_level = 2
 warn_on_root = 1
+
