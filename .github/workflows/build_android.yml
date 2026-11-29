@@ -15,13 +15,6 @@ jobs:
     name: Build APK with Buildozer
     runs-on: ubuntu-latest
 
-    # Dung SDK/NDK da co san tren GitHub runner (tranh buildozer tu tai SDK cu nam 2020)
-    env:
-      ANDROIDSDK: /usr/local/lib/android/sdk
-      ANDROIDNDK: /usr/local/lib/android/sdk/ndk/27.3.13750724
-      ANDROIDAPI: "34"
-      ANDROIDMINAPI: "26"
-
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -60,26 +53,29 @@ jobs:
           distribution: "temurin"
           java-version: "17"
 
-      # Chap nhan Android SDK license truoc (tranh buildozer treo khi hoi y kien)
-      - name: Accept Android SDK licenses
-        run: |
-          yes | /usr/local/lib/android/sdk/cmdline-tools/latest/bin/sdkmanager --licenses || true
-          yes | /usr/local/lib/android/sdk/cmdline-tools/latest/bin/sdkmanager \
-            "platform-tools" \
-            "platforms;android-34" \
-            "build-tools;34.0.0" || true
-
-      # Cai cac thu vien he thong can cho cross-compile ARM Android
-      - name: Install system dependencies
+      # Cai system deps + ANT qua apt (tranh buildozer tu tai ANT 1.9.4 tu internet)
+      - name: Install system dependencies and ANT
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            git zip unzip autoconf libtool pkg-config \
+            git zip unzip autoconf libtool pkg-config ant \
             zlib1g-dev libncurses5-dev libncursesw5-dev cmake libffi-dev \
             libssl-dev automake build-essential ccache lld \
             python3-dev libc6-dev-i386 lib32z1 lib32stdc++6
+          # Buildozer tim ANT tai ~/.buildozer/android/platform/apache-ant-*/
+          # Symlink ANT da cai qua apt den path buildozer mong doi
+          mkdir -p ~/.buildozer/android/platform/
+          ln -sf /usr/share/ant ~/.buildozer/android/platform/apache-ant-1.9.4
 
-      # Cai Buildozer + Cython + p4a tu GitHub main (co day du recipe Python 3.12 + NDK r27)
+      # Chap nhan Android SDK license va cai platform-tools / build-tools
+      - name: Accept Android SDK licenses and install components
+        run: |
+          SDK=/usr/local/lib/android/sdk
+          SDKMGR="$SDK/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKMGR" --licenses || true
+          "$SDKMGR" "platform-tools" "platforms;android-34" "build-tools;34.0.0" || true
+
+      # Cai Buildozer + Cython + p4a tu GitHub main
       - name: Install Buildozer and python-for-android
         run: |
           python -m pip install --upgrade pip
@@ -88,7 +84,18 @@ jobs:
             buildozer \
             git+https://github.com/kivy/python-for-android.git
 
-      # Cache .buildozer de cac lan build sau nhanh hon
+      # Patch buildozer.spec (chi trong runner, khong commit) de chi den SDK/NDK co san
+      # Cach duy nhat de buildozer dung SDK pre-installed (env var bi buildozer ghi de)
+      - name: Patch buildozer.spec to use pre-installed SDK and NDK
+        working-directory: sourceCode/FE
+        run: |
+          SDK=/usr/local/lib/android/sdk
+          NDK="$SDK/ndk/27.3.13750724"
+          # Them vao cuoi section [app] truoc [buildozer]
+          sed -i "/^\[buildozer\]/i android.sdk_path = $SDK\nandroid.ndk_path = $NDK\n" buildozer.spec
+          echo "--- buildozer.spec (sdk/ndk lines) ---"
+          grep -E "sdk_path|ndk_path|ndk\s*=" buildozer.spec
+
       - name: Cache Buildozer directories
         uses: actions/cache@v4
         with:
@@ -100,17 +107,24 @@ jobs:
             ${{ runner.os }}-buildozer-py312-ndk27-
             ${{ runner.os }}-buildozer-
 
-      # Build APK - neu loi, in them thong tin debug
+      # Build APK - capture full log va in ERROR lines neu that bai
       - name: Build Android APK with Buildozer
         working-directory: sourceCode/FE
         run: |
+          set -o pipefail
           buildozer -v android debug 2>&1 | tee /tmp/buildozer.log
-          # Neu build that bai, tim va in cac dong loi chinh
-          if [ ${PIPESTATUS[0]} -ne 0 ]; then
-            echo "===== BUILD FAILED - KEY ERROR LINES ====="
-            grep -E "^(# ERROR|Error|Traceback|Exception|FAILED|error:)" /tmp/buildozer.log | tail -50
-            exit 1
-          fi
+        continue-on-error: true
+
+      - name: Show error details if build failed
+        if: failure()
+        run: |
+          echo "===== LAST 100 LINES OF BUILD LOG ====="
+          tail -100 /tmp/buildozer.log
+          echo ""
+          echo "===== ERROR / EXCEPTION LINES ====="
+          grep -nE "(ERROR|Error|Traceback|Exception|FAILED|fatal|cannot|No such)" \
+            /tmp/buildozer.log | tail -40 || echo "(no matching lines)"
+          exit 1
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
