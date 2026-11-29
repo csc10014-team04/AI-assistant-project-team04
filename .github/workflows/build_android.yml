@@ -78,9 +78,48 @@ jobs:
           python -m pip install --upgrade pip
           pip install "cython>=0.29.36,<3.1" buildozer
 
-      - name: Clone python-for-android
+      - name: Clone and patch python-for-android for Python 3.12 linking
         run: |
           git clone --depth 1 https://github.com/kivy/python-for-android.git /tmp/p4a
+
+          cat > /tmp/patch_p4a_py312.py << 'PYEOF'
+          from pathlib import Path
+
+          # 1. Patch python3 recipe: link all stdlib C-extensions (.cpython-312.so) against -lpython3.12
+          #    CPython 3.12 Modules/makesetup uses $(BLDSHARED) without $(LIBPYTHON) for Linux/Android,
+          #    causing Android dlopen() to fail with: cannot locate symbol "PyExc_MemoryError".
+          py3_recipe = Path("/tmp/p4a/pythonforandroid/recipes/python3/__init__.py")
+          py3_text = py3_recipe.read_text(encoding="utf-8")
+          target = "if not exists('config.status'):"
+          injection = (
+              "makesetup_path = join(recipe_build_dir, 'Modules', 'makesetup')\n"
+              "            if exists(makesetup_path):\n"
+              "                ms_txt = open(makesetup_path, 'r', encoding='utf-8').read()\n"
+              "                old_rule = 'rule=\"$rule; \\\\$(BLDSHARED) $objs'\n"
+              "                new_rule = f'rule=\"$rule; \\\\$(BLDSHARED) $objs -L. -lpython{self.link_version}'\n"
+              "                if old_rule in ms_txt and f'-lpython{self.link_version}' not in ms_txt:\n"
+              "                    open(makesetup_path, 'w', encoding='utf-8').write(ms_txt.replace(old_rule, new_rule, 1))\n"
+              "                    info('Patched Modules/makesetup to link -lpython' + self.link_version)\n"
+              "            if not exists('config.status'):"
+          )
+          assert target in py3_text, "Target not found in python3/__init__.py"
+          py3_recipe.write_text(py3_text.replace(target, injection, 1), encoding="utf-8")
+
+          # 2. Patch start.c: promote libpython3.12.so to RTLD_GLOBAL before Py_InitializeFromConfig
+          #    so all third-party .so modules (kivy, pyjnius, pillow, etc.) also resolve Python symbols.
+          start_c = Path("/tmp/p4a/pythonforandroid/bootstraps/common/build/jni/application/src/start.c")
+          start_text = start_c.read_text(encoding="utf-8")
+          init_target = "PyStatus status = Py_InitializeFromConfig(&config);"
+          init_injection = (
+              "dlopen(\"libpython3.12.so\", RTLD_NOW | RTLD_GLOBAL);\n"
+              "    PyStatus status = Py_InitializeFromConfig(&config);"
+          )
+          assert init_target in start_text, "Target not found in start.c"
+          start_c.write_text(start_text.replace(init_target, init_injection, 1), encoding="utf-8")
+          print("Successfully patched python3/__init__.py and start.c")
+          PYEOF
+
+          python3 /tmp/patch_p4a_py312.py
 
       - name: Patch buildozer.spec (sdk/ndk paths + local p4a)
         working-directory: sourceCode/FE
@@ -97,10 +136,9 @@ jobs:
           path: |
             sourceCode/FE/.buildozer
             ~/.buildozer
-          key: ${{ runner.os }}-buildozer-py312-ndk27-libltdl-${{ hashFiles('sourceCode/FE/buildozer.spec') }}
+          key: ${{ runner.os }}-buildozer-py312-ndk27-linkpy312-${{ hashFiles('sourceCode/FE/buildozer.spec') }}
           restore-keys: |
-            ${{ runner.os }}-buildozer-py312-ndk27-libltdl-
-            ${{ runner.os }}-buildozer-
+            ${{ runner.os }}-buildozer-py312-ndk27-linkpy312-
 
       - name: Build Android APK with Buildozer
         working-directory: sourceCode/FE
