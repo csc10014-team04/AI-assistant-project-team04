@@ -65,13 +65,21 @@ jobs:
           mkdir -p ~/.buildozer/android/platform/
           ln -sf /usr/share/ant ~/.buildozer/android/platform/apache-ant-1.9.4
 
-      # Chap nhan Android SDK license va cai platform-tools / build-tools
-      - name: Accept Android SDK licenses and install components
+      # Fix sdkmanager path: buildozer tim o path cu (tools/bin/), SDK hien dai dung path moi (cmdline-tools/latest/bin/)
+      # Giai phap: symlink path cu -> path moi
+      - name: Fix sdkmanager path and accept SDK licenses
         run: |
           SDK=/usr/local/lib/android/sdk
-          SDKMGR="$SDK/cmdline-tools/latest/bin/sdkmanager"
-          yes | "$SDKMGR" --licenses || true
-          "$SDKMGR" "platform-tools" "platforms;android-34" "build-tools;34.0.0" || true
+          SDKMGR_NEW="$SDK/cmdline-tools/latest/bin/sdkmanager"
+          SDKMGR_OLD="$SDK/tools/bin/sdkmanager"
+          sudo mkdir -p "$SDK/tools/bin"
+          sudo ln -sf "$SDKMGR_NEW" "$SDKMGR_OLD"
+          sudo ln -sf "$SDK/cmdline-tools/latest/bin/avdmanager" "$SDK/tools/bin/avdmanager" || true
+          echo "--- Verify symlink ---"
+          ls -la "$SDK/tools/bin/"
+          # Chap nhan tat ca license va cai cac component can thiet
+          yes | "$SDKMGR_NEW" --licenses || true
+          "$SDKMGR_NEW" "platform-tools" "platforms;android-34" "build-tools;34.0.0" || true
 
       # Cai Buildozer + Cython + p4a tu GitHub main
       - name: Install Buildozer and python-for-android
