@@ -672,12 +672,18 @@ def verify_and_format_search_results(
 # ============================================================================
 
 ACADEMIC_KB_OWNER_ID = 0  # shared namespace id for university handbook & syllabus docs
+DEFAULT_PUBLIC_KB_URL = "https://hcmus.edu.vn/"
 ACADEMIC_RAG_SYSTEM_PROMPT = (
     "You are a university academic advisor assistant. "
-    "Answer the student's question concisely in English using ONLY the provided academic context "
-    "(the context may be in Vietnamese). "
+    "Answer the student's question concisely in Vietnamese using ONLY the provided academic context. "
     "If the context does not contain enough facts to answer, state clearly that the handbook/documents "
     "do not mention it. Never invent regulations, room numbers, or deadlines."
+)
+ENGLISH_QUERY_VN_OUTPUT_NOTE = (
+    "[Note: We understood your English question. Because the official university regulations "
+    "and administrative documents are originally written in Vietnamese and require strict "
+    "legal and factual accuracy, the original Vietnamese information and official source "
+    "excerpts are returned without translation.]"
 )
 
 _RAG_REFUSAL_PATTERNS = (
@@ -745,7 +751,12 @@ _KB_ABBREVIATIONS: dict[str, str] = {
     "khtn": "khoa học tự nhiên",
     "graduation": "tốt nghiệp",
     "requirements": "điều kiện chuẩn đầu ra",
+    "requirement": "điều kiện yêu cầu",
     "credits": "tín chỉ",
+    "credit": "tín chỉ",
+    "computer network": "mạng máy tính",
+    "computer": "máy tính",
+    "network": "mạng",
     "lecturer": "giảng viên",
     "faculty": "khoa",
     "department": "bộ môn",
@@ -753,6 +764,18 @@ _KB_ABBREVIATIONS: dict[str, str] = {
     "regulations": "quy chế học vụ",
     "tuition": "học phí",
     "scholarship": "học bổng",
+    "thesis": "khóa luận tốt nghiệp",
+    "internship": "thực tập",
+    "bridging": "liên thông",
+    "elective": "tự chọn",
+    "compulsory": "bắt buộc",
+    "mandatory": "bắt buộc",
+    "dean": "trưởng khoa",
+    "exam": "thi",
+    "warning": "cảnh cáo học vụ",
+    "gpa": "điểm trung bình",
+    "syllabus": "đề cương môn học",
+    "handbook": "sổ tay sinh viên",
 }
 
 _KB_QUERY_STOPWORDS = {
@@ -762,6 +785,64 @@ _KB_QUERY_STOPWORDS = {
     "nhieu", "can", "de", "giup", "xin", "voi", "trong", "the", "duoc",
     "nhu", "hay", "nhe", "nha", "thay", "chuc", "vu", "day", "thuoc",
     "may", "lam", "sao", "hoc", "phan", "tin", "chi",
+    # English function words prevented from diluting Vietnamese token overlap ratio
+    "what", "when", "where", "who", "whom", "whose", "which", "why", "how",
+    "is", "are", "was", "were", "am", "be", "been", "being",
+    "do", "does", "did", "can", "could", "would", "should", "will", "may", "might",
+    "have", "has", "had", "the", "an", "and", "or", "for", "of", "in", "on", "to",
+    "with", "from", "under", "about", "between", "into", "this", "that", "these", "those",
+    "many", "much", "please", "tell", "explain", "list", "describe", "show", "give",
+    "need", "want", "required", "require",
+}
+
+_VN_UNACCENTED_ACADEMIC_TOKENS = {
+    "cho", "hoi", "minh", "toi", "cua", "nhung", "cac", "nao", "bao", "nhieu",
+    "khong", "duoc", "nhu", "giup", "xin", "voi", "trong", "ngoai", "giua", "truoc",
+    "khi", "phai", "muon", "biet", "gom", "chua", "dang", "khoa", "nganh", "mon",
+    "diem", "thi", "hanh", "bong", "nghiep", "luan", "chuan", "tich", "luy", "truong",
+    "sinh", "vien", "giang", "thay", "quy", "che", "dinh", "tuyen", "xet", "tinh",
+    "dong", "rut", "huy", "canh", "buoc", "thoi", "chuong", "trinh", "dao", "tao",
+    "cuong", "chuyen", "thong", "nang", "chat", "luong", "dieu", "kien", "phu", "luc",
+    "ctdt", "dtbhk", "dtb", "ctsv", "pdt",
+    "mang", "tinh", "ren", "luyen", "phong", "vat", "lich", "thu", "tuc", "giai",
+    "thuat", "lieu", "tri", "tue", "nhan", "phan", "mem", "cung", "lop", "nhom",
+    "hinh", "thuc", "nop", "phuc", "khao", "luu", "sung", "khieu", "nai", "ket",
+    "qua", "chinh", "dia", "chi", "dien", "thoai", "pho", "nha", "tang", "toa",
+    "nhap", "lap", "kien", "truc", "giac", "bai", "tap", "hoc", "toan", "hoa",
+}
+_VN_UNACCENTED_BIGRAMS = (
+    "hoc phi", "tin chi", "mon hoc", "hoc phan", "tot nghiep", "hoc bong",
+    "do an", "thuc tap", "giang vien", "bao nhieu", "nhu the", "khi nao",
+    "o dau", "cho minh", "minh hoi", "dieu kien", "canh cao", "lien thong",
+    "chuyen nganh", "co so", "khoa luan", "mien giam", "truong khoa", "bo mon",
+    "mang may tinh", "may tinh", "phong may", "diem ren luyen", "ren luyen",
+    "co so vat chat", "vat chat", "thong bao", "lich thi", "thu vien",
+    "ky tuc xa", "van phong", "hoc ky", "sinh vien", "khoa hoc", "cong nghe",
+    "thong tin", "he dieu hanh", "co so du lieu", "tri tue nhan tao",
+    "cong nghe phan mem", "lap trinh", "giai thuat", "phuc khao", "bao luu",
+    "lien he", "dia chi", "so dien thoai",
+)
+_EN_ACADEMIC_CUES = {
+    "what", "when", "where", "who", "whom", "whose", "which", "why", "how",
+    "could", "would", "should", "will", "might", "is", "are",
+    "was", "were", "does", "did", "have", "has", "had", "many", "much",
+    "about", "the", "this", "that", "these", "those", "for", "with", "from",
+    "under", "between", "into", "tell", "explain", "list", "describe", "show",
+    "find", "give", "please", "need", "want", "require", "required",
+    "requirement", "requirements", "eligible", "eligibility", "transfer",
+    "credit", "credits", "tuition", "fee", "fees", "scholarship",
+    "graduation", "graduate", "program", "programs", "course", "courses",
+    "faculty", "faculties", "department", "departments", "dean", "lecturer",
+    "lecturers", "professor", "regulations", "regulation", "handbook",
+    "syllabus", "thesis", "internship", "prerequisite", "prerequisites",
+    "bridging", "elective", "electives", "compulsory", "mandatory", "gpa",
+    "academic", "policy", "policies",
+    "computer", "network", "software", "science", "student", "students",
+    "score", "schedule", "exam", "exams", "library", "dormitory", "office",
+    "contact", "email", "phone", "address", "campus", "building", "room",
+    "lab", "major", "degree", "register", "registration", "enroll",
+    "enrollment", "deadline", "semester", "per", "of", "and", "not",
+    "any", "all", "some",
 }
 
 
@@ -839,7 +920,7 @@ def _retrieve_structured_kb_hits(
                 text = f"Khoa: {faculty.name}"
                 if faculty.description:
                     text += f" | Giới thiệu: {faculty.description[:240]}"
-                hits.append(rag.Hit(text=text, score=round(score, 4), source=(src.url if src else None) or faculty.home_url or "kb_faculties"))
+                hits.append(rag.Hit(text=text, score=round(score, 4), source=(src.url if src else None) or faculty.home_url or DEFAULT_PUBLIC_KB_URL))
 
         # 1. check active lecturers (preferring APPROVED rows, falling back to non-REJECTED)
         lecturers = list(
@@ -891,7 +972,7 @@ def _retrieve_structured_kb_hits(
                 )
                 parts.append(f"Thành tựu/Công bố: {ach_titles}")
             src = sources.get(lec.source_id) if lec.source_id else None
-            src_label = (src.url if src else None) or lec.profile_url or "kb_lecturers"
+            src_label = (src.url if src else None) or lec.profile_url or (fac.home_url if fac else None) or DEFAULT_PUBLIC_KB_URL
             hits.append(rag.Hit(text=" | ".join(parts), score=round(score, 4), source=src_label))
 
         # 2. check departments, programs, and kb courses
@@ -913,7 +994,7 @@ def _retrieve_structured_kb_hits(
                     text += f" | Khoa: {fac.name}"
                 if dept.description:
                     text += f" | Mô tả: {dept.description[:240]}"
-                hits.append(rag.Hit(text=text, score=round(score, 4), source=src.url if src else "kb_departments"))
+                hits.append(rag.Hit(text=text, score=round(score, 4), source=(src.url if src else None) or (fac.home_url if fac else None) or DEFAULT_PUBLIC_KB_URL))
 
         programs = list(
             db.scalars(select(KbProgram).where(KbProgram.review_status != "REJECTED")).all()
@@ -936,7 +1017,7 @@ def _retrieve_structured_kb_hits(
                     text += f" | Khoa: {fac.name}"
                 if prog.description:
                     text += f" | Mô tả: {prog.description[:240]}"
-                hits.append(rag.Hit(text=text, score=round(score, 4), source=src.url if src else "kb_programs"))
+                hits.append(rag.Hit(text=text, score=round(score, 4), source=(src.url if src else None) or (fac.home_url if fac else None) or DEFAULT_PUBLIC_KB_URL))
 
         kb_courses = list(
             db.scalars(select(KbCourse).where(KbCourse.review_status != "REJECTED")).all()
@@ -958,7 +1039,7 @@ def _retrieve_structured_kb_hits(
                 text = f"Học phần: {code_str}{crs.name}{credits_str}"
                 if crs.description:
                     text += f" | Mô tả: {crs.description[:240]}"
-                hits.append(rag.Hit(text=text, score=round(score, 4), source=src.url if src else "kb_courses"))
+                hits.append(rag.Hit(text=text, score=round(score, 4), source=(src.url if src else None) or (fac.home_url if fac else None) or DEFAULT_PUBLIC_KB_URL))
     except Exception:
         return []
 
@@ -966,18 +1047,54 @@ def _retrieve_structured_kb_hits(
     return hits[:top_k]
 
 
+def _is_english_academic_query(raw_text: str, normalized_plain: str | None = None) -> bool:
+    """
+    return True only for English academic queries; Vietnamese queries (accented, teencode-restored,
+    or unaccented Vietnamese) and pure course codes return False so no translation LLM is invoked.
+    """
+    if not raw_text or not raw_text.strip():
+        return False
+    norm = normalized_plain if normalized_plain is not None else normalize_text(raw_text).text
+    if re.search(r"[\u00C0-\u1EF9]", raw_text) or re.search(r"[\u00C0-\u1EF9]", norm):
+        return False
+    folded = rag.fold(raw_text)
+    tokens = re.findall(r"[a-z]+", folded)
+    if not tokens:
+        return False
+    alpha_num_tokens = re.findall(r"[a-z0-9]+", folded)
+    non_code_words = [
+        tok for tok in alpha_num_tokens
+        if not re.fullmatch(r"[a-z]{2,5}\d{2,6}", tok) and len(tok) >= 2 and re.search(r"[a-z]", tok)
+    ]
+    if not non_code_words:
+        return False
+    en_hits = sum(1 for tok in tokens if tok in _EN_ACADEMIC_CUES)
+    vn_hits = sum(1 for tok in tokens if tok in _VN_UNACCENTED_ACADEMIC_TOKENS)
+    joined_alpha = " ".join(tokens)
+    has_vn_bigram = any(re.search(rf"\b{re.escape(bg)}\b", joined_alpha) for bg in _VN_UNACCENTED_BIGRAMS)
+    if has_vn_bigram and en_hits == 0:
+        return False
+    if vn_hits > en_hits:
+        return False
+    if en_hits > 0:
+        return True
+    return False
+
+
 def _translate_query_to_vietnamese_keywords(
     query: str,
     *,
     client: httpx.Client | None = None,
     user_id: int | None = None,
+    normalized_plain: str | None = None,
 ) -> str:
     """Translate an English academic query into Vietnamese search keywords via vLLM; returns '' on skip/error."""
-    if not query or re.search(r"[\u00C0-\u1EF9]", query):
+    if not _is_english_academic_query(query, normalized_plain):
         return ""
     vllm_endpoint = resolve_vllm_endpoint()
     model_name = resolve_llm_model()
     timeout_sec = min(resolve_llm_timeout("academic_rag"), 4.0)
+    req_timeout = httpx.Timeout(timeout_sec, connect=min(2.5, timeout_sec))
     payload = {
         "model": model_name,
         "messages": [
@@ -993,23 +1110,58 @@ def _translate_query_to_vietnamese_keywords(
         "max_tokens": 64,
         "temperature": 0.0,
     }
+    started = perf_time.monotonic()
+    last_status: int | None = None
     try:
         assert_private_endpoint(vllm_endpoint)
         if client is not None:
             response = broker.run(
-                lambda: client.post(vllm_endpoint, json=payload, timeout=timeout_sec),
+                lambda: client.post(vllm_endpoint, json=payload, timeout=req_timeout),
                 user_id=user_id,
             )
         else:
-            with httpx.Client(timeout=timeout_sec) as temp_client:
+            with httpx.Client(timeout=req_timeout) as temp_client:
                 response = broker.run(
-                    lambda: temp_client.post(vllm_endpoint, json=payload, timeout=timeout_sec),
+                    lambda: temp_client.post(vllm_endpoint, json=payload, timeout=req_timeout),
                     user_id=user_id,
                 )
+        last_status = getattr(response, "status_code", None)
         response.raise_for_status()
         resp_json = response.json()
-        return resp_json["choices"][0]["message"]["content"].strip()
-    except Exception:
+        translated = resp_json["choices"][0]["message"]["content"].strip()
+        try:
+            log_ai_call(
+                "academic_rag_translate",
+                "OK",
+                vllm_endpoint,
+                model_name,
+                query,
+                http_status=last_status,
+                latency_ms=(perf_time.monotonic() - started) * 1000,
+                raw_output=translated,
+                usage=resp_json.get("usage") if isinstance(resp_json, dict) else None,
+                user_id=user_id,
+                source="llm",
+            )
+        except Exception:
+            pass
+        return translated
+    except Exception as exc:
+        try:
+            log_ai_call(
+                "academic_rag_translate",
+                "FALLBACK",
+                vllm_endpoint,
+                model_name,
+                query,
+                http_status=last_status,
+                latency_ms=(perf_time.monotonic() - started) * 1000,
+                user_id=user_id,
+                source="rules",
+                fallback_reason=f"{type(exc).__name__}: {str(exc)[:160]}",
+            )
+        except Exception:
+            pass
         return ""
 
 
@@ -1024,13 +1176,16 @@ def ask_academic_knowledge_base(
 ) -> dict[str, Any]:
     """
     input: raw_query (str), top_k (int), optional db/user_id for ai error logging, optional httpx client.
-    core logic: run 6-step rag (embed query -> retrieve structured kb_* + vector chunks -> pack prompt -> vllm -> answer).
+    core logic: run rag (if English query: translate keywords to Vietnamese with static-dict fallback ->
+                retrieve structured kb_* + vector chunks -> pack Vietnamese prompt -> vllm -> Vietnamese answer
+                + English accuracy note; if Vietnamese query: zero translation LLM -> Vietnamese answer).
     output: dict with query, normalized_query, answer, citations, and fallback_mode.
-    typical flow: hits found -> vllm synthesizes grounded answer; vllm down -> fallback returns citations.
+    typical flow: hits found -> vllm synthesizes grounded Vietnamese answer; vllm down -> fallback returns citations.
     """
     started = perf_time.monotonic()
     clean_query = sanitize_prompt(raw_query or "", max_chars=1000)
-    normalized_query = _expand_course_abbreviations(normalize_text(clean_query).text)
+    normalized_plain = normalize_text(clean_query).text
+    normalized_query = _expand_course_abbreviations(normalized_plain)
     if not normalized_query:
         return {
             "query": raw_query,
@@ -1058,10 +1213,21 @@ def ask_academic_knowledge_base(
             "redirect_button_label": "AI Assistant",
         }
 
+    is_english_query = _is_english_academic_query(clean_query, normalized_plain)
+
     # steps 1, 2, 3: retrieve from structured kb_* sql tables + academic vector store, and collect top-k chunks
     kb_query = _expand_kb_abbreviations(normalized_query)
     vector_query = kb_query if kb_query == normalized_query else f"{normalized_query} {kb_query}"
-    translated_vi = _translate_query_to_vietnamese_keywords(clean_query, client=client, user_id=user_id)
+    translated_vi = (
+        _translate_query_to_vietnamese_keywords(
+            clean_query,
+            client=client,
+            user_id=user_id,
+            normalized_plain=normalized_plain,
+        )
+        if is_english_query
+        else ""
+    )
     if translated_vi:
         translated_norm = _expand_course_abbreviations(normalize_text(translated_vi).text)
         if translated_norm:
@@ -1100,7 +1266,7 @@ def ask_academic_knowledge_base(
 
     # step 4: pack original question + retrieved chunks into bounded rag prompt
     context_block = _pack_rag_context(hits, MAX_RAG_CONTEXT_CHARS)
-    user_prompt = f"Academic context:\n{context_block}\n\nQuestion: {clean_query}"
+    user_prompt = f"Ngữ cảnh học vụ:\n{context_block}\n\nCâu hỏi: {clean_query}"
 
     vllm_endpoint = resolve_vllm_endpoint()
     model_name = resolve_llm_model()
@@ -1117,7 +1283,8 @@ def ask_academic_knowledge_base(
     }
 
     # steps 5 & 6: dispatch prompt through fifo broker to vllm and read generated answer
-    http = client or httpx.Client(timeout=timeout_sec)
+    req_timeout = httpx.Timeout(timeout_sec, connect=min(3.0, timeout_sec))
+    http = client or httpx.Client(timeout=req_timeout)
     db_err_type = AiErrorType.INFRA_CRASH
     err_category = "INFRA_CRASH"
     err_reason = "llm unavailable"
@@ -1128,7 +1295,7 @@ def ask_academic_knowledge_base(
     try:
         assert_private_endpoint(vllm_endpoint)
         response = broker.run(
-            lambda: http.post(vllm_endpoint, json=payload, timeout=timeout_sec),
+            lambda: http.post(vllm_endpoint, json=payload, timeout=req_timeout),
             user_id=user_id,
         )
         last_http_status = getattr(response, "status_code", None)
@@ -1152,11 +1319,17 @@ def ask_academic_knowledge_base(
                 user_id=user_id,
                 source="llm",
             )
+            is_refusal = _is_academic_rag_refusal(raw_output)
+            final_answer = (
+                f"{ENGLISH_QUERY_VN_OUTPUT_NOTE}\n\n{raw_output}"
+                if is_english_query
+                else raw_output
+            )
             return {
                 "query": raw_query,
                 "normalized_query": normalized_query,
-                "answer": raw_output,
-                "citations": [] if _is_academic_rag_refusal(raw_output) else citations,
+                "answer": final_answer,
+                "citations": [] if is_refusal else citations,
                 "fallback_mode": False,
             }
         db_err_type = AiErrorType.SEMANTIC_FAILURE
@@ -1213,11 +1386,16 @@ def ask_academic_knowledge_base(
         source="rules",
         fallback_reason=f"{err_category}: {err_reason}",
     )
-    fallback_excerpt = "\n".join(f"- ({h.source}) {h.text}" for h in hits)
+    fb_answer = (
+        "AI Assistant is currently busy and cannot generate a summary right now. "
+        "Please review the most relevant official sources below."
+    )
+    if is_english_query:
+        fb_answer = f"{ENGLISH_QUERY_VN_OUTPUT_NOTE}\n\n{fb_answer}"
     return {
         "query": raw_query,
         "normalized_query": normalized_query,
-        "answer": f"AI Assistant is currently busy. Relevant academic excerpts:\n{fallback_excerpt}",
+        "answer": fb_answer,
         "citations": citations,
         "fallback_mode": True,
     }
