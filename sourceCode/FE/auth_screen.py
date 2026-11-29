@@ -428,8 +428,8 @@ class AuthScreen(MDScreen):
         if len(username) < 3:
             self.show_error("Username must be at least 3 characters.")
             return
-        if len(password) < 6:
-            self.show_error("Password must be at least 6 characters.")
+        if len(password) < 8:
+            self.show_error("Password must be at least 8 characters and combine letters and numbers.")
             return
 
         api.register(
@@ -480,7 +480,8 @@ class AuthScreen(MDScreen):
             token=result.get("access_token"),
             user_id=result.get("user_id"),
             display_name=display_name_val,
-            username=username_val
+            username=username_val,
+            refresh_token=result.get("refresh_token"),
         )
         store.set_events([], demo=False)
         store.refresh(api, on_done=lambda: reminder_scheduler.sync_from_backend(api, store.events))
@@ -493,6 +494,8 @@ class AuthScreen(MDScreen):
         status_code = req.resp_status
         if status_code == 401:
             self.show_error("Invalid username or password!")
+        elif status_code == 429:
+            self.show_error("Too many failed login attempts. Please wait a few minutes and try again.")
         else:
             self.show_error(f"Login failed ({status_code})")
 
