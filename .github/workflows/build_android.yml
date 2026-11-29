@@ -1,8 +1,5 @@
 name: Build Android APK (FE)
 
-# Kich hoat workflow khi:
-# 1. Co thay doi trong thu muc sourceCode/FE hoac file workflow nay tren nhanh main hoac Front-end
-# 2. Hoac bam nut "Run workflow" thu cong tren tab Actions cua GitHub
 on:
   push:
     branches:
@@ -18,12 +15,18 @@ jobs:
     name: Build APK with Buildozer
     runs-on: ubuntu-latest
 
+    # Dung SDK/NDK da co san tren GitHub runner (tranh buildozer tu tai SDK cu nam 2020)
+    env:
+      ANDROIDSDK: /usr/local/lib/android/sdk
+      ANDROIDNDK: /usr/local/lib/android/sdk/ndk/27.3.13750724
+      ANDROIDAPI: "34"
+      ANDROIDMINAPI: "26"
+
     steps:
-      # Buoc 1: Tai ma nguon tu repository ve may ao Ubuntu cua GitHub
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      # Buoc 2: Lam sach token dang nhap ca nhan & lich su chat truoc khi dong goi APK
+      # Sanitize token dang nhap truoc khi dong goi APK
       - name: Sanitize local session files before packaging
         run: |
           python3 - << 'EOF'
@@ -46,9 +49,6 @@ jobs:
               chat_path.write_text('{"user_guest": {"sessions": []}}', encoding="utf-8")
           EOF
 
-      # Buoc 3: Cai dat Python 3.12 (runner build tool) va Java 17 (Android SDK / Gradle)
-      # Ghi chu: p4a se tu bien dich Python 3.12.10 cho Android tu source theo buildozer.spec
-      #          Android NDK r27b (2024) ho tro Python 3.12.x tot hon r25b
       - name: Set up Python 3.12
         uses: actions/setup-python@v5
         with:
@@ -60,7 +60,16 @@ jobs:
           distribution: "temurin"
           java-version: "17"
 
-      # Buoc 4: Cai cac goi he thong Ubuntu can cho cross-compile ARM Android
+      # Chap nhan Android SDK license truoc (tranh buildozer treo khi hoi y kien)
+      - name: Accept Android SDK licenses
+        run: |
+          yes | /usr/local/lib/android/sdk/cmdline-tools/latest/bin/sdkmanager --licenses || true
+          yes | /usr/local/lib/android/sdk/cmdline-tools/latest/bin/sdkmanager \
+            "platform-tools" \
+            "platforms;android-34" \
+            "build-tools;34.0.0" || true
+
+      # Cai cac thu vien he thong can cho cross-compile ARM Android
       - name: Install system dependencies
         run: |
           sudo apt-get update
@@ -70,8 +79,7 @@ jobs:
             libssl-dev automake build-essential ccache lld \
             python3-dev libc6-dev-i386 lib32z1 lib32stdc++6
 
-      # Buoc 5: Cai Buildozer + Cython + python-for-android tu GitHub main
-      # Dung p4a tu git de co day du recipe Python 3.12 + NDK r27b
+      # Cai Buildozer + Cython + p4a tu GitHub main (co day du recipe Python 3.12 + NDK r27)
       - name: Install Buildozer and python-for-android
         run: |
           python -m pip install --upgrade pip
@@ -80,25 +88,30 @@ jobs:
             buildozer \
             git+https://github.com/kivy/python-for-android.git
 
-      # Buoc 6: Cache thu muc .buildozer de cac lan build sau nhanh hon (khong phai tai lai SDK/NDK)
-      - name: Cache Buildozer global and local directories
+      # Cache .buildozer de cac lan build sau nhanh hon
+      - name: Cache Buildozer directories
         uses: actions/cache@v4
         with:
           path: |
             sourceCode/FE/.buildozer
             ~/.buildozer
-          key: ${{ runner.os }}-buildozer-py312-ndk27b-${{ hashFiles('sourceCode/FE/buildozer.spec') }}
+          key: ${{ runner.os }}-buildozer-py312-ndk27-${{ hashFiles('sourceCode/FE/buildozer.spec') }}
           restore-keys: |
-            ${{ runner.os }}-buildozer-py312-ndk27b-
+            ${{ runner.os }}-buildozer-py312-ndk27-
             ${{ runner.os }}-buildozer-
 
-      # Buoc 7: Chay Buildozer de bien dich file .apk tu sourceCode/FE/buildozer.spec
+      # Build APK - neu loi, in them thong tin debug
       - name: Build Android APK with Buildozer
         working-directory: sourceCode/FE
         run: |
-          buildozer -v android debug
+          buildozer -v android debug 2>&1 | tee /tmp/buildozer.log
+          # Neu build that bai, tim va in cac dong loi chinh
+          if [ ${PIPESTATUS[0]} -ne 0 ]; then
+            echo "===== BUILD FAILED - KEY ERROR LINES ====="
+            grep -E "^(# ERROR|Error|Traceback|Exception|FAILED|error:)" /tmp/buildozer.log | tail -50
+            exit 1
+          fi
 
-      # Buoc 8: Tai file .apk vua build len muc Artifacts cua GitHub Actions de tai ve dien thoai
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
