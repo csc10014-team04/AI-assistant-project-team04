@@ -16,6 +16,7 @@ from models import AiErrorLog, AiErrorType
 from services.ai_logging import log_ai_call, log_ai_failure
 from services.inference_queue import QueueWaitTimeout, broker
 from services.llm_config import (
+    build_llm_headers,
     normalize_chat_completions_url,
     resolve_llm_model,
     resolve_llm_timeout,
@@ -762,7 +763,7 @@ def understand_prompt(
     if reference_now.tzinfo is None:
         raise ValueError("reference_now must be timezone-aware")
     started = time.monotonic()
-    normalized = normalize_text(sanitize_prompt(prompt))
+    normalized = normalize_text(sanitize_prompt(prompt, max_chars=1500))
     safe_prompt = normalized.text
     if not safe_prompt:
         return NluResult(intent="unknown", fallback_mode=True, source="rules", profanity_found=normalized.profanity_found)
@@ -800,6 +801,7 @@ def understand_prompt(
     }
 
     req_timeout = httpx.Timeout(timeout_sec, connect=min(3.0, timeout_sec))
+    llm_headers = build_llm_headers()
     http = client or httpx.Client(timeout=req_timeout)
     raw_output: str | None = None
     last_http_status: int | None = None
@@ -811,9 +813,16 @@ def understand_prompt(
         assert_private_endpoint(endpoint)
         while True:
             try:
-                response = broker.run(
-                    lambda: http.post(endpoint, json=payload, timeout=req_timeout), user_id=user_id
-                )
+                if llm_headers:
+                    response = broker.run(
+                        lambda: http.post(endpoint, json=payload, headers=llm_headers, timeout=req_timeout),
+                        user_id=user_id,
+                    )
+                else:
+                    response = broker.run(
+                        lambda: http.post(endpoint, json=payload, timeout=req_timeout),
+                        user_id=user_id,
+                    )
                 last_http_status = getattr(response, "status_code", None)
                 response.raise_for_status()
                 resp_json = response.json()

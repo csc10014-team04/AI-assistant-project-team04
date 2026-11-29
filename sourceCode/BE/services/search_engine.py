@@ -33,7 +33,12 @@ from models import (
 from services import rag
 from services.ai_logging import log_ai_call, log_ai_failure
 from services.inference_queue import QueueWaitTimeout, broker
-from services.llm_config import resolve_llm_model, resolve_llm_timeout, resolve_vllm_endpoint
+from services.llm_config import (
+    build_llm_headers,
+    resolve_llm_model,
+    resolve_llm_timeout,
+    resolve_vllm_endpoint,
+)
 from services.kb_models import (
     KbAchievement,
     KbCourse,
@@ -922,18 +927,18 @@ def _retrieve_structured_kb_hits(
                     text += f" | Giới thiệu: {faculty.description[:240]}"
                 hits.append(rag.Hit(text=text, score=round(score, 4), source=(src.url if src else None) or faculty.home_url or DEFAULT_PUBLIC_KB_URL))
 
-        # 1. check active lecturers (preferring APPROVED rows, falling back to non-REJECTED)
+        # 1. check active APPROVED lecturers and achievements only (S17)
         lecturers = list(
             db.scalars(
                 select(KbLecturer).where(
                     KbLecturer.is_active.is_(True),
-                    KbLecturer.review_status != "REJECTED",
+                    KbLecturer.review_status == "APPROVED",
                 )
             ).all()
         )
         achievements = list(
             db.scalars(
-                select(KbAchievement).where(KbAchievement.review_status != "REJECTED")
+                select(KbAchievement).where(KbAchievement.review_status == "APPROVED")
             ).all()
         )
         ach_by_lecturer: dict[int, list[KbAchievement]] = {}
@@ -975,9 +980,9 @@ def _retrieve_structured_kb_hits(
             src_label = (src.url if src else None) or lec.profile_url or (fac.home_url if fac else None) or DEFAULT_PUBLIC_KB_URL
             hits.append(rag.Hit(text=" | ".join(parts), score=round(score, 4), source=src_label))
 
-        # 2. check departments, programs, and kb courses
+        # 2. check APPROVED departments, programs, and kb courses (S17)
         for dept in departments.values():
-            if dept.review_status == "REJECTED":
+            if dept.review_status != "APPROVED":
                 continue
             fac = faculties.get(dept.faculty_id)
             fac_ctx = f"khoa {fac.name} {fac.name_folded} {fac.short_name or ''} {fac.site_id}" if fac else ""
@@ -997,7 +1002,7 @@ def _retrieve_structured_kb_hits(
                 hits.append(rag.Hit(text=text, score=round(score, 4), source=(src.url if src else None) or (fac.home_url if fac else None) or DEFAULT_PUBLIC_KB_URL))
 
         programs = list(
-            db.scalars(select(KbProgram).where(KbProgram.review_status != "REJECTED")).all()
+            db.scalars(select(KbProgram).where(KbProgram.review_status == "APPROVED")).all()
         )
         for prog in programs:
             fac = faculties.get(prog.faculty_id)
@@ -1020,7 +1025,7 @@ def _retrieve_structured_kb_hits(
                 hits.append(rag.Hit(text=text, score=round(score, 4), source=(src.url if src else None) or (fac.home_url if fac else None) or DEFAULT_PUBLIC_KB_URL))
 
         kb_courses = list(
-            db.scalars(select(KbCourse).where(KbCourse.review_status != "REJECTED")).all()
+            db.scalars(select(KbCourse).where(KbCourse.review_status == "APPROVED")).all()
         )
         for crs in kb_courses:
             fac = faculties.get(crs.faculty_id)
@@ -1114,15 +1119,19 @@ def _translate_query_to_vietnamese_keywords(
     last_status: int | None = None
     try:
         assert_private_endpoint(vllm_endpoint)
+        llm_headers = build_llm_headers()
+        post_kwargs: dict[str, Any] = {"json": payload, "timeout": req_timeout}
+        if llm_headers:
+            post_kwargs["headers"] = llm_headers
         if client is not None:
             response = broker.run(
-                lambda: client.post(vllm_endpoint, json=payload, timeout=req_timeout),
+                lambda: client.post(vllm_endpoint, **post_kwargs),
                 user_id=user_id,
             )
         else:
             with httpx.Client(timeout=req_timeout) as temp_client:
                 response = broker.run(
-                    lambda: temp_client.post(vllm_endpoint, json=payload, timeout=req_timeout),
+                    lambda: temp_client.post(vllm_endpoint, **post_kwargs),
                     user_id=user_id,
                 )
         last_status = getattr(response, "status_code", None)
@@ -1294,8 +1303,12 @@ def ask_academic_knowledge_base(
 
     try:
         assert_private_endpoint(vllm_endpoint)
+        llm_headers = build_llm_headers()
+        post_kwargs: dict[str, Any] = {"json": payload, "timeout": req_timeout}
+        if llm_headers:
+            post_kwargs["headers"] = llm_headers
         response = broker.run(
-            lambda: http.post(vllm_endpoint, json=payload, timeout=req_timeout),
+            lambda: http.post(vllm_endpoint, **post_kwargs),
             user_id=user_id,
         )
         last_http_status = getattr(response, "status_code", None)
