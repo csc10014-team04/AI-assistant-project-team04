@@ -1,0 +1,93 @@
+{
+  "profile_id": "hcmus_fit_tcta",
+  "schema_version": 1,
+  "institution": "HCMUS",
+  "faculty": "FIT",
+  "program": "TCTA_CLC",
+  "display_name": "Khoa CNTT - Chương trình Tăng cường Tiếng Anh / Chất lượng cao (HCMUS)",
+  "timezone": "Asia/Ho_Chi_Minh",
+  "time_system": {
+    "mode": "explicit_clock",
+    "supported_modes": [
+      "explicit_clock",
+      "period_table"
+    ],
+    "period_duration_minutes": 50,
+    "allow_half_periods": true,
+    "periods": {
+      "1": {"start": "07:30", "end": "08:20"},
+      "2": {"start": "08:20", "end": "09:10"},
+      "3": {"start": "09:20", "end": "10:10"},
+      "4": {"start": "10:10", "end": "11:00"},
+      "5": {"start": "11:10", "end": "12:00"},
+      "6": {"start": "12:30", "end": "13:20"},
+      "7": {"start": "13:20", "end": "14:10"},
+      "8": {"start": "14:20", "end": "15:10"},
+      "9": {"start": "15:10", "end": "16:00"},
+      "10": {"start": "16:10", "end": "17:00"}
+    }
+  },
+  "class_schedule": {
+    "source_formats": [
+      "png",
+      "jpg",
+      "jpeg",
+      "pdf",
+      "csv",
+      "xlsx"
+    ],
+    "columns": {
+      "course_code": ["Ma MH", "Mã MH"],
+      "title": ["Ten MH", "Tên MH"],
+      "credits": ["TC"],
+      "class_group": ["Lop HP", "Lớp HP"],
+      "semester": ["Hoc Ky", "Học Kỳ", "Hoc ky", "Học kỳ"],
+      "lecture_schedule": ["Lich LT", "Lịch LT"],
+      "lab_schedule": ["Lich TH", "Lịch TH"],
+      "lecturer_lt": ["GVLT"],
+      "lecturer_th": ["GVTH"],
+      "ta": ["GVTG", "TA"]
+    },
+    "semester_code_pattern": "^[1-3]/\\d{2}-\\d{2}$",
+    "slot_format": "explicit_clock",
+    "slot_pattern": "T{2..7}|CN HH:MM-HH:MM (ROOM)",
+    "date_resolution": "academic_calendar_by_semester"
+  },
+  "academic_calendar": {
+    "source_formats": [
+      "pdf"
+    ],
+    "columns": {
+      "semester": ["Hoc ky", "Học kỳ"],
+      "week": ["Tuan", "Tuần"],
+      "start_date": ["Bat dau", "Bắt đầu"],
+      "end_date": ["Ket thuc", "Kết thúc"]
+    },
+    "date_format": "%d/%m/%Y",
+    "reserve_week_keywords": [
+      "tuan du tru"
+    ],
+    "final_exam_keywords": [
+      "thi cuoi ky"
+    ],
+    "default_teaching_weeks": 11
+  },
+  "exam_schedule": {
+    "status": "manual_entry_phase_1",
+    "planned_source_formats": [
+      "xls",
+      "xlsx",
+      "csv"
+    ],
+    "planned_filter_key": "class_group",
+    "columns": {
+      "course_code": ["MaMH", "Mã MH"],
+      "title": ["TenMH", "Tên MH"],
+      "class_group": ["Lop", "Lớp"],
+      "exam_date": ["NgayThi", "Ngày thi"],
+      "start_time": ["GioThi", "Giờ thi"],
+      "room": ["PhongThi", "Phòng thi"],
+      "exam_type": ["GhiChu", "Ghi chú"]
+    }
+  }
+}

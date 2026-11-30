@@ -492,11 +492,12 @@ def test_reschedule_afternoon_not_redirected_and_query_does_not_mutate_parent(cl
 
 
 def test_parse_preview_prefill_and_resolve_preview_batch_dates(client):
+    # use an unmapped future semester so missing dates still exercise the manual prefill + resolve-preview path
     u = _register(client, "prev_user")
     hcmus_csv = (
         "Mã MH,Tên MH,Học Kỳ,Lịch LT,Lịch TH\n"
-        'CSC10008,Mạng máy tính,1/26-27,"T4 07:30-09:10 (C.45)\nT6 07:30-09:10 (I.44)",\n'
-        "BAA00030,Giáo dục quốc phòng - An ninh,1/26-27,,\n"
+        'CSC10008,Mạng máy tính,1/29-30,"T4 07:30-09:10 (C.45)\nT6 07:30-09:10 (I.44)",\n'
+        "BAA00030,Giáo dục quốc phòng - An ninh,1/29-30,,\n"
     ).encode("utf-8")
 
     prev = client.post(
