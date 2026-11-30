@@ -12,6 +12,8 @@ without a phone. On a real phone the default notify function uses `plyer` when p
 as the app process; for alarms that must survive the app being killed use Android's AlarmManager
 (`android_alarm()` below, requires pyjnius inside a python-for-android build and was NOT run on a device here).
 """
+import os
+import json
 from datetime import datetime, timedelta, timezone
 
 try:
@@ -491,72 +493,102 @@ def request_android_notification_permission() -> bool:
         return False
 
 
-def android_alarm(event_id: int, fire_epoch_ms: int, title: str) -> bool:
+def _get_alarm_queue_path() -> str:
     """
-    Android only: register an exact alarm with AlarmManager so it survives the app being closed. Needs a
-    BroadcastReceiver declared in the build (see sourceCode/FE/buildozer.spec notes). Returns False off Android.
-    NOT executed on a device in this repository's tests.
+    Trả về đường dẫn tới alarm_queue.json dùng chung giữa main app và background service.
+    Dùng jnius để lấy getFilesDir() chính xác, fallback về parent của cwd (p4a convention).
     """
     try:
         from jnius import autoclass  # type: ignore
+        try:
+            PythonActivity = autoclass("org.kivy.android.PythonActivity")
+            ctx = PythonActivity.mActivity
+        except Exception:
+            ctx = None
+        if ctx is None:
+            try:
+                PythonService = autoclass("org.kivy.android.PythonService")
+                ctx = PythonService.mService
+            except Exception:
+                ctx = None
+        if ctx is not None:
+            return os.path.join(ctx.getFilesDir().getAbsolutePath(), "alarm_queue.json")
+    except Exception:
+        pass
+    return os.path.join(os.path.dirname(os.getcwd()), "alarm_queue.json")
 
-        Context = autoclass("android.content.Context")
-        Intent = autoclass("android.content.Intent")
-        PendingIntent = autoclass("android.app.PendingIntent")
-        PythonActivity = autoclass("org.kivy.android.PythonActivity")
-        activity = PythonActivity.mActivity
-        if activity is None:
+
+def _load_alarm_queue() -> list[dict]:
+    path = _get_alarm_queue_path()
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+            return data if isinstance(data, list) else []
+    except Exception:
+        return []
+
+
+def _save_alarm_queue(alarms: list[dict]) -> None:
+    path = _get_alarm_queue_path()
+    try:
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(alarms, f)
+    except Exception as exc:
+        print(f"[REMINDER] _save_alarm_queue failed: {exc}")
+
+
+def android_alarm(event_id: int, fire_epoch_ms: int, title: str) -> bool:
+    """
+    Android only: ghi alarm vào alarm_queue.json và đảm bảo background service đang chạy,
+    để notification fire kể cả khi app bị đóng. Trả về False khi chạy trên PC.
+    """
+    try:
+        from kivy.utils import platform  # type: ignore
+        if platform != "android":
             return False
 
-        intent = Intent(activity, activity.getClass())
-        intent.putExtra("event_id", int(event_id))
-        intent.putExtra("title", str(title))
-        pending = PendingIntent.getActivity(
-            activity,
-            int(event_id),
-            intent,
-            PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE,
-        )
-        manager = activity.getSystemService(Context.ALARM_SERVICE)
-        # Ưu tiên setExactAndAllowWhileIdle (0 = RTC_WAKEUP); nếu Android 12+ từ chối quyền exact alarm
-        # thì tự động hạ về setAndAllowWhileIdle để không crash ứng dụng.
+        # 1. Ghi alarm vào queue
+        queue = _load_alarm_queue()
+        # Xóa entry cũ của cùng event_id nếu có
+        queue = [a for a in queue if a.get("event_id") != event_id]
+        queue.append({
+            "event_id": event_id,
+            "fire_at_epoch": fire_epoch_ms / 1000.0,
+            "title": str(title),
+            "message": f"{title} - upcoming event reminder",
+        })
+        _save_alarm_queue(queue)
+
+        # 2. Khởi động background service (nếu chưa chạy, p4a sẽ start mới; nếu đang chạy thì no-op)
         try:
-            manager.setExactAndAllowWhileIdle(0, int(fire_epoch_ms), pending)
-        except Exception:
-            manager.setAndAllowWhileIdle(0, int(fire_epoch_ms), pending)
+            from android import AndroidService  # type: ignore
+            svc = AndroidService("University Life Assistant", "Reminder service active")
+            svc.start("")
+        except Exception as exc:
+            print(f"[REMINDER] AndroidService start failed: {exc}")
+
         return True
-    except Exception:
+    except Exception as exc:
+        print(f"[REMINDER] android_alarm failed: {exc}")
         return False
 
 
 def cancel_android_alarm(event_id: int) -> bool:
     """
-    Hủy báo thức AlarmManager đã đăng ký trước đó trên Android theo event_id.
-    Trả về False khi chạy trên PC hoặc khi không tìm thấy PendingIntent.
+    Hủy alarm: xóa khỏi alarm_queue.json để background service không fire nữa.
+    Trả về False khi chạy trên PC hoặc khi event_id không có trong queue.
     """
     try:
-        from jnius import autoclass  # type: ignore
-
-        Context = autoclass("android.content.Context")
-        Intent = autoclass("android.content.Intent")
-        PendingIntent = autoclass("android.app.PendingIntent")
-        PythonActivity = autoclass("org.kivy.android.PythonActivity")
-        activity = PythonActivity.mActivity
-        if activity is None:
+        from kivy.utils import platform  # type: ignore
+        if platform != "android":
             return False
 
-        intent = Intent(activity, activity.getClass())
-        pending = PendingIntent.getActivity(
-            activity,
-            int(event_id),
-            intent,
-            PendingIntent.FLAG_NO_CREATE | PendingIntent.FLAG_IMMUTABLE,
-        )
-        if pending is None:
-            return False
-        manager = activity.getSystemService(Context.ALARM_SERVICE)
-        manager.cancel(pending)
-        pending.cancel()
+        queue = _load_alarm_queue()
+        new_queue = [a for a in queue if a.get("event_id") != event_id]
+        if len(new_queue) == len(queue):
+            return False  # không có gì để hủy
+        _save_alarm_queue(new_queue)
         return True
-    except Exception:
+    except Exception as exc:
+        print(f"[REMINDER] cancel_android_alarm failed: {exc}")
         return False
