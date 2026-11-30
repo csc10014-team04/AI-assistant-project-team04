@@ -24,8 +24,12 @@ def _llm_reply(obj_or_text) -> httpx.Response:
 
 
 def test_sanitize_redacts_pii_and_control_chars():
-    out = sanitize_prompt("gọi 0901234567 hoặc a.b@x.com\x00 http://evil.io/x   ok")
+    out = sanitize_prompt(
+        "gọi 0901234567 hoặc a.b@x.com CCCD 079201001234 thẻ 4111-2222-3333-4444 Bearer secretToken12345678\x00 http://evil.io/x   ok"
+    )
     assert "[phone]" in out and "[email]" in out and "[url]" in out
+    assert "[id]" in out and "[card]" in out and "[secret]" in out
+    assert "079201001234" not in out and "4111" not in out and "secretToken12345678" not in out
     assert "\x00" not in out and "  " not in out
 
 
@@ -161,3 +165,55 @@ def test_clock_range_vs_duration_range_disambiguation():
         assert r_dur.intent == "schedule_task"
         assert r_dur.duration_minutes == 360
         assert nlu.parse_clock_window(dur_prompt) is None
+
+
+def test_long_prompt_header_auth_and_oauth_email_masking(monkeypatch):
+    from routers.oauth import fetch_profile
+    from services.llm_config import build_llm_headers
+
+    # S19: optional LLM_API_KEY produces Authorization Bearer header
+    monkeypatch.setenv("LLM_API_KEY", "unit-test-vllm-secret")
+    assert build_llm_headers() == {"Authorization": "Bearer unit-test-vllm-secret"}
+
+    # F13: NLU preserves prompts up to 1500 chars without truncating tail at 500 chars
+    seen_prompt = ""
+
+    def capture_handler(req: httpx.Request) -> httpx.Response:
+        nonlocal seen_prompt
+        body = json.loads(req.content)
+        seen_prompt = body["messages"][-1]["content"]
+        assert req.headers.get("authorization") == "Bearer unit-test-vllm-secret"
+        return _llm_reply({"intent": "schedule_task", "title": "ôn thi", "duration_minutes": 120})
+
+    long_prompt = "Xếp lịch " + ("ghi chú môn học rất quan trọng " * 25) + " ôn thi 2 tiếng ngày mai"
+    assert len(long_prompt) > 700
+    r = nlu.understand_prompt(long_prompt, NOW, client=_client(capture_handler))
+    assert r.source == "llm" and "ôn thi 2 tiếng ngày mai" in seen_prompt
+
+    # S25: OAuth fallback display_name must never expose full email address
+    monkeypatch.setenv("GOOGLE_CLIENT_ID", "cid")
+    monkeypatch.setenv("GOOGLE_CLIENT_SECRET", "csec")
+
+    class _MockOAuthClient:
+        def __init__(self, *a, **kw):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def post(self, *a, **kw):
+            return httpx.Response(200, json={"access_token": "tok"}, request=httpx.Request("POST", "https://oauth"))
+
+        def get(self, *a, **kw):
+            return httpx.Response(
+                200,
+                json={"sub": "g-123", "email": "student.private@hcmus.edu.vn"},
+                request=httpx.Request("GET", "https://userinfo"),
+            )
+
+    monkeypatch.setattr("routers.oauth.httpx.Client", _MockOAuthClient)
+    sub, name = fetch_profile("google", "code123", "http://localhost/cb")
+    assert sub == "g-123" and name == "student.private" and "@" not in name

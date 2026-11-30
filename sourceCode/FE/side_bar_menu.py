@@ -102,7 +102,7 @@ class UserAccountWidget(ButtonBehavior, MDBoxLayout):
                         getattr(scr, method_name)()
                 except Exception:
                     pass
-        api.clear_session()
+        api.logout()
         store.use_demo()
         if app and app.root:
             app.root.current = "auth_screen" # Chuyển về màn hình đăng nhập

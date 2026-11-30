@@ -25,7 +25,10 @@ _warned_default_enc_key = False
 
 _CONTROL_CHARS_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 _EMAIL_RE = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
+_SECRET_TOKEN_RE = re.compile(r"\b(?:Bearer\s+[A-Za-z0-9._\-]{16,}|sk-[A-Za-z0-9]{16,})\b", re.IGNORECASE)
+_CARD_RE = re.compile(r"(?<!\d)(?:\d{4}[\s-]?){3}\d{1,7}(?!\d)")
 _PHONE_RE = re.compile(r"(?<!\d)(?:\+?84|0)(?:[\s.-]?\d){8,10}(?!\d)")
+_CCCD_RE = re.compile(r"(?<!\d)\d{12}(?!\d)")
 _URL_RE = re.compile(r"https?://\S+", re.IGNORECASE)
 _PRIVATE_HOST_SUFFIXES = (".local", ".internal", ".lan")
 _CGNAT = ipaddress.ip_network("100.64.0.0/10")
@@ -35,15 +38,18 @@ _DOCKER_SERVICE_HOSTS = {"llama_engine", "local_llama_inference", "localhost"}
 def sanitize_prompt(text: str, max_chars: int = MAX_PROMPT_CHARS) -> str:
     """
     input: text (str) raw user prompt and max_chars (int) hard length cap.
-    core logic: NFC-normalize, strip control chars, redact emails/phones/urls, collapse whitespace, truncate.
+    core logic: NFC-normalize, strip control chars, redact emails/secrets/urls/cards/phones/IDs, collapse spaces, truncate.
     output: str safe to embed in an llm prompt or persist to ai_error_logs.
     typical flow: "mail a@b.com 0901234567" -> "mail [email] [phone]".
     """
     cleaned = unicodedata.normalize("NFC", text)
     cleaned = _CONTROL_CHARS_RE.sub(" ", cleaned)
     cleaned = _EMAIL_RE.sub("[email]", cleaned)
+    cleaned = _SECRET_TOKEN_RE.sub("[secret]", cleaned)
     cleaned = _URL_RE.sub("[url]", cleaned)
+    cleaned = _CARD_RE.sub("[card]", cleaned)
     cleaned = _PHONE_RE.sub("[phone]", cleaned)
+    cleaned = _CCCD_RE.sub("[id]", cleaned)
     cleaned = re.sub(r"\s+", " ", cleaned).strip()
     return cleaned[:max_chars]
 

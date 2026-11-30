@@ -107,6 +107,18 @@ def resolve_llm_model(explicit_override: str | None = None) -> str:
     return raw or DEFAULT_LLM_MODEL
 
 
+def resolve_llm_api_key(explicit_override: str | None = None) -> str:
+    """read optional bearer API key for vLLM/LLM inference from env or override."""
+    load_be_dotenv()
+    return (explicit_override or "").strip() or os.getenv("LLM_API_KEY", "").strip() or os.getenv("VLLM_API_KEY", "").strip()
+
+
+def build_llm_headers(api_key: str | None = None) -> dict[str, str]:
+    """return Authorization Bearer header dict when an LLM API key is configured, else {}."""
+    key = resolve_llm_api_key(api_key)
+    return {"Authorization": f"Bearer {key}"} if key else {}
+
+
 def resolve_llm_timeout(feature: str = "nlu", explicit_override: float | None = None) -> float:
     """
     input: feature ("nlu" | "academic_rag") and optional explicit_override timeout seconds.

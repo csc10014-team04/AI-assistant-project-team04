@@ -41,6 +41,7 @@ class APIClient:
 
         # Phục hồi token từ bộ nhớ cục bộ nếu có
         self.access_token = None
+        self.refresh_token = None
         self.user_id = None
         self.display_name = None
         self.username = None
@@ -124,29 +125,36 @@ class APIClient:
             data = self.store.get("auth")
             raw_token = data.get("access_token")
             token, needs_migration = self._decrypt_token(raw_token)
+            raw_refresh = data.get("refresh_token")
+            refresh_tok, ref_migr = self._decrypt_token(raw_refresh) if raw_refresh else (None, False)
             self.access_token = token
+            self.refresh_token = refresh_tok
             self.user_id = data.get("user_id")
             self.display_name = data.get("display_name")
             self.username = data.get("username")
             # Tự động mã hóa lại nếu file auth_session.json cũ đang lưu token dạng plaintext
-            if needs_migration and token:
+            if (needs_migration or ref_migr) and token:
                 self.store.put(
                     "auth",
                     access_token=self._encrypt_token(token),
+                    refresh_token=self._encrypt_token(refresh_tok) if refresh_tok else None,
                     user_id=self.user_id,
                     display_name=self.display_name,
                     username=self.username,
                 )
 
-    def save_session(self, token, user_id, display_name, username=None):
+    def save_session(self, token, user_id, display_name, username=None, refresh_token=None):
         """Lưu token (đã mã hóa) và thông tin tài khoản (display_name, username) sau khi đăng nhập thành công"""
         self.access_token = token
+        if refresh_token is not None:
+            self.refresh_token = refresh_token
         self.user_id = user_id
         self.display_name = display_name
         self.username = username
         self.store.put(
             "auth",
             access_token=self._encrypt_token(token),
+            refresh_token=self._encrypt_token(self.refresh_token) if self.refresh_token else None,
             user_id=user_id,
             display_name=display_name,
             username=username,
@@ -155,6 +163,7 @@ class APIClient:
     def clear_session(self):
         """Xóa token và thông tin người dùng khi đăng xuất"""
         self.access_token = None
+        self.refresh_token = None
         self.user_id = None
         self.display_name = None
         self.username = None
@@ -280,7 +289,58 @@ class APIClient:
         )
         self._emit_diagnostic_block(block)
 
-    def _request(self, endpoint, method="GET", payload=None, on_success=None, on_failure=None, on_error=None, timeout=None):
+    def _refresh_and_replay(
+        self,
+        endpoint,
+        method,
+        payload,
+        on_success,
+        on_failure,
+        on_error,
+        timeout,
+        orig_req,
+        orig_result,
+    ):
+        """Dùng refresh_token xin access_token mới khi gặp 401 rồi chạy lại request gốc một lần."""
+        def _after_refresh(_req, res):
+            if isinstance(res, dict) and res.get("access_token"):
+                self.save_session(
+                    token=res["access_token"],
+                    user_id=res.get("user_id", self.user_id),
+                    display_name=res.get("display_name", self.display_name),
+                    username=res.get("username", self.username),
+                    refresh_token=res.get("refresh_token") or self.refresh_token,
+                )
+                self._request(
+                    endpoint,
+                    method=method,
+                    payload=payload,
+                    on_success=on_success,
+                    on_failure=on_failure,
+                    on_error=on_error,
+                    timeout=timeout,
+                    _retried_auth=True,
+                )
+                return
+            if on_failure:
+                on_failure(orig_req, orig_result)
+
+        def _refresh_failed(_req, _err):
+            if on_failure:
+                on_failure(orig_req, orig_result)
+
+        self._request(
+            "/api/v1/auth/refresh",
+            method="POST",
+            payload={"refresh_token": self.refresh_token},
+            on_success=_after_refresh,
+            on_failure=_refresh_failed,
+            on_error=_refresh_failed,
+            timeout=10,
+            _retried_auth=True,
+        )
+
+    def _request(self, endpoint, method="GET", payload=None, on_success=None, on_failure=None, on_error=None, timeout=None, _retried_auth=False):
         """Hàm cốt lõi xử lý gửi HTTP Request"""
         url = f"{self.base_url}{endpoint}"
         req_body = json.dumps(payload) if payload is not None else None
@@ -293,6 +353,16 @@ class APIClient:
             pass
 
         def wrapped_failure(req, result):
+            if (
+                not _retried_auth
+                and getattr(req, "resp_status", None) == 401
+                and self.refresh_token
+                and not endpoint.startswith("/api/v1/auth/")
+            ):
+                self._refresh_and_replay(
+                    endpoint, method, payload, on_success, on_failure, on_error, timeout, req, result
+                )
+                return
             self._print_http_failure(method, url, payload, req, result)
             if on_failure:
                 on_failure(req, result)
@@ -312,6 +382,25 @@ class APIClient:
             on_error=wrapped_error,
             timeout=timeout,
         )
+
+    def logout(self, on_done=None):
+        """Thu hồi token hiện tại phía backend rồi xóa phiên đăng nhập cục bộ."""
+        has_token = bool(self.access_token)
+        if has_token:
+            payload = {"refresh_token": self.refresh_token} if self.refresh_token else {}
+            self._request(
+                "/api/v1/auth/logout",
+                method="POST",
+                payload=payload,
+                on_success=lambda *_: on_done() if on_done else None,
+                on_failure=lambda *_: on_done() if on_done else None,
+                on_error=lambda *_: on_done() if on_done else None,
+                timeout=5,
+                _retried_auth=True,
+            )
+        self.clear_session()
+        if not has_token and on_done:
+            on_done()
 
     def get_debug_logs(self, on_success, on_failure=None, on_error=None, limit=30):
         """fetch recent BE HTTP errors and AI errors for self-service debugging."""

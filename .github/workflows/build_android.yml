@@ -1,0 +1,171 @@
+name: Build Android APK (FE)
+
+on:
+  push:
+    branches:
+      - main
+      - Front-end
+    paths:
+      - "sourceCode/FE/**"
+      - ".github/workflows/build_android.yml"
+  workflow_dispatch:
+
+jobs:
+  build-android:
+    name: Build APK with Buildozer
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      # Sanitize token dang nhap truoc khi dong goi APK
+      - name: Sanitize local session files before packaging
+        run: |
+          python3 - << 'EOF'
+          import json
+          from pathlib import Path
+
+          auth_path = Path("sourceCode/FE/auth_session.json")
+          if auth_path.exists():
+              try:
+                  data = json.loads(auth_path.read_text(encoding="utf-8"))
+              except Exception:
+                  data = {}
+              cleaned = {}
+              if isinstance(data, dict) and isinstance(data.get("settings"), dict):
+                  cleaned["settings"] = data["settings"]
+              auth_path.write_text(json.dumps(cleaned, ensure_ascii=False), encoding="utf-8")
+
+          chat_path = Path("sourceCode/FE/chat_history_db.json")
+          if chat_path.exists():
+              chat_path.write_text('{"user_guest": {"sessions": []}}', encoding="utf-8")
+          EOF
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "17"
+
+      - name: Install system dependencies and ANT
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            git zip unzip autoconf autoconf-archive libtool libtool-bin libltdl-dev m4 pkg-config ant \
+            zlib1g-dev libncurses5-dev libncursesw5-dev cmake libffi-dev \
+            libssl-dev automake build-essential ccache lld \
+            python3-dev libc6-dev-i386 lib32z1 lib32stdc++6
+          mkdir -p ~/.buildozer/android/platform/
+          ln -sf /usr/share/ant ~/.buildozer/android/platform/apache-ant-1.9.4
+
+      - name: Fix sdkmanager path and accept SDK licenses
+        run: |
+          SDK=/usr/local/lib/android/sdk
+          sudo mkdir -p "$SDK/tools/bin"
+          sudo ln -sf "$SDK/cmdline-tools/latest/bin/sdkmanager" "$SDK/tools/bin/sdkmanager"
+          sudo ln -sf "$SDK/cmdline-tools/latest/bin/avdmanager" "$SDK/tools/bin/avdmanager" || true
+          yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --licenses || true
+          "$SDK/cmdline-tools/latest/bin/sdkmanager" "platform-tools" "platforms;android-34" "build-tools;34.0.0" || true
+
+      - name: Install Buildozer and Cython
+        run: |
+          python -m pip install --upgrade pip
+          pip install "cython>=0.29.36,<3.1" buildozer
+
+      - name: Clone and patch python-for-android for Python 3.12 linking
+        run: |
+          git clone --depth 1 https://github.com/kivy/python-for-android.git /tmp/p4a
+
+          cat > /tmp/patch_p4a_py312.py << 'PYEOF'
+          from pathlib import Path
+
+          # 1. Patch python3 recipe: link all stdlib C-extensions (.cpython-312.so) against -lpython3.12
+          #    CPython 3.12 Modules/makesetup uses $(BLDSHARED) without $(LIBPYTHON) for Linux/Android,
+          #    causing Android dlopen() to fail with: cannot locate symbol "PyExc_MemoryError".
+          py3_recipe = Path("/tmp/p4a/pythonforandroid/recipes/python3/__init__.py")
+          py3_text = py3_recipe.read_text(encoding="utf-8")
+          target = "if not exists('config.status'):"
+          injection = (
+              "makesetup_path = join(recipe_build_dir, 'Modules', 'makesetup')\n"
+              "            if exists(makesetup_path):\n"
+              "                ms_txt = open(makesetup_path, 'r', encoding='utf-8').read()\n"
+              "                old_rule = 'rule=\"$rule; \\\\$(BLDSHARED) $objs'\n"
+              "                new_rule = f'rule=\"$rule; \\\\$(BLDSHARED) $objs -L. -lpython{self.link_version}'\n"
+              "                if old_rule in ms_txt and f'-lpython{self.link_version}' not in ms_txt:\n"
+              "                    open(makesetup_path, 'w', encoding='utf-8').write(ms_txt.replace(old_rule, new_rule, 1))\n"
+              "                    info('Patched Modules/makesetup to link -lpython' + self.link_version)\n"
+              "            if not exists('config.status'):"
+          )
+          assert target in py3_text, "Target not found in python3/__init__.py"
+          py3_recipe.write_text(py3_text.replace(target, injection, 1), encoding="utf-8")
+
+          # 2. Patch start.c: promote libpython3.12.so to RTLD_GLOBAL before Py_InitializeFromConfig
+          #    so all third-party .so modules (kivy, pyjnius, pillow, etc.) also resolve Python symbols.
+          start_c = Path("/tmp/p4a/pythonforandroid/bootstraps/common/build/jni/application/src/start.c")
+          start_text = start_c.read_text(encoding="utf-8")
+          init_target = "PyStatus status = Py_InitializeFromConfig(&config);"
+          init_injection = (
+              "dlopen(\"libpython3.12.so\", RTLD_NOW | RTLD_GLOBAL);\n"
+              "    PyStatus status = Py_InitializeFromConfig(&config);"
+          )
+          assert init_target in start_text, "Target not found in start.c"
+          start_c.write_text(start_text.replace(init_target, init_injection, 1), encoding="utf-8")
+          print("Successfully patched python3/__init__.py and start.c")
+          PYEOF
+
+          python3 /tmp/patch_p4a_py312.py
+
+      - name: Patch buildozer.spec (sdk/ndk paths + local p4a)
+        working-directory: sourceCode/FE
+        run: |
+          SDK=/usr/local/lib/android/sdk
+          NDK="$SDK/ndk/27.3.13750724"
+          sed -i "/^\[buildozer\]/i android.sdk_path = $SDK\nandroid.ndk_path = $NDK\np4a.source_dir = /tmp/p4a\n" buildozer.spec
+          echo "--- Verify spec patch ---"
+          grep -E "sdk_path|ndk_path|p4a.source_dir|^android.ndk" buildozer.spec
+
+      - name: Cache Buildozer directories
+        uses: actions/cache@v4
+        with:
+          path: |
+            sourceCode/FE/.buildozer
+            ~/.buildozer
+          key: ${{ runner.os }}-buildozer-py312-ndk27-linkpy312-${{ hashFiles('sourceCode/FE/buildozer.spec') }}
+          restore-keys: |
+            ${{ runner.os }}-buildozer-py312-ndk27-linkpy312-
+
+      - name: Build Android APK with Buildozer
+        working-directory: sourceCode/FE
+        run: |
+          buildozer -v android debug 2>&1 | tee /tmp/buildozer.log
+          BUILD_STATUS=${PIPESTATUS[0]}
+          if [ $BUILD_STATUS -ne 0 ]; then
+            echo ""
+            echo "================================================"
+            echo "  BUILD FAILED — LAST 150 LINES OF BUILD LOG"
+            echo "================================================"
+            tail -150 /tmp/buildozer.log
+            echo ""
+            echo "================================================"
+            echo "  ERROR / EXCEPTION LINES"
+            echo "================================================"
+            grep -nE "(^\s*# (ERROR|Command failed)|Traceback|^\s+File \"|Exception|FAILED|[Ee]rror:|cannot|No such file)" \
+              /tmp/buildozer.log | tail -60 || echo "(no matching lines)"
+            exit $BUILD_STATUS
+          fi
+
+      - name: List bin directory
+        run: ls -lh sourceCode/FE/bin/ || echo "bin/ directory is empty or missing"
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: university-life-assistant-apk
+          path: sourceCode/FE/bin/*.apk
+          if-no-files-found: error
