@@ -31,7 +31,7 @@ fullscreen = 0
 # - POST_NOTIFICATIONS: b蘯ｯt bu盻冂 trﾃｪn Android 13+ (API 33+) ﾄ黛ｻ・hi盻ハ th盻・thﾃｴng bﾃ｡o nh蘯ｯc l盻議h
 # - SCHEDULE_EXACT_ALARM, USE_EXACT_ALARM: ﾄ黛ｺｷt bﾃ｡o th盻ｩc nh蘯ｯc gi盻・h盻皇/deadline chﾃｭnh xﾃ｡c t盻ｫng phﾃｺt
 # - RECEIVE_BOOT_COMPLETED, WAKE_LOCK: khﾃｴi ph盻･c l盻議h nh蘯ｯc khi kh盻殃 ﾄ黛ｻ冢g l蘯｡i mﾃ｡y vﾃ ﾄ妥｡nh th盻ｩc thi蘯ｿt b盻・
-android.permissions = INTERNET,ACCESS_NETWORK_STATE,POST_NOTIFICATIONS,SCHEDULE_EXACT_ALARM,USE_EXACT_ALARM,RECEIVE_BOOT_COMPLETED,WAKE_LOCK,FOREGROUND_SERVICE
+android.permissions = INTERNET,ACCESS_NETWORK_STATE,POST_NOTIFICATIONS,SCHEDULE_EXACT_ALARM,USE_EXACT_ALARM,RECEIVE_BOOT_COMPLETED,WAKE_LOCK,FOREGROUND_SERVICE,READ_EXTERNAL_STORAGE,READ_MEDIA_IMAGES,READ_MEDIA_VIDEO,READ_MEDIA_AUDIO
 
 # Background service phát thông báo kể cả khi app bị đóng (p4a foreground service)
 android.services = notification_service:service/main.py:foreground
