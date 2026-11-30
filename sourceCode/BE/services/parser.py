@@ -55,10 +55,6 @@ from models import (
     Weekday,
 )
 
-MAX_PDF_PAGES = 30
-MAX_OCR_IMAGE_PIXELS = 25_000_000
-OCR_TIMEOUT_SECONDS = 15
-
 # Standard mapping to normalize weekday names across various input styles
 WEEKDAY_LOOKUP: dict[str, Weekday] = {
     "MON": Weekday.MON,
@@ -921,22 +917,9 @@ def _parse_timetable_table_rows(
     previous_course_code = ""
     previous_title = ""
     previous_semester = ""
-    low_confidence_cells = low_confidence_cells or set()
-    important_fields = (
-        "course_code", "title", "weekday", "start_time", "end_time", "room",
-        "first_date", "last_date", "semester", "lecture_schedule",
-        "practice_schedule", "schedule", "schedule_time_range",
-    )
-    important_columns = {
-        header_map[field_name]
-        for field_name in important_fields
-        if field_name in header_map
-    } | set(neutral_date_columns)
+    _ = low_confidence_cells  # kept for caller signature compatibility; UI warnings are suppressed
 
-    for table_row_index, table_row in enumerate(
-        table_rows[header_position + 1:],
-        start=header_position + 1,
-    ):
+    for table_row in table_rows[header_position + 1:]:
         if not any(cell.strip() for cell in table_row):
             continue
 
@@ -1053,23 +1036,6 @@ def _parse_timetable_table_rows(
                     next_line_number += 1
                     continue
                 first_date, last_date = (item.isoformat() for item in parsed_dates)
-
-        row_has_low_confidence = any(
-            (table_row_index, column_index) in low_confidence_cells
-            for column_index in important_columns
-        )
-        if row_has_low_confidence:
-            invalid_rows.append(InvalidCsvRow(
-                line_number=next_line_number,
-                raw_text=raw_text,
-                error_code="OCR_LOW_CONFIDENCE",
-                error_message=(
-                    "OCR could not read one or more important cells confidently. "
-                    "Review and correct this row before importing it."
-                ),
-            ))
-            next_line_number += 1
-            continue
 
         first_date = first_date or default_first_date
         last_date = last_date or default_last_date
@@ -1287,7 +1253,6 @@ def parse_timetable_content(
     """
     # Generate unique 16-character hex identifier for this import batch
     import_batch_id: str = uuid.uuid4().hex[:16]
-    raw_content = raw_content.lstrip("\ufeff")
 
     structured_result = _parse_headered_text_table(
         raw_content, import_batch_id, default_first_date, default_last_date
@@ -1420,10 +1385,6 @@ def _extract_text_from_pdf(file_bytes: bytes) -> str:
 
     try:
         with pdfplumber.open(io.BytesIO(file_bytes)) as pdf:
-            if len(pdf.pages) > MAX_PDF_PAGES:
-                raise ValueError(
-                    f"PDF has {len(pdf.pages)} pages; the maximum supported is {MAX_PDF_PAGES}."
-                )
             for page in pdf.pages:
                 # Try structured table extraction first (handles bordered/ruled tables)
                 table = page.extract_table()
@@ -1473,10 +1434,6 @@ def _ocr_with_lang_fallback(ocr_fn: Any, image: Any, **kwargs: Any) -> Any:
         except pytesseract.TesseractNotFoundError:
             raise
         except Exception as exc:
-            if "timeout" in str(exc).lower():
-                raise TimeoutError(
-                    f"OCR exceeded the {OCR_TIMEOUT_SECONDS}-second per-pass limit."
-                ) from exc
             last_exc = exc
     assert last_exc is not None
     raise last_exc
@@ -1484,14 +1441,10 @@ def _ocr_with_lang_fallback(ocr_fn: Any, image: Any, **kwargs: Any) -> Any:
 
 def _prepare_ocr_image(image: Any) -> Any:
     """upscale small raster screenshots (e.g. web timetable captures) and normalize to RGB for sharper OCR."""
-    width, height = image.size
-    if width <= 0 or height <= 0:
-        return image
-    if width * height > MAX_OCR_IMAGE_PIXELS:
-        raise ValueError(
-            f"Image has {width * height:,} pixels; the maximum supported is {MAX_OCR_IMAGE_PIXELS:,}."
-        )
     prepared = image.convert("RGB") if getattr(image, "mode", None) != "RGB" else image
+    width, height = prepared.size
+    if width <= 0 or height <= 0:
+        return prepared
     scale = 1
     if width < 900 or height < 450:
         scale = 3
@@ -1570,9 +1523,7 @@ def _extract_text_from_image(file_bytes: bytes) -> str:
         ) from exc
 
     try:
-        return str(_ocr_with_lang_fallback(
-            pytesseract.image_to_string, image, timeout=OCR_TIMEOUT_SECONDS
-        ))
+        return str(_ocr_with_lang_fallback(pytesseract.image_to_string, image))
     except pytesseract.TesseractNotFoundError as exc:
         raise ValueError(
             "Tesseract OCR engine is not installed on this server. "
@@ -1675,7 +1626,6 @@ def _extract_image_table_rows(
             pytesseract.image_to_data,
             prepared_image,
             output_type=pytesseract.Output.DICT,
-            timeout=OCR_TIMEOUT_SECONDS,
         )
     except pytesseract.TesseractNotFoundError as error:
         raise ValueError(
@@ -1930,10 +1880,6 @@ def _parse_pdf_timetable(
 
     try:
         with pdfplumber.open(io.BytesIO(file_bytes)) as pdf:
-            if len(pdf.pages) > MAX_PDF_PAGES:
-                raise ValueError(
-                    f"PDF has {len(pdf.pages)} pages; the maximum supported is {MAX_PDF_PAGES}."
-                )
             for page_number, page in enumerate(pdf.pages, start=1):
                 page_had_table = False
                 try:
@@ -1999,22 +1945,6 @@ def _parse_pdf_timetable(
                     continue
 
                 try:
-                    raster_width = int(page.width * 220 / 72)
-                    raster_height = int(page.height * 220 / 72)
-                    if raster_width * raster_height > MAX_OCR_IMAGE_PIXELS:
-                        page_results.append(ParseBatchResult(
-                            import_batch_id=import_batch_id,
-                            invalid_rows=[InvalidCsvRow(
-                                line_number=page_number,
-                                raw_text=f"{filename} page {page_number}",
-                                error_code="PDF_PAGE_TOO_LARGE",
-                                error_message=(
-                                    "This scanned PDF page exceeds the image processing size limit. "
-                                    "Please upload a lower-resolution PDF or an image crop."
-                                ),
-                            )],
-                        ))
-                        continue
                     page_image = page.to_image(resolution=220).original
                     image_table = _extract_image_table_rows(page_image)
                     if image_table is not None:
@@ -2039,11 +1969,7 @@ def _parse_pdf_timetable(
                             page_results.append(table_result)
                             continue
 
-                    page_ocr_text = _ocr_with_lang_fallback(
-                        pytesseract.image_to_string,
-                        page_image,
-                        timeout=OCR_TIMEOUT_SECONDS,
-                    )
+                    page_ocr_text = pytesseract.image_to_string(page_image, lang="vie+eng")
                     page_results.append(parse_timetable_content(
                         page_ocr_text, filename, default_first_date, default_last_date
                     ))

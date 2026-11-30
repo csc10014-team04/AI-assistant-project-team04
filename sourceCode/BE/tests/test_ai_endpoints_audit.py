@@ -299,7 +299,7 @@ def test_feature2_tc01_to_tc11_and_edge_cases_invoke_llm_and_write_audit_log(cli
     calls = _read_jsonl(ai_logging.get_call_log_path())
     assert len(calls) == 14
     assert all(c["feature"] == "scheduling_nlu" and c["status"] == "OK" and c["http_status"] == 200 for c in calls)
-    dbg = client.get("/api/v1/debug/logs?limit=20", headers=u["h"]).json()
+    dbg = client.get("/api/v1/debug/logs?limit=20").json()
     assert dbg["ai_call_count"] == 14 and len(dbg["recent_ai_calls"]) == 14
 
 
@@ -318,7 +318,7 @@ def test_feature2_tc12_llm_down_logs_fallback_and_returns_slots(client, db_sessi
     assert db_session.query(AiErrorLog).filter_by(user_id=u["id"]).count() == 1
     calls = _read_jsonl(ai_logging.get_call_log_path())
     assert len(calls) == 1 and calls[0]["status"] == "FALLBACK" and calls[0]["feature"] == "scheduling_nlu"
-    dbg = client.get("/api/v1/debug/logs?limit=10", headers=u["h"]).json()
+    dbg = client.get("/api/v1/debug/logs?limit=10").json()
     assert dbg["ai_error_count"] == 1 and dbg["recent_ai_errors"][0]["category"] == "INFRA_CRASH"
 
 

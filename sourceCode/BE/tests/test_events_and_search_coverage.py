@@ -490,7 +490,6 @@ def test_reschedule_afternoon_not_redirected_and_query_does_not_mutate_parent(cl
 
 
 def test_parse_preview_prefill_and_resolve_preview_batch_dates(client):
-    user = _register(client, "ingest_preview")
     hcmus_csv = (
         "Mã MH,Tên MH,Học Kỳ,Lịch LT,Lịch TH\n"
         'CSC10008,Mạng máy tính,1/26-27,"T4 07:30-09:10 (C.45)\nT6 07:30-09:10 (I.44)",\n'
@@ -499,7 +498,6 @@ def test_parse_preview_prefill_and_resolve_preview_batch_dates(client):
 
     prev = client.post(
         "/api/v1/ingestion/parse-preview",
-        headers=user["h"],
         files={"file": ("tkb_hcmus.csv", hcmus_csv, "text/csv")},
     )
     assert prev.status_code == 200, prev.text
@@ -525,7 +523,6 @@ def test_parse_preview_prefill_and_resolve_preview_batch_dates(client):
 
     res = client.post(
         "/api/v1/ingestion/resolve-preview",
-        headers=user["h"],
         json={
             "import_batch_id": p_body["import_batch_id"],
             "valid_rows": [],

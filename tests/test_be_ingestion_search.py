@@ -59,34 +59,32 @@ def test_BE25_export_then_reparse_is_lossless():
 
 
 # ---------------- ingestion API -----------------------------------------------------------------
-def test_BE26_parse_preview_from_pasted_text_requires_login(client, alice):
-    res = client.post("/api/v1/ingestion/parse-preview", headers=alice.h, data={"raw_content": HEADER + GOOD})
+def test_BE26_parse_preview_from_pasted_text_needs_no_login(client):
+    res = client.post("/api/v1/ingestion/parse-preview", data={"raw_content": HEADER + GOOD})
     assert res.status_code == 200
     body = res.json()
     assert body["valid_count"] == 2 and body["invalid_count"] == 0 and body["import_batch_id"]
 
 
-def test_BE27_parse_preview_rejects_empty_request(client, alice):
-    assert client.post("/api/v1/ingestion/parse-preview", headers=alice.h, data={"raw_content": "   "}).status_code == 422
+def test_BE27_parse_preview_rejects_empty_request(client):
+    assert client.post("/api/v1/ingestion/parse-preview", data={"raw_content": "   "}).status_code == 422
 
 
-def test_BE28_parse_preview_file_upload_csv(client, alice):
+def test_BE28_parse_preview_file_upload_csv(client):
     """P1-4 upload path: a CSV file upload is parsed (regression test for the old UnboundLocalError)."""
     res = client.post("/api/v1/ingestion/parse-preview",
-                      headers=alice.h,
                       files={"file": ("t.csv", (HEADER + GOOD).encode("utf-8"), "text/csv")})
     assert res.status_code == 200, res.text
 
 
-def test_BE29_resolve_preview_merges_corrections_and_skips(client, alice):
+def test_BE29_resolve_preview_merges_corrections_and_skips(client):
     preview = client.post("/api/v1/ingestion/parse-preview",
-                          headers=alice.h,
                           data={"raw_content": HEADER + GOOD + "BAD,No time,TUE,,,A1,2026-09-08,2026-12-15,CLASS\n"}).json()
     assert preview["invalid_count"] == 1
     bad_line = preview["invalid_rows"][0]["line_number"]
     fixed = {"line_number": bad_line, "course_code": "BAD", "title": "No time", "kind": "CLASS", "weekday": "TUE",
              "start_time": "10:00", "end_time": "12:00", "first_date": "2026-09-08", "last_date": "2026-12-15", "room": "A1"}
-    res = client.post("/api/v1/ingestion/resolve-preview", headers=alice.h, json={
+    res = client.post("/api/v1/ingestion/resolve-preview", json={
         "import_batch_id": preview["import_batch_id"], "valid_rows": preview["valid_rows"],
         "corrected_rows": [fixed], "skipped_line_numbers": []})
     assert res.status_code == 200 and res.json()["total_accepted"] == 3

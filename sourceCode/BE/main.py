@@ -18,7 +18,7 @@ from sqlalchemy import Table, text
 from sqlalchemy.orm import Session
 
 from database import UTC_TZ, engine, get_db
-from models import Base, PendingClarification, User
+from models import Base, PendingClarification
 from services.llm_config import describe_runtime_ai_config, load_be_dotenv
 
 load_be_dotenv()  # load .env values before router/telemetry/privacy modules read env vars
@@ -26,7 +26,7 @@ load_be_dotenv()  # load .env values before router/telemetry/privacy modules rea
 from routers import assistant, auth, events, ingestion, oauth, proposals, reminders, search, tasks
 from services import ai_logging
 from services.ai_logging import read_recent_ai_calls
-from services.security import get_current_user, validate_security_config
+from services.security import validate_security_config
 from services.telemetry import collector
 
 AI_ERROR_LOG_PATH = ai_logging.LOG_PATH
@@ -159,25 +159,15 @@ async def diagnostic_error_middleware(request: Request, call_next):
             "duration_ms": duration_ms,
         }
         _record_be_error(entry)
-        is_production = os.getenv("APP_ENV", "development").strip().lower() in {"production", "prod"}
-        response_content = (
-            {
-                "detail": "Internal Server Error",
-                "request_id": request_id,
-                "error_source": error_source,
-            }
-            if is_production
-            else {
+        return JSONResponse(
+            status_code=500,
+            content={
                 "detail": f"Internal Server Error ({type(exc).__name__}: {exc})",
                 "request_id": request_id,
                 "error_source": error_source,
                 "debug_origin": origin,
                 "traceback": tb_text,
-            }
-        )
-        return JSONResponse(
-            status_code=500,
-            content=response_content,
+            },
             headers={
                 "X-Request-ID": request_id,
                 "X-Error-Source": error_source,
@@ -260,36 +250,26 @@ def health_db(db: Session = Depends(get_db)) -> dict[str, str]:
 @app.get("/api/v1/debug/logs", tags=["system"])
 def get_diagnostic_logs(
     limit: int = Query(default=30, ge=1, le=100, description="maximum number of recent error records to return"),
-    current_user: User = Depends(get_current_user),
 ) -> dict:
-    """Return redacted diagnostic metadata to authenticated users in non-production environments."""
-    if os.getenv("APP_ENV", "development").strip().lower() in {"production", "prod"}:
-        raise HTTPException(status_code=404, detail="Not Found")
-    _ = current_user  # authentication is required; raw prompts and model outputs are never returned
+    """self-service diagnostics endpoint for testers, fe, and be without asking the host operator."""
     with _DEBUG_LOCK:
         recent_http = list(_DEBUG_RING_BUFFER)[-limit:]
     recent_http.reverse()
     recent_ai = _read_recent_ai_errors(limit)
     recent_ai_calls = read_recent_ai_calls(limit)
-    safe_http = [
-        {key: row.get(key) for key in ("ts", "request_id", "method", "path", "status_code", "error_source", "duration_ms")}
-        for row in recent_http
-    ]
-    safe_ai_errors = [
-        {key: row.get(key) for key in ("ts", "category", "db_error_type", "retry_count")}
-        for row in recent_ai
-    ]
-    safe_ai_calls = [
-        {key: row.get(key) for key in ("ts", "feature", "status", "http_status", "latency_ms", "source", "usage")}
-        for row in recent_ai_calls
-    ]
     return {
-        "summary": "Redacted diagnostic metadata. Detailed traces and prompt content remain in server-side logs.",
+        "summary": (
+            "Quick legend: "
+            "FASTAPI_ROUTER_URL_NOT_FOUND = wrong endpoint URL/method; "
+            "PYDANTIC_VALIDATION_ERROR = missing/invalid request field; "
+            "BE_BUSINESS_RULE_REJECTION = rejected by backend business rule; "
+            "BE_UNHANDLED_EXCEPTION = unhandled backend error (see origin and traceback)."
+        ),
         "ai_runtime_config": describe_runtime_ai_config(),
-        "http_error_count": len(safe_http),
-        "ai_error_count": len(safe_ai_errors),
-        "ai_call_count": len(safe_ai_calls),
-        "recent_http_errors": safe_http,
-        "recent_ai_errors": safe_ai_errors,
-        "recent_ai_calls": safe_ai_calls,
+        "http_error_count": len(recent_http),
+        "ai_error_count": len(recent_ai),
+        "ai_call_count": len(recent_ai_calls),
+        "recent_http_errors": recent_http,
+        "recent_ai_errors": recent_ai,
+        "recent_ai_calls": recent_ai_calls,
     }
