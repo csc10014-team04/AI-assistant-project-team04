@@ -191,13 +191,88 @@ def _default_timer(delay_seconds, callback):
         return t
 
 
-def _default_notify(title, message):
+def _android_notify(title: str, message: str) -> bool:
+    """
+    Gửi system notification qua Android NotificationManager + NotificationChannel (API 26+).
+    Dùng jnius trực tiếp để tránh plyer fail silently trên p4a.
+    Trả về True nếu thành công.
+    """
+    try:
+        from jnius import autoclass  # type: ignore
+
+        PythonActivity = autoclass("org.kivy.android.PythonActivity")
+        activity = PythonActivity.mActivity
+        if activity is None:
+            return False
+
+        Context = autoclass("android.content.Context")
+        NotificationManager = autoclass("android.app.NotificationManager")
+        NotificationChannel = autoclass("android.app.NotificationChannel")
+        NotificationBuilder = autoclass("android.app.Notification$Builder")
+        NotificationCompat = None  # dùng raw Builder thay vì compat
+
+        CHANNEL_ID = "university_assistant_reminders"
+        CHANNEL_NAME = "Event Reminders"
+
+        nm = activity.getSystemService(Context.NOTIFICATION_SERVICE)
+
+        # Tạo notification channel (bắt buộc từ API 26+, idempotent nếu đã tồn tại)
+        channel = NotificationChannel(
+            CHANNEL_ID,
+            CHANNEL_NAME,
+            NotificationManager.IMPORTANCE_HIGH,
+        )
+        channel.enableLights(True)
+        channel.enableVibration(True)
+        nm.createNotificationChannel(channel)
+
+        # Build notification
+        builder = NotificationBuilder(activity, CHANNEL_ID)
+        builder.setSmallIcon(activity.getApplicationInfo().icon)
+        builder.setContentTitle(str(title))
+        builder.setContentText(str(message))
+        builder.setAutoCancel(True)
+
+        # Tạo PendingIntent mở lại app khi bấm vào notification
+        Intent = autoclass("android.content.Intent")
+        PendingIntent = autoclass("android.app.PendingIntent")
+        launch_intent = activity.getPackageManager().getLaunchIntentForPackage(
+            activity.getPackageName()
+        )
+        if launch_intent is not None:
+            launch_intent.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            pi = PendingIntent.getActivity(
+                activity,
+                0,
+                launch_intent,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE,
+            )
+            builder.setContentIntent(pi)
+
+        # Dùng event_id làm notification id để có thể cancel sau
+        import time
+        notif_id = int(time.time()) & 0xFFFF
+        nm.notify(notif_id, builder.build())
+        return True
+    except Exception as exc:
+        print(f"[REMINDER] _android_notify failed: {exc}")
+        return False
+
+
+def _default_notify(title: str, message: str) -> None:
+    """
+    Gửi system notification: thử Android native trước, fallback sang plyer, cuối cùng print.
+    """
+    from kivy.utils import platform
+    if platform == "android":
+        if _android_notify(title, message):
+            return
+    # Fallback: plyer (desktop hoặc khi jnius không có)
     try:
         from plyer import notification
-
         notification.notify(title=title, message=message, app_name="University Life Assistant", timeout=10)
     except Exception:
-        print(f"[REMINDER] {title}: {message}")  # desktop / no plyer: at least show it in the terminal
+        print(f"[REMINDER] {title}: {message}")  # desktop / no plyer: show in terminal
 
 
 class ReminderScheduler:
@@ -402,12 +477,15 @@ except Exception:
 def request_android_notification_permission() -> bool:
     """
     Chỉ chạy trên Android 13+ (API 33+): xin quyền POST_NOTIFICATIONS lúc runtime.
-    Trả về False nếu chạy trên PC hoặc không có module android.permissions.
+    Nếu đã granted thì không hỏi lại. Trả về False nếu chạy trên PC.
     """
     try:
-        from android.permissions import Permission, request_permissions  # type: ignore
+        from android.permissions import Permission, request_permissions, check_permission  # type: ignore
 
-        request_permissions([Permission.POST_NOTIFICATIONS])
+        perm = Permission.POST_NOTIFICATIONS
+        # Chỉ hỏi nếu chưa được cấp
+        if not check_permission(perm):
+            request_permissions([perm])
         return True
     except Exception:
         return False
