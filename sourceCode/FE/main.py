@@ -9,11 +9,21 @@ from kivy.utils import platform
 from kivymd.app import MDApp
 
 if platform == "android":
-    # KivyMD 2.0.0 M3CommonRipple renders an Fbo + custom GLSL shader on touch, which
-    # triggers SIGSEGV in libGLESv2_adreno.so on Qualcomm Adreno GPUs (Galaxy S20 Ultra).
-    from kivymd.uix.behaviors.ripple_behavior import CommonRipple
+    # KivyMD 2.0.0 M3CommonRipple creates and renders an Fbo + custom GLSL shader,
+    # which triggers SIGSEGV in libGLESv2_adreno.so on Qualcomm Adreno GPUs.
+    # Disable both ripple_effect and FBO creation/rendering globally on Android.
+    from kivymd.uix.behaviors.ripple_behavior import CommonRipple, M3CommonRipple
 
     CommonRipple.ripple_effect.defaultvalue = False
+    M3CommonRipple.init_fbos = lambda self: setattr(self, "fbo", None)
+    M3CommonRipple.set_shader = lambda self, obj: None
+    M3CommonRipple.call_ripple_animation_methods = lambda self, touch: None
+    M3CommonRipple._call_ripple_animation_methods = lambda self, dt: None
+    M3CommonRipple.lay_canvas_instructions = lambda self: None
+    M3CommonRipple.start_ripple = lambda self: None
+    M3CommonRipple.finish_ripple = lambda self: None
+    M3CommonRipple._tick = lambda self, dt: None
+    M3CommonRipple._update_uniforms = lambda self: None
 
 from notifier import request_android_notification_permission
 from screen_manager import AppScreenManager

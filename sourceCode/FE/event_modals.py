@@ -78,30 +78,31 @@ class ClickableTextField(MDTextField):
         self.readonly = True
         self.on_click = on_click
         self._touch_down_pos = None
+        self._touch_down_uid = None
 
     def on_touch_down(self, touch):
         if self.disabled or getattr(touch, "is_mouse_scrolling", False):
             return False
         if self.collide_point(*touch.pos):
             self._touch_down_pos = tuple(touch.pos)
-            touch.grab(self)
+            self._touch_down_uid = touch.uid
             return True
         return super().on_touch_down(touch)
 
     def on_touch_up(self, touch):
-        if touch.grab_current is self:
-            touch.ungrab(self)
+        if self._touch_down_uid is not None and touch.uid == self._touch_down_uid:
             down_pos = self._touch_down_pos
             self._touch_down_pos = None
+            self._touch_down_uid = None
             if (
                 not self.disabled
                 and down_pos is not None
                 and not getattr(touch, "is_mouse_scrolling", False)
                 and self.collide_point(*touch.pos)
-                and max(abs(touch.x - down_pos[0]), abs(touch.y - down_pos[1])) < dp(10)
+                and max(abs(touch.x - down_pos[0]), abs(touch.y - down_pos[1])) < dp(32)
             ):
                 if self.on_click:
-                    self.on_click()
+                    Clock.schedule_once(lambda _dt: self.on_click(), 0)
             return True
         return super().on_touch_up(touch)
 
@@ -1159,29 +1160,132 @@ class ImportStep1Modal(ModalView):
     def open_file_manager(self, instance):
         """
         Mở trình chọn tệp phù hợp theo nền tảng:
-        - Android: dùng plyer.filechooser (Storage Access Framework) để truy cập được Downloads/Documents.
+        - Android: dùng Android SAF Intent trực tiếp qua jnius (tránh plyer fail silently).
         - PC (Windows/Linux/macOS): dùng MDFileManager mặc định của KivyMD.
         """
         if platform == "android":
-            try:
-                from plyer import filechooser
-
-                filechooser.open_file(
-                    on_selection=self._on_android_file_selected,
-                    filters=[
-                        "*.csv", "*.txt", "*.md", "*.pdf",
-                        "*.png", "*.jpg", "*.jpeg", "*.webp", "*.bmp", "*.tif", "*.tiff",
-                    ],
-                )
-                return
-            except Exception as exc:
-                self.lbl_file.text = f"Cannot open Android picker: {exc}"
-                self.lbl_file.theme_text_color = "Error"
+            self._open_android_saf_picker()
+            return
 
         start_dir = os.path.expanduser("~")
         if not os.path.exists(start_dir):
             start_dir = "."
         self.file_manager.show(start_dir)
+
+    def _open_android_saf_picker(self):
+        """
+        Mở Android Storage Access Framework (SAF) file picker qua jnius.
+        Kết quả trả về qua onActivityResult → _on_android_file_selected.
+        """
+        try:
+            from jnius import autoclass  # type: ignore
+            from android import activity as android_activity  # type: ignore
+
+            Intent = autoclass("android.content.Intent")
+            intent = Intent(Intent.ACTION_OPEN_DOCUMENT)
+            intent.addCategory(Intent.CATEGORY_OPENABLE)
+            intent.setType("*/*")
+            # Cho phép nhiều MIME type
+            mime_types = [
+                "text/csv", "text/plain", "text/markdown",
+                "application/pdf",
+                "image/png", "image/jpeg", "image/webp", "image/bmp", "image/tiff",
+            ]
+            String = autoclass("java.lang.String")
+            mime_array = mime_types
+            intent.putExtra(
+                Intent.EXTRA_MIME_TYPES,
+                mime_array,
+            )
+
+            # Đăng ký callback onActivityResult trước khi startActivityForResult
+            android_activity.bind(on_activity_result=self._on_saf_result)
+
+            PythonActivity = autoclass("org.kivy.android.PythonActivity")
+            PythonActivity.mActivity.startActivityForResult(intent, 9001)
+        except Exception as exc:
+            # Fallback sang plyer nếu jnius không khả dụng
+            self.lbl_file.text = f"[fallback] {exc}"
+            try:
+                from plyer import filechooser  # type: ignore
+                filechooser.open_file(
+                    on_selection=self._on_plyer_file_selected,
+                    filters=["*.csv", "*.txt", "*.md", "*.pdf",
+                             "*.png", "*.jpg", "*.jpeg", "*.webp", "*.bmp"],
+                )
+            except Exception as exc2:
+                self.lbl_file.text = f"Cannot open file picker: {exc2}"
+                self.lbl_file.theme_text_color = "Error"
+
+    def _on_saf_result(self, requestCode, resultCode, data):
+        """Callback từ Android onActivityResult khi SAF picker trả về."""
+        from android import activity as android_activity  # type: ignore
+        android_activity.unbind(on_activity_result=self._on_saf_result)
+
+        RESULT_OK = -1  # Activity.RESULT_OK
+        if requestCode != 9001 or resultCode != RESULT_OK or data is None:
+            return
+
+        uri = data.getData()
+        if uri is None:
+            return
+
+        # Copy content URI → file tạm trong app private dir để open() bình thường
+        Clock.schedule_once(lambda dt: self._copy_uri_and_select(uri), 0)
+
+    def _copy_uri_and_select(self, uri):
+        """
+        Đọc nội dung file từ content URI qua ContentResolver,
+        ghi vào file tạm trong app private dir, rồi gọi select_path().
+        """
+        try:
+            from jnius import autoclass  # type: ignore
+            PythonActivity = autoclass("org.kivy.android.PythonActivity")
+            activity = PythonActivity.mActivity
+            cr = activity.getContentResolver()
+
+            # Lấy tên file gốc từ metadata
+            DocumentsContract = autoclass("android.provider.DocumentsContract")
+            Cursor = autoclass("android.database.Cursor")
+            OpenableColumns = autoclass("android.provider.OpenableColumns")
+
+            original_name = "imported_schedule"
+            try:
+                cursor = cr.query(uri, None, None, None, None)
+                if cursor is not None and cursor.moveToFirst():
+                    idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if idx >= 0:
+                        original_name = cursor.getString(idx)
+                    cursor.close()
+            except Exception:
+                pass
+
+            # Đọc bytes qua InputStream
+            stream = cr.openInputStream(uri)
+            buf = []
+            byte_arr = [0] * 4096
+            while True:
+                n = stream.read(byte_arr)
+                if n < 0:
+                    break
+                buf.extend(byte_arr[:n])
+            stream.close()
+
+            # Ghi ra file tạm
+            tmp_dir = activity.getFilesDir().getAbsolutePath()
+            tmp_path = os.path.join(tmp_dir, original_name)
+            with open(tmp_path, "wb") as f:
+                f.write(bytes(buf))
+
+            self.select_path(tmp_path)
+        except Exception as exc:
+            self.lbl_file.text = f"Error reading file: {exc}"
+            self.lbl_file.theme_text_color = "Error"
+
+    def _on_plyer_file_selected(self, selection):
+        """Fallback callback từ plyer.filechooser."""
+        if selection:
+            Clock.schedule_once(lambda dt: self.select_path(selection[0]), 0)
 
     def _on_android_file_selected(self, selection):
         """
@@ -1193,7 +1297,11 @@ class ImportStep1Modal(ModalView):
             Clock.schedule_once(lambda dt: self.select_path(selected_file), 0)
 
     def select_path(self, path: str):
-        if not path or os.path.isdir(path):
+        if not path:
+            return
+        # Content URI từ SAF (đã được copy sang tmp bởi _copy_uri_and_select)
+        # Chỉ kiểm tra isdir; không gọi isfile vì file tạm đã tồn tại
+        if os.path.isdir(path):
             return
         self.selected_path = path
         filename = os.path.basename(path)

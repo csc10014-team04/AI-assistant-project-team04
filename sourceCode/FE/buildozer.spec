@@ -30,7 +30,11 @@ fullscreen = 0
 # - INTERNET, ACCESS_NETWORK_STATE: k蘯ｿt n盻訴 m蘯｡ng vﾃ ki盻ノ tra tr蘯｡ng thﾃ｡i k蘯ｿt n盻訴 t盻嬖 Backend
 # - POST_NOTIFICATIONS: b蘯ｯt bu盻冂 trﾃｪn Android 13+ (API 33+) ﾄ黛ｻ・hi盻ハ th盻・thﾃｴng bﾃ｡o nh蘯ｯc l盻議h
 # - SCHEDULE_EXACT_ALARM, USE_EXACT_ALARM: ﾄ黛ｺｷt bﾃ｡o th盻ｩc nh蘯ｯc gi盻・h盻皇/deadline chﾃｭnh xﾃ｡c t盻ｫng phﾃｺt
-# - RECEIVE_BOOT_COMPLETED, WAKE_LOCK: khﾃｴi ph盻･c l盻議h nh蘯ｯc khi kh盻殃 ﾄ黛ｻ冢g l蘯｡i mﾃ｡y vﾃ ﾄ妥｡nh th盻ｩc thi蘯ｿt b盻・android.permissions = INTERNET,ACCESS_NETWORK_STATE,POST_NOTIFICATIONS,SCHEDULE_EXACT_ALARM,USE_EXACT_ALARM,RECEIVE_BOOT_COMPLETED,WAKE_LOCK
+# - RECEIVE_BOOT_COMPLETED, WAKE_LOCK: khﾃｴi ph盻･c l盻議h nh蘯ｯc khi kh盻殃 ﾄ黛ｻ冢g l蘯｡i mﾃ｡y vﾃ ﾄ妥｡nh th盻ｩc thi蘯ｿt b盻・
+android.permissions = INTERNET,ACCESS_NETWORK_STATE,POST_NOTIFICATIONS,SCHEDULE_EXACT_ALARM,USE_EXACT_ALARM,RECEIVE_BOOT_COMPLETED,WAKE_LOCK,FOREGROUND_SERVICE,READ_EXTERNAL_STORAGE,READ_MEDIA_IMAGES,READ_MEDIA_VIDEO,READ_MEDIA_AUDIO
+
+# Background service phát thông báo kể cả khi app bị đóng (p4a foreground service)
+android.services = notification_service:service/main.py:foreground
 
 # Phiﾃｪn b蘯｣n Android SDK / API m盻･c tiﾃｪu (Android 14 - API 34) vﾃ t盻訴 thi盻ブ (Android 8.0 - API 26)
 android.api = 34
@@ -50,4 +54,5 @@ android.add_resources = android_res/xml/network_security_config.xml:xml/network_
 # M盻ｩc ﾄ黛ｻ・chi ti蘯ｿt log khi build (2 = hi盻ハ th盻・ﾄ黛ｺｧy ﾄ黛ｻｧ ti蘯ｿn trﾃｬnh debug)
 log_level = 2
 warn_on_root = 1
+
 
