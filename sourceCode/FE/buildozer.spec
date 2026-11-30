@@ -52,3 +52,4 @@ android.add_resources = android_res/xml/network_security_config.xml:xml/network_
 log_level = 2
 warn_on_root = 1
 
+
