@@ -21,6 +21,7 @@ from models import (
     TimeSlot,
     Weekday,
 )
+from services.academic_profile import get_excluded_ranges_for_dates
 
 WEEKDAY_TO_INDEX: dict[Weekday, int] = {
     Weekday.MON: 0,
@@ -130,7 +131,11 @@ def _iter_row_dates(row: ParsedCsvRow) -> list[date]:
             return []
 
         mode, step = _parse_recurrence_spec(row)
+        excluded_ranges = get_excluded_ranges_for_dates(row.first_date, row.last_date)
         dates: list[date] = []
+
+        def _is_excluded(occ_date: date) -> bool:
+            return any(ex_start <= occ_date <= ex_end for ex_start, ex_end in excluded_ranges)
 
         if mode == "MONTHLY":
             # xác định buổi đầu tiên rơi vào tuần thứ mấy (nth: 1..5) của tháng đầu tiên
@@ -141,7 +146,7 @@ def _iter_row_dates(row: ParsedCsvRow) -> list[date]:
                 occ = _nth_weekday_of_month(cur_year, cur_month, target_idx, nth)
                 if occ > row.last_date:
                     break
-                if occ >= first_occ:
+                if occ >= first_occ and not _is_excluded(occ):
                     dates.append(occ)
                 # cộng thêm step tháng (ví dụ: step=1 là mỗi tháng 1 lần)
                 total_months = (cur_year * 12 + (cur_month - 1)) + step
@@ -152,7 +157,8 @@ def _iter_row_dates(row: ParsedCsvRow) -> list[date]:
         current = first_occ
         delta = timedelta(days=7 * step)
         while current <= row.last_date:
-            dates.append(current)
+            if not _is_excluded(current):
+                dates.append(current)
             current += delta
         return dates
     return [row.first_date]
