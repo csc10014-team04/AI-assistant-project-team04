@@ -14,11 +14,12 @@ import uuid
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from sqlalchemy import Table, text
+from sqlalchemy import Table, func, select, text
 from sqlalchemy.orm import Session
 
 from database import UTC_TZ, engine, get_db
 from models import Base, PendingClarification
+from services.kb_models import KbBase, KbLecturer
 from services.llm_config import describe_runtime_ai_config, load_be_dotenv
 
 load_be_dotenv()  # load .env values before router/telemetry/privacy modules read env vars
@@ -99,6 +100,62 @@ def _extract_be_origin(exc: Exception) -> str:
         return f"{Path(last.filename).name}:{last.lineno} in {last.name}"
     return "unknown"
 
+def _bootstrap_academic_kb_if_empty() -> None:
+    """auto-populate empty kb_* tables and academic vector index from database/UniInfo on first startup."""
+    if os.getenv("PYTEST_CURRENT_TEST") or os.getenv("AUTO_SEED_ACADEMIC_KB", "1").strip().lower() in {"0", "false", "no"}:
+        return
+    repo_root = Path(__file__).resolve().parents[2]
+    uniinfo_dir = repo_root / "database" / "UniInfo"
+    crawler_dir = repo_root / "sourceCode" / "Database" / "knowledgebase" / "crawler"
+    if not uniinfo_dir.is_dir() or not crawler_dir.is_dir():
+        return
+
+    import importlib.util
+
+    def _load_script(script_name: str):
+        spec = importlib.util.spec_from_file_location(f"_kb_bootstrap_{script_name}", crawler_dir / f"{script_name}.py")
+        if spec is None or spec.loader is None:
+            return None
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod
+
+    try:
+        KbBase.metadata.create_all(bind=engine, checkfirst=True)
+        with Session(engine) as db:
+            lec_count = db.scalar(select(func.count(KbLecturer.id))) or 0
+            if lec_count == 0:
+                kb_load_mod = _load_script("kb_load")
+                if kb_load_mod is not None:
+                    counts = kb_load_mod.load(db, uniinfo_dir, approve=True)
+                    db.commit()
+                    print("[ACADEMIC KB BOOTSTRAP] Loaded structured kb_* tables:", counts)
+    except Exception as exc:
+        print(f"[ACADEMIC KB BOOTSTRAP] Structured kb_* auto-seed skipped: {type(exc).__name__}: {exc}")
+
+    try:
+        from services import rag as rag_svc
+        from services import search_engine as search_engine_svc
+
+        kb_dir = search_engine_svc._get_academic_kb_dir()
+        idx_path = kb_dir / f"owner_{search_engine_svc.ACADEMIC_KB_OWNER_ID}.idx"
+        needs_vec_upgrade = not idx_path.is_file()
+        if not needs_vec_upgrade:
+            needs_vec_upgrade = rag_svc.VectorIndex(
+                search_engine_svc.ACADEMIC_KB_OWNER_ID, directory=kb_dir
+            ).has_sources_matching(lambda s: not s.startswith(("http://", "https://")) and s.endswith(".md"))
+        if needs_vec_upgrade:
+            vec_mod = _load_script("load_into_backend_kb")
+            if vec_mod is not None:
+                out = vec_mod.load(uniinfo_dir, rebuild=True)
+                print(
+                    f"[ACADEMIC KB BOOTSTRAP] Indexed academic vector store: "
+                    f"{out['pages']} pages, {out['chunks']} chunks (failed={len(out['failed'])})"
+                )
+    except Exception as exc:
+        print(f"[ACADEMIC KB BOOTSTRAP] Vector index auto-seed skipped: {type(exc).__name__}: {exc}")
+
+
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     validate_security_config()
@@ -109,6 +166,12 @@ async def lifespan(_: FastAPI):
             Base.metadata.create_all(bind=engine, tables=[tbl], checkfirst=True)
         except Exception:
             pass  # offline / sqlite unit tests initialize tables via conftest.py
+    if not os.getenv("PYTEST_CURRENT_TEST"):
+        threading.Thread(
+            target=_bootstrap_academic_kb_if_empty,
+            name="academic-kb-bootstrap",
+            daemon=True,
+        ).start()
     collector.start()  # no-op unless TELEMETRY_INTERVAL_SECONDS > 0
     try:
         yield

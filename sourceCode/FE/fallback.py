@@ -12,15 +12,64 @@ import re
 
 AI_TIMEOUT_SECONDS = float(os.getenv("ASSISTANT_AI_TIMEOUT", "9"))
 
-_DURATION = re.compile(r"(\d+(?:[.,]\d+)?)\s*(tiếng|tieng|giờ|gio|h|phút|phut|p|min|mins|hour|hours)\b", re.IGNORECASE)
+_DURATION = re.compile(r"\b(\d+(?:[.,]\d+)?)\s*(tiếng|tieng|giờ|gio|h|hours?|hrs?|phút|phut|p|mins?|minutes?|m)\b", re.IGNORECASE)
 _FILLER = re.compile(
-    r"\b(?:i\s+(?:want|need|would\s+like)\s+to|i'd\s+like\s+to|can\s+you(?:\s+please)?|"
-    r"could\s+you(?:\s+please)?|help\s+me(?:\s+to)?|"
+    r"\b(?:i\s+(?:also\s+)?(?:want|need|would\s+like)\s+to|i'd\s+like\s+to|"
+    r"i\s+(?:also\s+)?have(?:\s+(?:a|an))?|i've\s+(?:also\s+)?got(?:\s+(?:a|an))?|"
+    r"there\s+is(?:\s+(?:a|an))?|can\s+you(?:\s+please)?|"
+    r"could\s+you(?:\s+please)?|help\s+me(?:\s+to)?|let's|"
+    r"(?:schedule|plan|book|add)\s+(?:it|this|that|them)|"
     r"xếp|xep|sắp xếp|sap xep|giúp|giup|cho|mình|minh|tôi|toi|vào|vao|nhé|nhe|nha|hãy|lịch|lich|"
-    r"please|schedule|plan|book|session|activity|for\s+me|today|tomorrow)\b",
+    r"please|pls|plz|thx|thanks|schedule|plan|book|session|activity|for\s+me|also)\b",
     re.IGNORECASE,
 )
-_MINUTE_UNITS = {"phút", "phut", "p", "min", "mins"}
+_DATE_PHRASE = re.compile(
+    r"\b(?:\d{4}-\d{1,2}-\d{1,2}|\d{1,2}[/-]\d{1,2}(?:[/-]\d{2,4})?|"
+    r"(?:january|jan|february|feb|march|mar|april|apr|may|june|jun|july|jul|august|aug|"
+    r"september|sept|sep|october|oct|november|nov|december|dec)\s+\d{1,2}(?:st|nd|rd|th)?|"
+    r"(?:(?:this|next)\s+)?(?:monday|mon|tuesday|tues|tue|wednesday|wed|"
+    r"thursday|thurs|thur|thu|friday|fri|saturday|sat|sunday|sun)|"
+    r"today|tomorrow|yesterday|(?:this|next)\s+week(?:end)?|weekend|"
+    r"hôm\s+nay|hom\s+nay|ngày\s+mai|ngay\s+mai|ngày\s+kia|"
+    r"(?:thứ\s*(?:hai|ba|tư|năm|sáu|bảy|[2-7])|chủ\s+nhật|chu\s+nhat)|"
+    r"tuần\s+này|tuan\s+nay|tuần\s+sau|tuan\s+sau|cuối\s+tuần|cuoi\s+tuan)\b",
+    re.IGNORECASE,
+)
+_TOD_PHRASE = re.compile(
+    r"\b(?:in\s+the\s+(?:morning|afternoon|evening)|at\s+night|"
+    r"this\s+(?:morning|afternoon|evening)|tonight|morning|afternoon|evening|night|"
+    r"buổi\s+(?:sáng|chiều|tối)|sáng|sang|chiều|chieu|tối|toi)\b",
+    re.IGNORECASE,
+)
+_MINUTE_UNITS = {"phút", "phut", "p", "min", "mins", "minute", "minutes", "m"}
+
+_EN_NUM_WORDS = {
+    "a": 1, "an": 1, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5,
+    "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10, "eleven": 11, "twelve": 12,
+    "couple": 2, "few": 3,
+}
+_VN_NUM_WORDS = {
+    "một": 1, "mot": 1, "hai": 2, "ba": 3, "bốn": 4, "bon": 4, "năm": 5, "nam": 5,
+    "sáu": 6, "sau": 6, "bảy": 7, "bay": 7, "tám": 8, "tam": 8, "chín": 9, "chin": 9, "mười": 10, "muoi": 10,
+}
+_EN_MIN_WORDS = {"fifteen": 15, "twenty": 20, "thirty": 30, "forty": 40, "forty-five": 45, "forty five": 45, "fifty": 50, "sixty": 60, "ninety": 90}
+_VN_MIN_WORDS = {"mười lăm": 15, "muoi lam": 15, "hai mươi": 20, "hai muoi": 20, "ba mươi": 30, "ba muoi": 30, "bốn lăm": 45, "bon lam": 45, "bốn mươi lăm": 45, "bon muoi lam": 45}
+_ALL_HOUR_WORDS = r"an|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|a\s+couple(?:\s+of)?|couple(?:\s+of)?|a\s+few|few"
+_VN_HOUR_WORDS = r"một|mot|hai|ba|bốn|bon|năm|nam|sáu|sau|bảy|bay|tám|tam|chín|chin|mười|muoi"
+_HALF_CONN = r"(?:\band\b|&|'n'|n'|\bn\b)"
+_AND_A_HALF_BEFORE_UNIT = re.compile(rf"\b(\d{{1,2}}|{_ALL_HOUR_WORDS})\s*{_HALF_CONN}\s*a\s+half(?:\s*(?:hours?|hrs?|h))?\b", re.IGNORECASE)
+_UNIT_BEFORE_AND_A_HALF = re.compile(rf"\b(\d{{1,2}}|an|a|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\s*(?:hours?|hrs?|h)\s*{_HALF_CONN}\s*a\s+half\b", re.IGNORECASE)
+_STANDALONE_HALF_HOUR = re.compile(r"\b(?:(?:a\s+)?half\s+(?:an?\s+)?(?:hours?|hrs?|h)|(?:nửa|nua)\s+(?:tiếng|tieng|giờ|gio))\b", re.IGNORECASE)
+_QUARTER_HOUR = re.compile(r"\b(?:(?:a\s+)?quarter\s+(?:of\s+an?\s+)?(?:hours?|hrs?))\b", re.IGNORECASE)
+_VN_WORD_HALF = re.compile(rf"\b(?:({_VN_HOUR_WORDS}|\d{{1,2}})\s+)?(?:tiếng|tieng|giờ|gio)\s*(?:rưỡi|ruoi)\b", re.IGNORECASE)
+_WORD_HOUR_DURATION = re.compile(rf"\b(?:(a(?=\s+hrs?\b)|{_ALL_HOUR_WORDS})\s+(?:hours?|hrs?)|({_VN_HOUR_WORDS})\s+(?:tiếng|tieng|giờ|gio))\b", re.IGNORECASE)
+_WORD_MIN_DURATION = re.compile(
+    r"\b(forty[- ]five|fifteen|twenty|thirty|forty|fifty|sixty|ninety|"
+    r"mười\s+lăm|muoi\s+lam|hai\s+mươi|hai\s+muoi|ba\s+mươi|ba\s+muoi|"
+    r"bốn\s+lăm|bon\s+lam|bốn\s+mươi\s+lăm|bon\s+muoi\s+lam)\s*"
+    r"(?:mins?|minutes?|phút|phut)\b",
+    re.IGNORECASE,
+)
 
 
 _PERIOD = r"(sáng|sang|trưa|trua|chiều|chieu|tối|toi|pm|am)"
@@ -30,10 +79,16 @@ _CLOCK_RANGE = re.compile(
     re.IGNORECASE,
 )
 _CLOCK_POINT = re.compile(
-    r"(?:lúc|luc|vào\s+lúc|at|trước|truoc|sau|by)\s*\d{1,2}(?:\s*(?:h|giờ|gio|:)\s*\d{0,2}\s*(?:am|pm)?|\s*(?:am|pm))",
+    r"(?:lúc|luc|vào\s+lúc|at|around|trước|truoc|sau|by|until|after|before|from)\s*\d{1,2}(?:\s*(?:h|giờ|gio|:)\s*\d{0,2}\s*(?:am|pm|sáng|sang|trưa|trua|chiều|chieu|tối|toi)?|\s*(?:am|pm|sáng|sang|trưa|trua|chiều|chieu|tối|toi))(?:\s*(?:onwards|trở\s+đi|tro\s+di))?",
     re.IGNORECASE,
 )
-_HOURS_MINUTES = re.compile(r"(\d{1,2})\s*(?:h|giờ|gio|tiếng|tieng)\s*(\d{1,2})\s*(?:phút|phut|p|min)?\b", re.IGNORECASE)
+_CLOCK_BOUND = re.compile(
+    r"\b(?P<kind>after|from|sau|từ|tu|before|by|until|trước|truoc|vào\s+lúc|lúc|luc|at|around)\s+"
+    r"(?P<hour>\d{1,2})(?:\s*(?P<sep>h|giờ|gio|:)\s*(?P<minute>\d{2})?)?\s*(?P<period>" + _PERIOD + r")?"
+    r"(?:\s*(?:onwards|trở\s+đi|tro\s+di))?\b",
+    re.IGNORECASE,
+)
+_HOURS_MINUTES = re.compile(r"\b(\d{1,2})\s*(?:h|giờ|gio|tiếng|tieng|hours?|hrs?)\s*(\d{1,2})\s*(?:phút|phut|p|mins?|minutes?|m)?\b", re.IGNORECASE)
 
 
 def _has_clock_marker(match) -> bool:
@@ -75,6 +130,32 @@ def parse_clock_window(text: str) -> tuple[int, int] | None:
             end += 12 * 60
         if 15 <= end - start <= 720:
             return (start, end)
+    return None
+
+
+def parse_clock_constraint(text: str) -> tuple[int, int] | None:
+    """parse two-sided clock windows or one-sided bounds such as 'after 3pm' or 'before 5pm'."""
+    win = parse_clock_window(text)
+    if win is not None:
+        return win
+    for m in _CLOCK_BOUND.finditer(text):
+        if not m.group("sep") and not m.group("period"):
+            continue
+        raw_h = int(m.group("hour"))
+        raw_m = int(m.group("minute") or 0)
+        if raw_h > 23 or raw_m > 59:
+            continue
+        h = _hour24(raw_h, m.group("period"))
+        if not m.group("period") and 1 <= h <= 6 and not re.search(r"\b(sáng|sang|morning)\b", text, re.IGNORECASE):
+            h += 12
+        mins = h * 60 + raw_m
+        kind = re.sub(r"\s+", " ", m.group("kind").lower())
+        if kind in {"before", "by", "until", "trước", "truoc"}:
+            if 6 * 60 + 15 <= mins <= 23 * 60 + 45:
+                return (6 * 60, mins)
+        else:
+            if 0 <= mins <= 22 * 60 + 45:
+                return (mins, 23 * 60)
     return None
 
 
@@ -199,14 +280,62 @@ def is_timeout(error) -> bool:
     return "timed out" in str(error).lower() or "timeout" in type(error).__name__.lower()
 
 
+def _word_to_int(raw: str) -> int | None:
+    token = re.sub(r"\s+", " ", raw.strip().lower())
+    if token.isdigit():
+        return int(token)
+    if token in _EN_NUM_WORDS:
+        return _EN_NUM_WORDS[token]
+    if token in _VN_NUM_WORDS:
+        return _VN_NUM_WORDS[token]
+    if "couple" in token:
+        return 2
+    if "few" in token:
+        return 3
+    return None
+
+
+def _extract_casual_duration(text: str) -> int | None:
+    for pat in (_UNIT_BEFORE_AND_A_HALF, _AND_A_HALF_BEFORE_UNIT):
+        m = pat.search(text)
+        if m:
+            val = _word_to_int(m.group(1))
+            if val is not None and 15 <= val * 60 + 30 <= 720:
+                return val * 60 + 30
+    vm = _VN_WORD_HALF.search(text)
+    if vm:
+        base = _word_to_int(vm.group(1)) if vm.group(1) else 1
+        if base is not None and 15 <= base * 60 + 30 <= 720:
+            return base * 60 + 30
+    if _STANDALONE_HALF_HOUR.search(text):
+        return 30
+    if _QUARTER_HOUR.search(text):
+        return 15
+    wh = _WORD_HOUR_DURATION.search(text)
+    if wh:
+        val = _word_to_int(wh.group(1) or wh.group(2))
+        if val is not None and 15 <= val * 60 <= 720:
+            return val * 60
+    wm = _WORD_MIN_DURATION.search(text)
+    if wm:
+        key = re.sub(r"\s+", " ", wm.group(1).strip().lower()).replace("-", " ")
+        mins = _EN_MIN_WORDS.get(key) or _EN_MIN_WORDS.get(wm.group(1).strip().lower()) or _VN_MIN_WORDS.get(key)
+        if mins is not None and 15 <= mins <= 720:
+            return mins
+    return None
+
+
 def parse_request(text: str, default_minutes: int = 60) -> dict:
     """returns {"title", "duration_minutes", "fallback_mode": True} for the manual picker."""
     stripped = _strip_clock(text)
     duration = default_minutes
     hm = _HOURS_MINUTES.search(stripped)
     match = _DURATION.search(stripped)
+    casual = _extract_casual_duration(stripped)
     if hm and 15 <= int(hm.group(1)) * 60 + int(hm.group(2)) <= 720:
         duration = int(hm.group(1)) * 60 + int(hm.group(2))
+    elif casual is not None:
+        duration = casual
     elif match:
         value = float(match.group(1).replace(",", "."))
         minutes = round(value * (1 if match.group(2).lower() in _MINUTE_UNITS else 60))
@@ -215,20 +344,32 @@ def parse_request(text: str, default_minutes: int = 60) -> dict:
     elif _range_minutes(text):
         duration = _range_minutes(text)
     cleaned = _HOURS_MINUTES.sub(" ", stripped)
-    cleaned = _DURATION.sub(" ", cleaned)
+    for pat in (
+        _UNIT_BEFORE_AND_A_HALF,
+        _AND_A_HALF_BEFORE_UNIT,
+        _STANDALONE_HALF_HOUR,
+        _QUARTER_HOUR,
+        _VN_WORD_HALF,
+        _WORD_HOUR_DURATION,
+        _WORD_MIN_DURATION,
+        _DURATION,
+    ):
+        cleaned = pat.sub(" ", cleaned)
     cleaned = re.sub(r"\b(?:xếp|xep|sắp xếp|sap xep)\s+lịch\b", " ", cleaned, flags=re.IGNORECASE)
+    cleaned = _DATE_PHRASE.sub(" ", cleaned)
+    cleaned = _TOD_PHRASE.sub(" ", cleaned)
     cleaned = _FILLER.sub(" ", cleaned)
     cleaned = re.sub(r"[^\w\s]", " ", cleaned)
     cleaned = re.sub(r"\s+", " ", cleaned).strip()
     while True:
-        updated = re.sub(r"^(?:on|at|in|by|from|to|between|a|an|the)\b\s*", "", cleaned, flags=re.IGNORECASE)
-        updated = re.sub(r"\s*\b(?:on|at|in|by|from|to|between|for)$", "", updated, flags=re.IGNORECASE).strip()
+        updated = re.sub(r"^(?:on|at|in|by|from|to|between|for|a|an|the|also)\b\s*", "", cleaned, flags=re.IGNORECASE)
+        updated = re.sub(r"\s*\b(?:on|at|in|by|from|to|between|for|it|this|that)$", "", updated, flags=re.IGNORECASE).strip()
         if updated == cleaned:
             break
         cleaned = updated
     title = cleaned[:100] or "Activity"
     result = {"title": title, "duration_minutes": duration, "fallback_mode": True}
-    window = parse_clock_window(text)
+    window = parse_clock_constraint(text)
     if window:
         result["requested_start"] = f"{window[0] // 60:02d}:{window[0] % 60:02d}"
         result["requested_end"] = f"{window[1] // 60:02d}:{window[1] % 60:02d}"

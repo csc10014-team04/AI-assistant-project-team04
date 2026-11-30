@@ -29,7 +29,7 @@ CÁCH HOẠT ĐỘNG:
 
 class APIClient:
     # Hằng số mặc định
-    BASE_URL = "http://26.211.52.63:8080" 
+    BASE_URL = "http://127.0.0.1:8080" 
 
     def __init__(self):
         # Thuộc tính instance giúp truy cập qua self.base_url
@@ -37,7 +37,7 @@ class APIClient:
         self.store = JsonStore(str(FE_DIR / "auth_session.json"))
         # order: environment variable (desktop) > address saved in the app (phones have no env vars) > localhost
         saved = self.store.get("settings").get("base_url") if self.store.exists("settings") else None
-        self.base_url = (os.getenv("ASSISTANT_API_URL") or saved or "http://26.211.52.63:8080").rstrip("/")
+        self.base_url = (os.getenv("ASSISTANT_API_URL") or saved or "http://127.0.0.1:8080").rstrip("/")
 
         # Phục hồi token từ bộ nhớ cục bộ nếu có
         self.access_token = None
@@ -588,7 +588,7 @@ class APIClient:
             on_success=on_success,
             on_failure=on_failure,
             on_error=on_error,
-            timeout=12,
+            timeout=max(20, int(AI_TIMEOUT_SECONDS)),
         )
 
 

@@ -328,8 +328,12 @@ def test_feature2_tc12_llm_down_logs_fallback_and_returns_slots(client, db_sessi
 
 def _seed_kb_tables(db: Session) -> None:
     KbBase.metadata.create_all(bind=db.get_bind(), checkfirst=True)
-    if db.scalar(select(KbFaculty).where(KbFaculty.site_id == "fit")) is not None:
-        return
+    # Clear pre-seeded KB rows inside the test's savepoint transaction so unit fixtures stay deterministic.
+    from sqlalchemy import delete
+    from services.kb_models import KbAchievement
+    for model in (KbAchievement, KbCourse, KbProgram, KbLecturer, KbDepartment, KbFaculty, KbSource):
+        db.execute(delete(model))
+    db.flush()
     src = KbSource(
         site_id="fit", url="https://fit.hcmus.edu.vn/programs", url_hash="h_fit_prog",
         title="FIT Programs", fetched_at=datetime.now(UTC_TZ).replace(tzinfo=None),

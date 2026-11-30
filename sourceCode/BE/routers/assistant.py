@@ -24,6 +24,12 @@ _EXPLICIT_QUERY_CUE_RE = re.compile(
     r"có lịch gì|lịch gì|khi nào|mấy giờ|ở đâu|xem lịch|tra cứu)\b",
     re.IGNORECASE,
 )
+_RESCHEDULE_SHIFT_CUE_RE = re.compile(
+    r"\b(later|earlier|another\s+time|different\s+time|other\s+slot|next\s+slot|"
+    r"muộn\s+hơn|muon\s+hon|sớm\s+hơn|som\s+hon|giờ\s+khác|gio\s+khac|"
+    r"khung\s+giờ\s+khác|khung\s+gio\s+khac|đổi\s+giờ|doi\s+gio|dời|doi)\b",
+    re.IGNORECASE,
+)
 
 
 class UnderstandRequest(BaseModel):
@@ -348,7 +354,10 @@ def understand(
             result.preferred_time_of_day is not None
             or result.avoid_time_of_day is not None
             or result.requested_start is not None
+            or result.requested_end is not None
+            or result.duration_minutes is not None
             or has_date_cue
+            or bool(_RESCHEDULE_SHIFT_CUE_RE.search(body.prompt))
         ):
             result.intent = "reschedule"
             if result.date_hint is None:
@@ -436,13 +445,19 @@ def understand(
 
     redirect_target: str | None = None
     redirect_button_label: str | None = None
-    if result.intent == "query_schedule" and proposal is None:  # a calendar / academic question belongs in the search tab
+    is_reschedule_followup = parent is not None and not _EXPLICIT_QUERY_CUE_RE.search(body.prompt)
+    if result.intent == "query_schedule" and proposal is None and not is_reschedule_followup:  # a calendar / academic question belongs in the search tab
         message = (
             "It looks like you want to search your schedule or ask an academic question. "
             "The AI Assistant tab is for scheduling tasks; tap 'Search' to switch to the Search tab."
         )
         redirect_target = "search_home"
         redirect_button_label = "Search"
+    elif is_reschedule_followup and proposal is None and not result.fallback_mode and message is None:
+        message = (
+            "Please tell me what day or time you prefer for rescheduling "
+            "(for example: 'tomorrow afternoon' or 'after 3pm')."
+        )
 
     return UnderstandResponse(
         nlu=result,

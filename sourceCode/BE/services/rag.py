@@ -118,22 +118,71 @@ def embed(text: str, dim: int = EMBED_DIM) -> list[float]:
     return [x / norm for x in vec]
 
 
+def _split_long_line(line: str, size: int) -> list[str]:
+    """split a line exceeding `size` chars on sentence boundaries, then whitespace, keeping all text."""
+    if len(line) <= size:
+        return [line]
+    sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+", line) if s.strip()]
+    units: list[str] = []
+    cur = ""
+    for sent in sentences:
+        if len(sent) <= size:
+            if cur and len(cur) + 1 + len(sent) > size:
+                units.append(cur)
+                cur = sent
+            else:
+                cur = f"{cur} {sent}".strip() if cur else sent
+            continue
+        if cur:
+            units.append(cur)
+            cur = ""
+        rest = sent
+        while len(rest) > size:
+            cut = rest.rfind(" ", 0, size + 1)
+            if cut <= 0:
+                cut = size
+            units.append(rest[:cut].strip())
+            rest = rest[cut:].strip()
+        if rest:
+            cur = rest
+    if cur:
+        units.append(cur)
+    return units or [line]
+
+
 def chunk_text(text: str, size: int = CHUNK_CHARS, overlap: int = CHUNK_OVERLAP) -> list[str]:
     """
-    split extracted timetable text into chunks: whole lines are kept together (a timetable row is never cut),
-    lines are packed up to `size` chars, and the last `overlap` chars are repeated into the next chunk.
+    split extracted text into sentence- and line-safe chunks up to `size` chars without slicing mid-word
+    or mid-sentence; overlap retains only complete trailing unit(s) that fit within `overlap`.
     """
-    lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+    units: list[str] = []
+    for raw_ln in text.splitlines():
+        ln = raw_ln.strip()
+        if ln:
+            units.extend(_split_long_line(ln, size))
+
     chunks: list[str] = []
-    current = ""
-    for line in lines:
-        line = line[:size]
-        if current and len(current) + len(line) + 1 > size:
-            chunks.append(current)
-            current = current[-overlap:].split("\n", 1)[-1] if overlap else ""
-        current = f"{current}\n{line}".strip("\n") if current else line
-    if current:
-        chunks.append(current)
+    current_units: list[str] = []
+    current_len = 0
+    for unit in units:
+        added_len = len(unit) if not current_units else len(unit) + 1
+        if current_units and current_len + added_len > size:
+            chunks.append("\n".join(current_units))
+            overlap_units: list[str] = []
+            overlap_len = 0
+            if overlap > 0:
+                for prev_unit in reversed(current_units):
+                    candidate_len = len(prev_unit) if not overlap_units else overlap_len + 1 + len(prev_unit)
+                    if candidate_len > overlap or (candidate_len + 1 + len(unit) > size):
+                        break
+                    overlap_units.insert(0, prev_unit)
+                    overlap_len = candidate_len
+            current_units = overlap_units
+            current_len = overlap_len
+        current_units.append(unit)
+        current_len = current_len + len(unit) + (1 if len(current_units) > 1 else 0)
+    if current_units:
+        chunks.append("\n".join(current_units))
     return chunks
 
 
@@ -191,16 +240,33 @@ class VectorIndex:
 
     def replace_source(self, source: str, chunks: list[str]) -> int:
         """re-import safe: drop all chunks previously indexed from `source`, then add the new ones."""
+        return self.replace_sources_batch([(source, chunks)])
+
+    def replace_sources_batch(self, source_chunks: list[tuple[str, list[str]]]) -> int:
+        """batch replace chunks for multiple sources in memory and encrypt/save the index once."""
+        target_sources = {src for src, _ in source_chunks}
+        added = 0
         with self._lock:
-            self._items = [i for i in self._items if i["source"] != source]
-            self._items += [{"source": source, "text": c, "vec": embed(c)} for c in chunks]
+            self._items = [i for i in self._items if i["source"] not in target_sources]
+            for src, chunks in source_chunks:
+                for c in chunks:
+                    self._items.append({"source": src, "text": c, "vec": embed(c)})
+                    added += 1
             self._save()
-        return len(chunks)
+        return added
 
     def drop_sources_starting_with(self, prefix: str) -> int:
         """remove every chunk whose source name starts with `prefix`; returns how many were removed."""
+        return self.drop_sources_matching(lambda s: s.startswith(prefix))
+
+    def has_sources_matching(self, predicate) -> bool:
+        """return True if any indexed chunk satisfies `predicate(source)`."""
+        return any(predicate(i["source"]) for i in self._items)
+
+    def drop_sources_matching(self, predicate) -> int:
+        """remove every chunk whose source satisfies `predicate(source)`; returns how many were removed."""
         with self._lock:
-            kept = [i for i in self._items if not i["source"].startswith(prefix)]
+            kept = [i for i in self._items if not predicate(i["source"])]
             removed = len(self._items) - len(kept)
             if removed:
                 self._items = kept
