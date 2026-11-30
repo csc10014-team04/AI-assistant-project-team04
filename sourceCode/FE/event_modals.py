@@ -78,30 +78,31 @@ class ClickableTextField(MDTextField):
         self.readonly = True
         self.on_click = on_click
         self._touch_down_pos = None
+        self._touch_down_uid = None
 
     def on_touch_down(self, touch):
         if self.disabled or getattr(touch, "is_mouse_scrolling", False):
             return False
         if self.collide_point(*touch.pos):
             self._touch_down_pos = tuple(touch.pos)
-            touch.grab(self)
+            self._touch_down_uid = touch.uid
             return True
         return super().on_touch_down(touch)
 
     def on_touch_up(self, touch):
-        if touch.grab_current is self:
-            touch.ungrab(self)
+        if self._touch_down_uid is not None and touch.uid == self._touch_down_uid:
             down_pos = self._touch_down_pos
             self._touch_down_pos = None
+            self._touch_down_uid = None
             if (
                 not self.disabled
                 and down_pos is not None
                 and not getattr(touch, "is_mouse_scrolling", False)
                 and self.collide_point(*touch.pos)
-                and max(abs(touch.x - down_pos[0]), abs(touch.y - down_pos[1])) < dp(10)
+                and max(abs(touch.x - down_pos[0]), abs(touch.y - down_pos[1])) < dp(32)
             ):
                 if self.on_click:
-                    self.on_click()
+                    Clock.schedule_once(lambda _dt: self.on_click(), 0)
             return True
         return super().on_touch_up(touch)
 
