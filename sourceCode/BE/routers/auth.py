@@ -6,11 +6,25 @@ import time as py_time
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, Field, field_validator
-from sqlalchemy import select
+from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
 
 from database import get_db
-from models import AuthIdentity, AuthProvider, User, UserPreference
+from models import (
+    AiErrorLog,
+    AuthIdentity,
+    AuthProvider,
+    Course,
+    Event,
+    InferenceQueueLog,
+    PendingClarification,
+    Proposal,
+    Reminder,
+    Task,
+    User,
+    UserPreference,
+)
+from services import rag
 from services.security import (
     MAX_BCRYPT_PASSWORD_BYTES,
     create_access_token,
@@ -138,6 +152,17 @@ class ChangePasswordRequest(BaseModel):
     @classmethod
     def _check_new_password(cls, value: str) -> str:
         return _validate_password_strength(value)
+
+
+class DeleteAccountRequest(BaseModel):
+    current_password: str | None = Field(default=None, max_length=128)
+    confirm: bool = Field(default=False)
+
+
+class DeleteAccountResponse(BaseModel):
+    user_id: int
+    status: str = "deleted"
+    message: str = "account and associated data permanently deleted"
 
 
 @router.post(
@@ -415,3 +440,59 @@ def update_username(
         username=user_identity.provider_user_id,
         message="username updated successfully",
     )
+
+
+@router.delete("/me", response_model=DeleteAccountResponse)
+def delete_account(
+    payload: DeleteAccountRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> DeleteAccountResponse:
+    """
+    input: payload (DeleteAccountRequest), db (Session), authenticated current_user (User).
+    core logic: verify password identity (or confirm=True for OAuth-only accounts), hard-delete all owned DB
+                records inside one transaction, revoke active/refresh JWTs, and remove personal vector index.
+    output: DeleteAccountResponse confirming permanent deletion, or HTTP 400/401 on failed verification.
+    """
+    uid = current_user.id
+    pwd_identity = db.scalar(
+        select(AuthIdentity).where(
+            AuthIdentity.user_id == uid,
+            AuthIdentity.provider == AuthProvider.PASSWORD,
+        )
+    )
+    if pwd_identity is not None and pwd_identity.hashed_password is not None:
+        if not payload.current_password or not verify_password(
+            payload.current_password, pwd_identity.hashed_password
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="current password is incorrect",
+            )
+    elif not payload.confirm:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="set confirm=true to delete an OAuth-only account",
+        )
+
+    db.execute(delete(Reminder).where(Reminder.owner_id == uid))
+    db.execute(delete(Event).where(Event.owner_id == uid))
+    db.execute(update(Proposal).where(Proposal.owner_id == uid).values(parent_id=None))
+    db.execute(delete(Proposal).where(Proposal.owner_id == uid))
+    db.execute(delete(Task).where(Task.owner_id == uid))
+    db.execute(delete(Course).where(Course.owner_id == uid))
+    db.execute(delete(PendingClarification).where(PendingClarification.user_id == uid))
+    db.execute(delete(UserPreference).where(UserPreference.user_id == uid))
+    db.execute(delete(AuthIdentity).where(AuthIdentity.user_id == uid))
+    db.execute(delete(AiErrorLog).where(AiErrorLog.user_id == uid))
+    db.execute(delete(InferenceQueueLog).where(InferenceQueueLog.user_id == uid))
+    db.execute(delete(User).where(User.id == uid))
+    db.commit()
+
+    revoke_user_tokens(uid)
+    try:
+        rag.VectorIndex(uid).clear()
+    except OSError:
+        pass
+
+    return DeleteAccountResponse(user_id=uid)

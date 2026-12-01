@@ -2,6 +2,7 @@
 # duty: pic reads, understands, maintains, and fixes any issues in this module.
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
+import re
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -272,8 +273,54 @@ def create_proposal(
     ensure_aware(now, "now")
     now_vn = now.astimezone(VN_TZ)
     if parent is not None:  # inherit the task context from the proposal being rescheduled
-        task = parent.task
-        title, duration = task.title, task.duration_minutes
+        parent_title = (parent.task.title or "").strip()
+        new_title = re.sub(r"[\x00-\x1f\x7f]+", " ", (nlu.title or "")).strip()[:255]
+        title_changed = bool(new_title and new_title.lower() != parent_title.lower())
+        duration_changed = bool(
+            nlu.duration_minutes is not None and nlu.duration_minutes != parent.task.duration_minutes
+        )
+        time_change_requested = bool(
+            nlu.requested_start is not None
+            or nlu.requested_end is not None
+            or nlu.preferred_time_of_day is not None
+            or nlu.avoid_time_of_day is not None
+            or nlu.date_hint is not None
+            or (nlu.window_start is not None and not nlu.date_assumed)
+            or duration_changed
+        )
+        if title_changed and not time_change_requested:
+            # user changed only the title during reschedule; preserve the existing suggested slot
+            updated_task = Task(
+                owner_id=owner_id,
+                title=new_title,
+                duration_minutes=parent.task.duration_minutes,
+                priority=parent.task.priority,
+                priority_source=parent.task.priority_source,
+                status=TaskStatus.PENDING,
+            )
+            db.add(updated_task)
+            db.flush()
+            kept_proposal = Proposal(
+                owner_id=owner_id,
+                task_id=updated_task.id,
+                parent_id=parent.id,
+                start_time=parent.start_time,
+                end_time=parent.end_time,
+                extra_slots_json=parent.extra_slots_json,
+                rationale=f"Updated activity title to '{new_title}', keeping the previously suggested slot.",
+                source_prompt=prompt[:2000],
+                status=ProposalStatus.PROPOSED,
+            )
+            db.add(kept_proposal)
+            db.flush()
+            return kept_proposal
+        if title_changed or duration_changed:
+            task = None
+            title = new_title or parent_title
+            duration = nlu.duration_minutes or parent.task.duration_minutes
+        else:
+            task = parent.task
+            title, duration = task.title, task.duration_minutes
         excluded = _ancestor_slots(db, owner_id, parent)
         fallback_start = from_db_to_vn(parent.start_time).date()
     elif task is not None:  # an existing pending task (priority queue)
@@ -395,10 +442,8 @@ def create_proposal(
     return proposal
 
 
-def _create_events(
-    db: Session, owner_id: int, task: Task, slots: list[TimeSlot], source: EventSource, proposal_id: int | None
-) -> tuple[list[Event], list[Reminder]]:
-    """validate every block against the user's calendar, then insert Event + default Reminder rows."""
+def _validate_slots_against_calendar(db: Session, owner_id: int, slots: list[TimeSlot]) -> None:
+    """raise ProposalError(409) when any slot overlaps a hard or busy calendar event."""
     lo = min(s.start for s in slots) - timedelta(hours=1)
     hi = max(s.end for s in slots) + timedelta(hours=1)
     existing = [e.to_domain() for e in db.scalars(active_events_stmt(owner_id, lo, hi)).all()]
@@ -408,6 +453,62 @@ def _create_events(
         clash = hard or blocking
         if clash:
             raise ProposalError(409, f"time slot conflicts with: {', '.join(sorted({e.title for e in clash}))}")
+
+
+def update_proposal(
+    db: Session,
+    owner_id: int,
+    proposal_id: int,
+    title: str | None = None,
+    duration_minutes: int | None = None,
+    start_time: datetime | None = None,
+    end_time: datetime | None = None,
+) -> Proposal:
+    """directly edit a PROPOSED proposal's title, duration, and/or time window with sanitization and conflict check."""
+    proposal = get_proposal(db, owner_id, proposal_id)
+    if proposal.status != ProposalStatus.PROPOSED:
+        raise ProposalError(409, f"proposal is already {proposal.status.value}")
+    if title is None and duration_minutes is None and start_time is None and end_time is None:
+        return proposal
+
+    if title is not None:
+        clean_title = re.sub(r"[\x00-\x1f\x7f]+", " ", title).strip()
+        if not clean_title or len(clean_title) > 255:
+            raise ProposalError(422, "title must be 1..255 characters")
+        proposal.task.title = clean_title
+
+    if start_time is not None or end_time is not None or duration_minutes is not None:
+        def _to_vn(dt: datetime) -> datetime:
+            return dt.replace(tzinfo=VN_TZ) if dt.tzinfo is None else dt.astimezone(VN_TZ)
+
+        new_start = _to_vn(start_time) if start_time is not None else from_db_to_vn(proposal.start_time)
+        if end_time is not None:
+            new_end = _to_vn(end_time)
+        elif duration_minutes is not None:
+            new_end = new_start + timedelta(minutes=duration_minutes)
+        else:
+            new_end = new_start + timedelta(minutes=proposal.task.duration_minutes)
+
+        actual_dur = int((new_end - new_start).total_seconds() // 60)
+        if new_end <= new_start or not (15 <= actual_dur <= 720):
+            raise ProposalError(422, "invalid proposal time range (must be 15..720 minutes)")
+
+        _validate_slots_against_calendar(db, owner_id, [TimeSlot(new_start, new_end)])
+        proposal.start_time = to_db_utc(new_start)
+        proposal.end_time = to_db_utc(new_end)
+        proposal.extra_slots_json = None
+        proposal.task.duration_minutes = actual_dur
+        proposal.rationale = f"Manually adjusted to {new_start:%H:%M}-{new_end:%H:%M} on {new_start:%d/%m}."
+
+    db.flush()
+    return proposal
+
+
+def _create_events(
+    db: Session, owner_id: int, task: Task, slots: list[TimeSlot], source: EventSource, proposal_id: int | None
+) -> tuple[list[Event], list[Reminder]]:
+    """validate every block against the user's calendar, then insert Event + default Reminder rows."""
+    _validate_slots_against_calendar(db, owner_id, slots)
     events, reminders = [], []
     for slot in slots:
         event = Event(

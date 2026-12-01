@@ -401,18 +401,19 @@ class ProposalCard(MDBoxLayout):
         self._build_info_ui()
         self._build_buttons_ui()
 
-    def _build_info_ui(self):
+    @staticmethod
+    def _format_proposal_display(proposal_data):
         try:
-            st = datetime.fromisoformat(self.proposal["start_time"])
-            et = datetime.fromisoformat(self.proposal["end_time"])
+            st = datetime.fromisoformat(proposal_data["start_time"])
+            et = datetime.fromisoformat(proposal_data["end_time"])
             wd = WEEKDAYS_EN[st.weekday()]
             time_str = f"{wd} ({st.day}/{st.month}) | {st.strftime('%H:%M')} - {et.strftime('%H:%M')}"
         except Exception as exc:
             print("[DEBUG PROPOSAL TIME ERROR]", type(exc).__name__, str(exc))
-            print("[DEBUG PROPOSAL TIME DATA]", repr(self.proposal))
+            print("[DEBUG PROPOSAL TIME DATA]", repr(proposal_data))
             time_str = "Unknown time"
 
-        extra_slots = self.proposal.get("extra_slots") or []
+        extra_slots = proposal_data.get("extra_slots") or []
         if extra_slots:
             parts = [f"Slot 1: {time_str}"]
             for idx, slot in enumerate(extra_slots, start=2):
@@ -424,16 +425,33 @@ class ProposalCard(MDBoxLayout):
                     continue
             time_str = " | ".join(parts)
 
-        task_title = self.proposal.get('task_title', self.proposal.get('title', 'Event'))
-        rationale = self.proposal.get('rationale', 'Proposed by AI Assistant.')
+        task_title = proposal_data.get("task_title", proposal_data.get("title", "Event"))
+        rationale = proposal_data.get("rationale", "Proposed by AI Assistant.")
         reason_label = "Why this schedule was split" if extra_slots else "Why this time was chosen"
+        return task_title, time_str, reason_label, rationale
 
-        self.add_widget(MDLabel(text=f"Schedule proposal: {task_title}", bold=True, font_style="Title", role="medium", adaptive_height=True))
-        self.add_widget(MDLabel(text=f"Time: {time_str}", font_style="Body", role="medium", adaptive_height=True))
-        self.add_widget(MDLabel(text=f"{reason_label}: {rationale}", font_style="Body", role="medium", adaptive_height=True))
+    def _build_info_ui(self):
+        task_title, time_str, reason_label, rationale = self._format_proposal_display(self.proposal)
+
+        self.title_lbl = MDLabel(text=f"Schedule proposal: {task_title}", bold=True, font_style="Title", role="medium", adaptive_height=True)
+        self.time_lbl = MDLabel(text=f"Time: {time_str}", font_style="Body", role="medium", adaptive_height=True)
+        self.rationale_lbl = MDLabel(text=f"{reason_label}: {rationale}", font_style="Body", role="medium", adaptive_height=True)
+        self.add_widget(self.title_lbl)
+        self.add_widget(self.time_lbl)
+        self.add_widget(self.rationale_lbl)
 
         self.status_lbl = MDLabel(text="", theme_text_color="Custom", text_color=BLUE_COLOR, bold=True, adaptive_height=True, opacity=0)
         self.add_widget(self.status_lbl)
+
+    def refresh_from_proposal(self, updated_proposal):
+        self.proposal = updated_proposal
+        task_title, time_str, reason_label, rationale = self._format_proposal_display(updated_proposal)
+        self.title_lbl.text = f"Schedule proposal: {task_title}"
+        self.time_lbl.text = f"Time: {time_str}"
+        self.rationale_lbl.text = f"{reason_label}: {rationale}"
+        if getattr(self, "_session_msg", None) is not None:
+            self._session_msg["proposal"] = updated_proposal
+            self.chat_screen.save_current_session()
 
     def _build_buttons_ui(self):
         self.btn_layout = MDBoxLayout(orientation='horizontal', spacing=dp(6), adaptive_height=True)
@@ -473,7 +491,7 @@ class ProposalCard(MDBoxLayout):
         for btn in self.buttons: self.btn_layout.add_widget(btn)
         self.add_widget(self.btn_layout)
         self.reschedule_hint_lbl = MDLabel(
-            text="Tip: Tap 'Reschedule' first before typing if you want to adjust the time.",
+            text="Tip: Tap 'Reschedule' to edit title/time directly or ask AI for another slot.",
             font_style="Body",
             role="small",
             theme_text_color="Custom",
@@ -563,7 +581,107 @@ class ProposalCard(MDBoxLayout):
     def on_reschedule(self, instance):
         if self._in_flight or self._permanently_disabled:
             return
-        self.chat_screen.trigger_reschedule_mode(self)
+        self._open_reschedule_modal()
+
+    def _open_reschedule_modal(self):
+        try:
+            st = datetime.fromisoformat(self.proposal["start_time"])
+            et = datetime.fromisoformat(self.proposal["end_time"])
+            date_val, start_val, end_val = st.strftime("%Y-%m-%d"), st.strftime("%H:%M"), et.strftime("%H:%M")
+        except Exception:
+            date_val, start_val, end_val = "", "", ""
+        title_val = self.proposal.get("task_title", self.proposal.get("title", ""))
+
+        modal = ModalView(size_hint=(0.9, None), height=dp(360), auto_dismiss=True)
+        box = MDBoxLayout(orientation="vertical", padding=dp(16), spacing=dp(8), md_bg_color=WHITE_COLOR)
+        box.add_widget(MDLabel(text="Edit proposal or ask AI", bold=True, font_style="Title", role="medium", adaptive_height=True))
+
+        txt_title = TextInput(text=str(title_val), hint_text="Title", multiline=False, size_hint_y=None, height=dp(36))
+        txt_date = TextInput(text=date_val, hint_text="Date YYYY-MM-DD", multiline=False, size_hint_y=None, height=dp(36))
+        time_row = MDBoxLayout(orientation="horizontal", spacing=dp(8), size_hint_y=None, height=dp(36))
+        txt_start = TextInput(text=start_val, hint_text="Start HH:MM", multiline=False)
+        txt_end = TextInput(text=end_val, hint_text="End HH:MM", multiline=False)
+        time_row.add_widget(txt_start)
+        time_row.add_widget(txt_end)
+
+        err_lbl = MDLabel(text="", theme_text_color="Custom", text_color=(0.75, 0.15, 0.15, 1), adaptive_height=True)
+        box.add_widget(txt_title)
+        box.add_widget(txt_date)
+        box.add_widget(time_row)
+        box.add_widget(err_lbl)
+
+        btn_save = MDButton(
+            MDButtonText(text="Save Changes", theme_text_color="Custom", text_color=WHITE_COLOR, font_style="Label", role="small"),
+            style="filled", theme_bg_color="Custom", md_bg_color=BLUE_COLOR, size_hint_x=1,
+        )
+        btn_ai = MDButton(
+            MDButtonText(text="Ask AI for another slot", theme_text_color="Custom", text_color=WHITE_COLOR, font_style="Label", role="small"),
+            style="filled", theme_bg_color="Custom", md_bg_color=[0.14, 0.32, 0.58, 1], size_hint_x=1,
+        )
+        btn_cancel = MDButton(
+            MDButtonText(text="Cancel", theme_text_color="Custom", text_color=BLUE_COLOR, font_style="Label", role="small"),
+            style="outlined", size_hint_x=1,
+        )
+
+        def _on_save(*_):
+            clean_title = txt_title.text.strip()
+            if not clean_title:
+                err_lbl.text = "Title cannot be empty."
+                return
+            try:
+                day = datetime.strptime(txt_date.text.strip(), "%Y-%m-%d").date()
+                sh, sm = map(int, txt_start.text.strip().split(":"))
+                eh, em = map(int, txt_end.text.strip().split(":"))
+                start_dt = datetime.combine(day, datetime.min.time().replace(hour=sh, minute=sm), tzinfo=VN_TZ)
+                end_dt = datetime.combine(day, datetime.min.time().replace(hour=eh, minute=em), tzinfo=VN_TZ)
+            except Exception:
+                err_lbl.text = "Invalid date (YYYY-MM-DD) or time (HH:MM)."
+                return
+            if end_dt <= start_dt:
+                err_lbl.text = "End time must be after start time."
+                return
+            btn_save.disabled = True
+            err_lbl.text = ""
+            pid = self.proposal.get("id")
+
+            def _ok(req, res):
+                btn_save.disabled = False
+                self.refresh_from_proposal(res)
+                self.show_status("Proposal updated.")
+                modal.dismiss()
+
+            def _fail(req, res):
+                btn_save.disabled = False
+                detail = res.get("detail") if isinstance(res, dict) else None
+                err_lbl.text = str(detail or "Could not update proposal.")
+
+            def _err(req, err):
+                btn_save.disabled = False
+                err_lbl.text = "Server connection error."
+
+            api.update_proposal(
+                pid,
+                {"title": clean_title, "start_time": start_dt.isoformat(), "end_time": end_dt.isoformat()},
+                on_success=_ok,
+                on_failure=_fail,
+                on_error=_err,
+            )
+
+        def _on_ai(*_):
+            modal.dismiss()
+            self.chat_screen.trigger_reschedule_mode(self)
+
+        btn_save.bind(on_release=_on_save)
+        btn_ai.bind(on_release=_on_ai)
+        btn_cancel.bind(on_release=lambda *_: modal.dismiss())
+
+        row_actions = MDBoxLayout(orientation="horizontal", spacing=dp(6), adaptive_height=True)
+        row_actions.add_widget(btn_save)
+        row_actions.add_widget(btn_ai)
+        row_actions.add_widget(btn_cancel)
+        box.add_widget(row_actions)
+        modal.add_widget(box)
+        modal.open()
 
     def show_status(self, status_msg):
         """show feedback without permanently disabling proposal actions."""

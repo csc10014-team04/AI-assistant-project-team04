@@ -56,6 +56,13 @@ class ManualEventRequest(BaseModel):
     slot_end: datetime
 
 
+class UpdateProposalRequest(BaseModel):
+    title: str | None = Field(default=None, min_length=1, max_length=255)
+    duration_minutes: int | None = Field(default=None, ge=15, le=720)
+    start_time: datetime | None = None
+    end_time: datetime | None = None
+
+
 def proposal_out(p: Proposal) -> ProposalOut:
     """serialize a proposal in +07:00 for the mobile client."""
     return ProposalOut(
@@ -103,6 +110,28 @@ def _run(db: Session, fn, *args):
 @router.get("/{proposal_id}", response_model=ProposalOut)
 def read_proposal(proposal_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     return proposal_out(_run(db, svc.get_proposal, user.id, proposal_id))
+
+
+@router.patch("/{proposal_id}", response_model=ProposalOut)
+def patch_proposal(
+    proposal_id: int,
+    body: UpdateProposalRequest,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """directly edit a PROPOSED proposal's title, duration, or time slot without invoking AI."""
+    return proposal_out(
+        _run(
+            db,
+            svc.update_proposal,
+            user.id,
+            proposal_id,
+            body.title,
+            body.duration_minutes,
+            body.start_time,
+            body.end_time,
+        )
+    )
 
 
 @router.post("/{proposal_id}/confirm", response_model=ConfirmResponse)
