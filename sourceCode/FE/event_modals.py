@@ -191,93 +191,244 @@ class KindPickerModal(ModalView):
 # ==============================================================================
 # 0. BỘ CHỌN GIỜ 15 PHÚT SIÊU NHẸ (00:00 - 23:45 - GRID 4 CỘT)
 # ==============================================================================
+class _WheelColumn(ScrollView):
+    """Reusable single-column wheel selector with center-band snapping and tap-to-select."""
+
+    ROW_H = dp(40)
+    VISIBLE_ROWS = 5  # 2 padding rows above + 1 center selected row + 2 below
+
+    def __init__(self, items, initial_index=0, on_index_change=None, is_disabled_fn=None, **kwargs):
+        super().__init__(
+            do_scroll_x=False,
+            do_scroll_y=True,
+            bar_width=0,
+            scroll_type=["bars", "content"],
+            size_hint=(1, None),
+            height=self.ROW_H * self.VISIBLE_ROWS,
+            **kwargs,
+        )
+        self._items = list(items)
+        self._on_index_change = on_index_change
+        self._is_disabled_fn = is_disabled_fn
+        self._selected_idx = max(0, min(initial_index, max(0, len(self._items) - 1)))
+        self._snap_ev = None
+        self._programmatic = False
+
+        self._box = MDBoxLayout(orientation="vertical", size_hint_y=None)
+        self._box.bind(minimum_height=self._box.setter("height"))
+        self.add_widget(self._box)
+        self._buttons = []
+        self._rebuild_rows()
+        self.bind(on_scroll_stop=self._schedule_snap)
+        Clock.schedule_once(lambda *_: self.scroll_to_index(self._selected_idx, animate=False), 0)
+
+    def set_items(self, items, selected_index=0):
+        self._items = list(items)
+        self._selected_idx = max(0, min(selected_index, max(0, len(self._items) - 1)))
+        self._rebuild_rows()
+        Clock.schedule_once(lambda *_: self.scroll_to_index(self._selected_idx, animate=False), 0)
+
+    def refresh_styles(self):
+        for idx, btn in enumerate(self._buttons):
+            disabled = bool(self._is_disabled_fn and self._is_disabled_fn(idx, self._items[idx]))
+            is_curr = idx == self._selected_idx
+            btn.bold = is_curr
+            btn.font_size = dp(17) if is_curr else dp(14)
+            if disabled:
+                btn.color = [0.75, 0.75, 0.75, 1]
+            elif is_curr:
+                btn.color = [0.06, 0.08, 0.14, 1]
+            else:
+                btn.color = [0.42, 0.45, 0.52, 1]
+
+    def _rebuild_rows(self):
+        self._box.clear_widgets()
+        self._buttons = []
+        pad_count = self.VISIBLE_ROWS // 2
+        for _ in range(pad_count):
+            self._box.add_widget(Widget(size_hint_y=None, height=self.ROW_H))
+        for idx, (_, label) in enumerate(self._items):
+            btn = Button(
+                text=str(label),
+                background_normal="",
+                background_down="",
+                background_color=[0, 0, 0, 0],
+                size_hint_y=None,
+                height=self.ROW_H,
+                on_release=lambda _, i=idx: self._on_tap_row(i),
+            )
+            self._buttons.append(btn)
+            self._box.add_widget(btn)
+        for _ in range(pad_count):
+            self._box.add_widget(Widget(size_hint_y=None, height=self.ROW_H))
+        self.refresh_styles()
+
+    def _on_tap_row(self, idx):
+        if self._is_disabled_fn and self._is_disabled_fn(idx, self._items[idx]):
+            return
+        self.scroll_to_index(idx, animate=True, notify=True)
+
+    def scroll_to_index(self, idx, animate=True, notify=False):
+        if not self._items:
+            return
+        idx = max(0, min(idx, len(self._items) - 1))
+        self._selected_idx = idx
+        self.refresh_styles()
+        max_scroll = max(1.0, (len(self._items) - 1) * self.ROW_H)
+        target_y = max(0.0, min(1.0, 1.0 - (idx * self.ROW_H) / max_scroll)) if len(self._items) > 1 else 1.0
+        self._programmatic = True
+        self.scroll_y = target_y
+        Clock.schedule_once(lambda *_: setattr(self, "_programmatic", False), 0.05)
+        if notify and self._on_index_change:
+            self._on_index_change(idx, self._items[idx])
+
+    def _schedule_snap(self, *args):
+        if self._programmatic or not self._items:
+            return
+        if self._snap_ev is not None:
+            self._snap_ev.cancel()
+        self._snap_ev = Clock.schedule_once(self._snap_to_nearest, 0.08)
+
+    def _snap_to_nearest(self, *args):
+        if not self._items:
+            return
+        max_scroll = max(1.0, (len(self._items) - 1) * self.ROW_H)
+        raw_idx = round((1.0 - self.scroll_y) * max_scroll / self.ROW_H) if len(self._items) > 1 else 0
+        idx = max(0, min(int(raw_idx), len(self._items) - 1))
+        if self._is_disabled_fn and self._is_disabled_fn(idx, self._items[idx]):
+            # find nearest enabled index (preferring forward for lower-bound constraints)
+            valid = [i for i, it in enumerate(self._items) if not self._is_disabled_fn(i, it)]
+            if valid:
+                idx = min(valid, key=lambda i: (abs(i - idx), 0 if i >= idx else 1))
+        self.scroll_to_index(idx, animate=False, notify=True)
+
+
+def _attach_wheel_highlight(container):
+    """Draw a subtle rounded grey highlight pill across the center row of a wheel container."""
+    with container.canvas.before:
+        Color(0.92, 0.93, 0.96, 1)
+        pill = RoundedRectangle(radius=[dp(10)])
+
+    def _sync(*_):
+        pill.pos = (container.x, container.center_y - _WheelColumn.ROW_H / 2)
+        pill.size = (container.width, _WheelColumn.ROW_H)
+
+    container.bind(pos=_sync, size=_sync)
+    return pill
+
+
 class Time30mPickerModal(ModalView):
-    """
-    Bộ chọn giờ từ 00:00 đến 23:45 theo bước nhảy 15 phút (:00, :15, :30, :45).
-    Tối ưu hóa tốc độ mở modal tức thì (dưới 35ms) bằng grid 4 cột và Button thuần:
-      - Cột 1: XX:00
-      - Cột 2: XX:15
-      - Cột 3: XX:30
-      - Cột 4: XX:45
-    """
+    """Wheel time picker (24h Hour x 15-minute increments: 00, 15, 30, 45) with min_time dimming."""
+
     def __init__(self, title="Select Time", current_time="08:00", on_select=None, min_time=None, min_exclusive=True, **kwargs):
         super().__init__(**kwargs)
-        self.size_hint = (0.92, 0.8)
+        self.size_hint = (0.88, None)
+        self.height = dp(350)
         self.auto_dismiss = True
         self.on_select = on_select
+        self.min_time = min_time
+        self.min_exclusive = min_exclusive
+
+        try:
+            init_h, init_m = map(int, (current_time or "08:00").split(":"))
+        except Exception:
+            init_h, init_m = 8, 0
+        init_m = min((0, 15, 30, 45), key=lambda m: abs(m - init_m))
+        self.sel_h, self.sel_m = init_h, init_m
+        self._clamp_to_valid()
 
         layout = MDBoxLayout(
-            orientation='vertical',
-            padding=dp(14),
-            spacing=dp(8),
+            orientation="vertical",
+            padding=dp(16),
+            spacing=dp(10),
             md_bg_color=[1, 1, 1, 1],
-            radius=[dp(12)]
+            radius=[dp(14)],
         )
-        layout.add_widget(MDLabel(
-            text=title,
+        layout.add_widget(MDLabel(text=title, font_style="Label", role="large", theme_text_color="Secondary", adaptive_height=True))
+        self.lbl_summary = MDLabel(
+            text=f"{self.sel_h:02d}:{self.sel_m:02d}",
             bold=True,
-            font_style="Title",
-            role="medium",
+            font_style="Headline",
+            role="small",
             adaptive_height=True,
-            halign="center"
-        ))
-
-        scroll = ScrollView(size_hint=(1, 1))
-        grid = GridLayout(cols=4, spacing=dp(6), size_hint_y=None)
-        grid.bind(minimum_height=grid.setter('height'))
-
-        # Dải lựa chọn từ 00:00 đến 23:45 với 4 mốc: :00, :15, :30, :45
-        for h in range(24):
-            for m in (0, 15, 30, 45):
-                time_str = f"{h:02d}:{m:02d}"
-                is_disabled = bool(
-                    min_time and (time_str <= min_time if min_exclusive else time_str < min_time)
-                )
-                is_curr = (time_str == current_time) and not is_disabled
-                if is_disabled:
-                    bg_color = [0.95, 0.95, 0.95, 1]
-                    fg_color = [0.68, 0.68, 0.68, 1]
-                elif is_curr:
-                    bg_color = [0, 51/255, 204/255, 1]
-                    fg_color = [1, 1, 1, 1]
-                else:
-                    bg_color = [0.93, 0.94, 0.97, 1]
-                    fg_color = [0.1, 0.1, 0.1, 1]
-                btn = Button(
-                    text=time_str,
-                    font_size=dp(13),
-                    bold=is_curr,
-                    disabled=is_disabled,
-                    background_normal='',
-                    background_disabled_normal='',
-                    background_color=bg_color,
-                    color=fg_color,
-                    disabled_color=fg_color,
-                    size_hint_y=None,
-                    height=dp(36),
-                    on_release=lambda _, ts=time_str: self._choose(ts)
-                )
-                grid.add_widget(btn)
-
-        scroll.add_widget(grid)
-        layout.add_widget(scroll)
-
-        btn_cancel = Button(
-            text="CANCEL",
-            font_size=dp(13),
-            background_normal='',
-            background_color=[0.9, 0.9, 0.9, 1],
-            color=[0.3, 0.3, 0.3, 1],
-            size_hint_y=None,
-            height=dp(38),
-            on_release=self.dismiss
         )
-        layout.add_widget(btn_cancel)
+        layout.add_widget(self.lbl_summary)
+
+        wheel_box = MDBoxLayout(orientation="horizontal", spacing=dp(6), size_hint_y=None, height=_WheelColumn.ROW_H * _WheelColumn.VISIBLE_ROWS)
+        _attach_wheel_highlight(wheel_box)
+
+        hours = [(h, f"{h:02d}") for h in range(24)]
+        mins = [(m, f"{m:02d}") for m in (0, 15, 30, 45)]
+
+        self.col_h = _WheelColumn(
+            hours,
+            initial_index=self.sel_h,
+            is_disabled_fn=lambda _, item: not self._hour_has_valid_minute(item[0]),
+            on_index_change=self._on_hour_change,
+        )
+        self.col_m = _WheelColumn(
+            mins,
+            initial_index=[0, 15, 30, 45].index(self.sel_m),
+            is_disabled_fn=lambda _, item: self._is_slot_disabled(self.sel_h, item[0]),
+            on_index_change=self._on_min_change,
+        )
+        wheel_box.add_widget(self.col_h)
+        wheel_box.add_widget(self.col_m)
+        layout.add_widget(wheel_box)
+
+        btn_row = MDBoxLayout(orientation="horizontal", spacing=dp(10), size_hint_y=None, height=dp(42))
+        btn_ok = MDButton(
+            MDButtonText(text="Confirm", theme_text_color="Custom", text_color=[1, 1, 1, 1]),
+            style="filled",
+            theme_bg_color="Custom",
+            md_bg_color=[0, 51/255, 204/255, 1],
+            size_hint_x=1,
+            on_release=lambda *_: self._choose(),
+        )
+        btn_cancel = MDButton(
+            MDButtonText(text="Cancel", theme_text_color="Custom", text_color=[0, 51/255, 204/255, 1]),
+            style="outlined",
+            size_hint_x=1,
+            on_release=self.dismiss,
+        )
+        btn_row.add_widget(btn_ok)
+        btn_row.add_widget(btn_cancel)
+        layout.add_widget(btn_row)
         self.add_widget(layout)
 
-    def _choose(self, time_str):
+    def _is_slot_disabled(self, h, m):
+        if not self.min_time:
+            return False
+        t_str = f"{h:02d}:{m:02d}"
+        return t_str <= self.min_time if self.min_exclusive else t_str < self.min_time
+
+    def _hour_has_valid_minute(self, h):
+        return any(not self._is_slot_disabled(h, m) for m in (0, 15, 30, 45))
+
+    def _clamp_to_valid(self):
+        if not self._is_slot_disabled(self.sel_h, self.sel_m):
+            return
+        for h in range(self.sel_h, 24):
+            for m in (0, 15, 30, 45):
+                if not self._is_slot_disabled(h, m):
+                    self.sel_h, self.sel_m = h, m
+                    return
+
+    def _on_hour_change(self, _, item):
+        self.sel_h = item[0]
+        self._clamp_to_valid()
+        self.col_m.scroll_to_index([0, 15, 30, 45].index(self.sel_m), animate=False)
+        self.col_m.refresh_styles()
+        self.lbl_summary.text = f"{self.sel_h:02d}:{self.sel_m:02d}"
+
+    def _on_min_change(self, _, item):
+        self.sel_m = item[0]
+        self._clamp_to_valid()
+        self.lbl_summary.text = f"{self.sel_h:02d}:{self.sel_m:02d}"
+
+    def _choose(self):
         if self.on_select:
-            self.on_select(time_str)
+            self.on_select(f"{self.sel_h:02d}:{self.sel_m:02d}")
         self.dismiss()
 
 
@@ -286,88 +437,147 @@ TimePickerModal = Time30mPickerModal
 
 
 class DatePickerModal(ModalView):
-    """Scrollable date selector showing valid dates from min_date (default today VN_TZ) onward."""
+    """3-column wheel date picker (Day | Month | Year) constrained to >= min_date (today VN_TZ)."""
 
-    _WD_SHORT = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+    _MONTHS = (
+        "January", "February", "March", "April", "May", "June",
+        "July", "August", "September", "October", "November", "December",
+    )
 
-    def __init__(self, title="Select Date", current_date=None, min_date=None, days_ahead=90, on_select=None, **kwargs):
+    def __init__(self, title="Select Date", current_date=None, min_date=None, days_ahead=365, on_select=None, **kwargs):
         super().__init__(**kwargs)
-        self.size_hint = (0.88, 0.72)
+        self.size_hint = (0.90, None)
+        self.height = dp(350)
         self.auto_dismiss = True
         self.on_select = on_select
 
         today = datetime.now(VN_TZ).date()
-        base_date = min_date or today
-        if isinstance(current_date, str):
-            curr_str = current_date.strip()
-        elif current_date is not None:
-            curr_str = current_date.isoformat()
-        else:
-            curr_str = base_date.isoformat()
+        self.min_date = min_date or today
+        max_year = (self.min_date + timedelta(days=max(1, days_ahead))).year
+
+        try:
+            init_d = date.fromisoformat(str(current_date).strip()) if current_date else self.min_date
+        except ValueError:
+            init_d = self.min_date
+        if init_d < self.min_date:
+            init_d = self.min_date
+        self.sel_y, self.sel_m, self.sel_day = init_d.year, init_d.month, init_d.day
 
         layout = MDBoxLayout(
-            orientation='vertical',
-            padding=dp(14),
-            spacing=dp(8),
+            orientation="vertical",
+            padding=dp(16),
+            spacing=dp(10),
             md_bg_color=[1, 1, 1, 1],
-            radius=[dp(12)]
+            radius=[dp(14)],
         )
-        layout.add_widget(MDLabel(
-            text=title,
+        layout.add_widget(MDLabel(text=title, font_style="Label", role="large", theme_text_color="Secondary", adaptive_height=True))
+        self.lbl_summary = MDLabel(
+            text=f"{self.sel_day:02d} {self._MONTHS[self.sel_m - 1]} {self.sel_y}",
             bold=True,
-            font_style="Title",
-            role="medium",
+            font_style="Headline",
+            role="small",
             adaptive_height=True,
-            halign="center"
-        ))
-
-        scroll = ScrollView(size_hint=(1, 1))
-        grid = GridLayout(cols=1, spacing=dp(6), size_hint_y=None)
-        grid.bind(minimum_height=grid.setter('height'))
-
-        for offset in range(max(1, days_ahead + 1)):
-            day_obj = base_date + timedelta(days=offset)
-            day_iso = day_obj.isoformat()
-            wd = self._WD_SHORT[day_obj.weekday()]
-            if day_obj == today:
-                label = f"{wd}, {day_obj.strftime('%d/%m/%Y')} (Today)"
-            elif day_obj == today + timedelta(days=1):
-                label = f"{wd}, {day_obj.strftime('%d/%m/%Y')} (Tomorrow)"
-            else:
-                label = f"{wd}, {day_obj.strftime('%d/%m/%Y')}"
-            is_curr = (day_iso == curr_str)
-            btn = Button(
-                text=label,
-                font_size=dp(13),
-                bold=is_curr,
-                background_normal='',
-                background_color=[0, 51/255, 204/255, 1] if is_curr else [0.93, 0.94, 0.97, 1],
-                color=[1, 1, 1, 1] if is_curr else [0.1, 0.1, 0.1, 1],
-                size_hint_y=None,
-                height=dp(38),
-                on_release=lambda _, iso=day_iso: self._choose(iso)
-            )
-            grid.add_widget(btn)
-
-        scroll.add_widget(grid)
-        layout.add_widget(scroll)
-
-        btn_cancel = Button(
-            text="CANCEL",
-            font_size=dp(13),
-            background_normal='',
-            background_color=[0.9, 0.9, 0.9, 1],
-            color=[0.3, 0.3, 0.3, 1],
-            size_hint_y=None,
-            height=dp(38),
-            on_release=self.dismiss
         )
-        layout.add_widget(btn_cancel)
+        layout.add_widget(self.lbl_summary)
+
+        wheel_box = MDBoxLayout(orientation="horizontal", spacing=dp(4), size_hint_y=None, height=_WheelColumn.ROW_H * _WheelColumn.VISIBLE_ROWS)
+        _attach_wheel_highlight(wheel_box)
+
+        years = [(y, str(y)) for y in range(self.min_date.year, max_year + 1)]
+        months = [(m, self._MONTHS[m - 1]) for m in range(1, 13)]
+        days = [(d, f"{d:02d}") for d in range(1, self._days_in_month(self.sel_y, self.sel_m) + 1)]
+
+        self.col_day = _WheelColumn(
+            days,
+            initial_index=self.sel_day - 1,
+            is_disabled_fn=lambda _, item: self._is_day_disabled(self.sel_y, self.sel_m, item[0]),
+            on_index_change=self._on_day_change,
+        )
+        self.col_month = _WheelColumn(
+            months,
+            initial_index=self.sel_m - 1,
+            is_disabled_fn=lambda _, item: self._is_month_disabled(self.sel_y, item[0]),
+            on_index_change=self._on_month_change,
+        )
+        self.col_year = _WheelColumn(
+            years,
+            initial_index=self.sel_y - self.min_date.year,
+            on_index_change=self._on_year_change,
+        )
+        self.col_day.size_hint_x = 0.26
+        self.col_month.size_hint_x = 0.46
+        self.col_year.size_hint_x = 0.28
+        wheel_box.add_widget(self.col_day)
+        wheel_box.add_widget(self.col_month)
+        wheel_box.add_widget(self.col_year)
+        layout.add_widget(wheel_box)
+
+        btn_row = MDBoxLayout(orientation="horizontal", spacing=dp(10), size_hint_y=None, height=dp(42))
+        btn_ok = MDButton(
+            MDButtonText(text="Confirm", theme_text_color="Custom", text_color=[1, 1, 1, 1]),
+            style="filled",
+            theme_bg_color="Custom",
+            md_bg_color=[0, 51/255, 204/255, 1],
+            size_hint_x=1,
+            on_release=lambda *_: self._choose(),
+        )
+        btn_cancel = MDButton(
+            MDButtonText(text="Cancel", theme_text_color="Custom", text_color=[0, 51/255, 204/255, 1]),
+            style="outlined",
+            size_hint_x=1,
+            on_release=self.dismiss,
+        )
+        btn_row.add_widget(btn_ok)
+        btn_row.add_widget(btn_cancel)
+        layout.add_widget(btn_row)
         self.add_widget(layout)
 
-    def _choose(self, iso_date):
+    @staticmethod
+    def _days_in_month(y, m):
+        if m == 12:
+            return 31
+        return (date(y, m + 1, 1) - timedelta(days=1)).day
+
+    def _is_month_disabled(self, y, m):
+        return y == self.min_date.year and m < self.min_date.month
+
+    def _is_day_disabled(self, y, m, d):
+        return y == self.min_date.year and m == self.min_date.month and d < self.min_date.day
+
+    def _clamp_date(self):
+        if self._is_month_disabled(self.sel_y, self.sel_m):
+            self.sel_m = self.min_date.month
+        max_d = self._days_in_month(self.sel_y, self.sel_m)
+        if self.sel_day > max_d:
+            self.sel_day = max_d
+        if self._is_day_disabled(self.sel_y, self.sel_m, self.sel_day):
+            self.sel_day = self.min_date.day
+
+    def _sync_after_ym(self):
+        self._clamp_date()
+        max_d = self._days_in_month(self.sel_y, self.sel_m)
+        days = [(d, f"{d:02d}") for d in range(1, max_d + 1)]
+        self.col_day.set_items(days, selected_index=self.sel_day - 1)
+        self.col_month.scroll_to_index(self.sel_m - 1, animate=False)
+        self.col_month.refresh_styles()
+        self.lbl_summary.text = f"{self.sel_day:02d} {self._MONTHS[self.sel_m - 1]} {self.sel_y}"
+
+    def _on_year_change(self, _, item):
+        self.sel_y = item[0]
+        self._sync_after_ym()
+
+    def _on_month_change(self, _, item):
+        self.sel_m = item[0]
+        self._sync_after_ym()
+
+    def _on_day_change(self, _, item):
+        self.sel_day = item[0]
+        self._clamp_date()
+        self.lbl_summary.text = f"{self.sel_day:02d} {self._MONTHS[self.sel_m - 1]} {self.sel_y}"
+
+    def _choose(self):
         if self.on_select:
-            self.on_select(iso_date)
+            self.on_select(date(self.sel_y, self.sel_m, self.sel_day).isoformat())
         self.dismiss()
 
 

@@ -607,7 +607,7 @@ class ProposalCard(MDBoxLayout):
             orig_dur_mins = 60
         orig_title = str(self.proposal.get("task_title", self.proposal.get("title", "")))
 
-        modal = ModalView(size_hint=(0.9, None), height=dp(500), auto_dismiss=False, background_color=[0, 0, 0, 0.55])
+        modal = ModalView(size_hint=(0.9, None), height=dp(540), auto_dismiss=False, background_color=[0, 0, 0, 0.55])
         box = MDBoxLayout(
             orientation="vertical",
             padding=dp(16),
@@ -660,8 +660,29 @@ class ProposalCard(MDBoxLayout):
         time_row.add_widget(tf_end)
         box.add_widget(time_row)
 
-        err_lbl = MDLabel(text="", theme_text_color="Error", font_style="Label", role="medium", adaptive_height=True)
-        box.add_widget(err_lbl)
+        err_box = MDBoxLayout(
+            orientation="horizontal",
+            padding=[dp(10), dp(6)],
+            md_bg_color=[1.0, 0.92, 0.92, 1],
+            radius=[dp(8)],
+            adaptive_height=True,
+            opacity=0,
+        )
+        err_lbl = MDLabel(
+            text="",
+            theme_text_color="Custom",
+            text_color=(0.78, 0.08, 0.08, 1),
+            bold=True,
+            font_style="Body",
+            role="medium",
+            adaptive_height=True,
+        )
+        err_box.add_widget(err_lbl)
+        box.add_widget(err_box)
+
+        def _set_error(msg):
+            err_lbl.text = msg
+            err_box.opacity = 1 if msg else 0
 
         primary_txt = MDButtonText(text="Save Changes", theme_text_color="Custom", text_color=WHITE_COLOR)
         btn_primary = MDButton(
@@ -677,9 +698,18 @@ class ProposalCard(MDBoxLayout):
             size_hint_x=1,
         )
         btn_ask_ai = MDButton(
-            MDButtonText(text="Prefer describing in chat? Ask AI instead", theme_text_color="Custom", text_color=BLUE_COLOR, font_style="Label", role="small"),
-            style="text",
-            pos_hint={"center_x": 0.5},
+            MDButtonText(
+                text="Describe Time in Chat (Ask AI)",
+                theme_text_color="Custom",
+                text_color=BLUE_COLOR,
+                bold=True,
+                font_style="Label",
+                role="large",
+            ),
+            style="tonal",
+            theme_bg_color="Custom",
+            md_bg_color=[0.91, 0.94, 1.0, 1],
+            size_hint_x=1,
         )
 
         def _time_changed():
@@ -699,7 +729,7 @@ class ProposalCard(MDBoxLayout):
                     tf_end.text = "23:45"
 
         def _open_date_picker():
-            err_lbl.text = ""
+            _set_error("")
             def _picked(iso_day):
                 tf_date.text = iso_day
                 if iso_day == today_vn.isoformat() and tf_start.text.strip() < today_min_hhmm:
@@ -715,7 +745,7 @@ class ProposalCard(MDBoxLayout):
             ).open()
 
         def _open_start_picker():
-            err_lbl.text = ""
+            _set_error("")
             min_t = today_min_hhmm if tf_date.text.strip() == today_vn.isoformat() else None
 
             def _picked(t_str):
@@ -732,7 +762,7 @@ class ProposalCard(MDBoxLayout):
             ).open()
 
         def _open_end_picker():
-            err_lbl.text = ""
+            _set_error("")
             def _picked(t_str):
                 tf_end.text = t_str
                 _sync_primary_btn()
@@ -752,10 +782,10 @@ class ProposalCard(MDBoxLayout):
         def _handle_primary(*_):
             clean_title = tf_title.text.strip()
             if not clean_title:
-                err_lbl.text = "Title cannot be empty."
+                _set_error("Title cannot be empty.")
                 return
             btn_primary.disabled = True
-            err_lbl.text = ""
+            _set_error("")
             pid = self.proposal.get("id")
 
             def _fail(req, res):
@@ -766,11 +796,11 @@ class ProposalCard(MDBoxLayout):
                     modal.dismiss()
                     self.disable_card(self._failure_text(res))
                     return
-                err_lbl.text = str(detail or "Could not update proposal.")
+                _set_error(str(detail or "Could not update proposal."))
 
             def _err(req, err):
                 btn_primary.disabled = False
-                err_lbl.text = "Server connection error."
+                _set_error("Server connection error.")
 
             if not _time_changed():
                 def _ok_title(req, res):
@@ -796,11 +826,11 @@ class ProposalCard(MDBoxLayout):
                 end_dt = datetime.combine(day, datetime.min.time().replace(hour=eh, minute=em), tzinfo=VN_TZ)
             except Exception:
                 btn_primary.disabled = False
-                err_lbl.text = "Please choose valid date and time slots."
+                _set_error("Please choose valid date and time slots.")
                 return
             if end_dt <= start_dt:
                 btn_primary.disabled = False
-                err_lbl.text = "End time must be after start time."
+                _set_error("End time must be after start time.")
                 return
 
             def _ok_slot(req, res):
