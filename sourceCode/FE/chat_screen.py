@@ -453,7 +453,36 @@ class ProposalCard(MDBoxLayout):
         self.rationale_lbl.text = f"{reason_label}: {rationale}"
         if getattr(self, "_session_msg", None) is not None:
             self._session_msg["proposal"] = updated_proposal
-            self.chat_screen.save_current_session()
+            self.chat_screen.save_current_session(immediate=True)
+
+    def sync_status_from_server(self):
+        """reconcile local card buttons with actual proposal status on the backend."""
+        if self._permanently_disabled or not getattr(api, "access_token", None):
+            return
+        pid = self.proposal.get("id")
+        if not pid:
+            return
+
+        def _on_ok(req, res):
+            if not isinstance(res, dict) or self._permanently_disabled:
+                return
+            status = str(res.get("status") or "").upper()
+            if status == "PROPOSED":
+                self.refresh_from_proposal(res)
+            elif status == "CONFIRMED":
+                self.disable_card("Confirmed and added to calendar")
+            elif status == "REJECTED":
+                self.disable_card("Rejected")
+            elif status == "RESCHEDULED":
+                self.disable_card("Rescheduled")
+            elif status:
+                self.disable_card(f"Closed ({status})")
+
+        def _on_fail(req, res):
+            if getattr(req, "resp_status", None) == 404 and not self._permanently_disabled:
+                self.disable_card("Proposal no longer exists")
+
+        api.get_proposal(pid, on_success=_on_ok, on_failure=_on_fail)
 
     def _build_buttons_ui(self):
         self.btn_layout = MDBoxLayout(orientation='horizontal', spacing=dp(6), adaptive_height=True)
@@ -894,7 +923,7 @@ class ProposalCard(MDBoxLayout):
             self._session_msg["disabled"] = True
             self._session_msg["status"] = status_msg
             if save:
-                self.chat_screen.save_current_session()
+                self.chat_screen.save_current_session(immediate=True)
 
 # ==============================================================================
 # MÀN HÌNH CHÍNH (CHAT ASSISTANT SCREEN)
@@ -978,24 +1007,22 @@ class ChatAssistantScreen(MDScreen):
             self.save_current_session()
             self._do_save_chat_history_to_db(user_key=self._loaded_user_key)
         self._load_chat_history_from_db(user_key=target_key)
-        self._reset_active_chat_ui(add_greeting=True)
+        if self.chat_sessions and hasattr(self, "chat_history"):
+            self.load_chat_session(len(self.chat_sessions) - 1)
+        else:
+            self._reset_active_chat_ui(add_greeting=True)
         self._reset_backend_context = False
 
     def reset_state(self):
-        """flush current user's chat history and reset assistant state on logout."""
+        """flush current user's chat history on logout without abandoning pending proposals."""
         if hasattr(self, "_save_trigger"):
             try:
                 self._save_trigger.cancel()
             except Exception:
                 pass
         if self._loaded_user_key:
-            self.save_current_session()
+            self.save_current_session(immediate=True)
             self._do_save_chat_history_to_db(user_key=self._loaded_user_key)
-        if getattr(api, "access_token", None):
-            try:
-                api.reset_assistant_context()
-            except Exception:
-                pass
         self._loaded_user_key = None
         self.chat_sessions = []
         self._reset_backend_context = False
@@ -1099,7 +1126,9 @@ class ChatAssistantScreen(MDScreen):
         nav_bar.add_widget(NavTab(text="AI Assistant", target_screen="chat_home", is_active=True))
         self.main_layout.add_widget(nav_bar)
 
-        if not self.current_session_messages:
+        if self.chat_sessions:
+            self.load_chat_session(len(self.chat_sessions) - 1)
+        elif not self.current_session_messages:
             self.append_ai_message("Hello! How can I help optimize your schedule this week?")
 
     def _update_input_shape(self, *args):
@@ -1138,16 +1167,11 @@ class ChatAssistantScreen(MDScreen):
             self.reschedule_banner.opacity = 0
 
     def _mark_reset_backend_context(self):
+        # defer context reset until next new root prompt so reopening/switching chats does not abandon proposals
         self._reset_backend_context = True
-        if getattr(api, "access_token", None):
-            try:
-                api.reset_assistant_context()
-            except Exception:
-                pass
 
     def cancel_reschedule(self, *args):
         self._clear_reschedule_banner()
-        self._mark_reset_backend_context()
 
     def send_message(self, *args):
         user_text = self.txt_input.text.strip()
@@ -1256,7 +1280,7 @@ class ChatAssistantScreen(MDScreen):
         self.current_session_messages.append(msg_entry)
         self.chat_history.add_widget(new_card)
         self.active_cards.append(new_card)
-        self.save_current_session()
+        self.save_current_session(immediate=True)
         Clock.schedule_once(self.scroll_to_bottom, 0.2)
 
     def on_api_success(self, req, result):
@@ -1413,7 +1437,7 @@ class ChatAssistantScreen(MDScreen):
         self.chat_history.add_widget(ChatBubble(text=text, is_user=False))
         self.save_current_session()
 
-    def save_current_session(self):
+    def save_current_session(self, immediate=False):
         """Lưu đoạn chat hiện tại vào danh sách lịch sử nếu người dùng đã nhắn tin"""
         if not any(m.get('is_user') for m in self.current_session_messages):
             return
@@ -1433,22 +1457,18 @@ class ChatAssistantScreen(MDScreen):
         else:
             self.chat_sessions.append(session_data)
         self.is_current_session_saved = True
-        self._save_chat_history_to_db(user_key=self._loaded_user_key)
+        self._save_chat_history_to_db(immediate=immediate, user_key=self._loaded_user_key)
 
     def start_new_chat(self, *args):
         self._sync_user_session_storage()
-        self._disable_active_cards("Closed in previous chat")
-        self.save_current_session()
-        self._save_chat_history_to_db(immediate=True, user_key=self._loaded_user_key)
+        self.save_current_session(immediate=True)
         self._mark_reset_backend_context()
         self._reset_active_chat_ui(add_greeting=True)
 
     def load_chat_session(self, index):
         """Được gọi khi người dùng bấm vào 1 đoạn chat trong sidebar"""
         self._sync_user_session_storage()
-        self._disable_active_cards("Closed when switching chats")
-        self.save_current_session()
-        self._save_chat_history_to_db(immediate=True, user_key=self._loaded_user_key)
+        self.save_current_session(immediate=True)
         
         if 0 <= index < len(self.chat_sessions):
             selected = self.chat_sessions.pop(index)
@@ -1472,6 +1492,7 @@ class ChatAssistantScreen(MDScreen):
                         self.active_cards.append(card)
                         if msg.get("status"):
                             card.show_status(msg["status"])
+                        card.sync_status_from_server()
                 else:
                     self.chat_history.add_widget(ChatBubble(text=msg.get("text", ""), is_user=bool(msg.get("is_user"))))
                 
