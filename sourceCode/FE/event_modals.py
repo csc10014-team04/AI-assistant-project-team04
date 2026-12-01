@@ -694,7 +694,7 @@ class EditEventTimeModal(ModalView):
             self.temp_start_time = "08:00"
             self.temp_end_time = "09:30"
 
-        self.height = dp(310) if self.is_deadline else dp(370)
+        self.height = dp(340) if self.is_deadline else dp(405)
 
         layout = MDBoxLayout(
             orientation='vertical',
@@ -746,14 +746,25 @@ class EditEventTimeModal(ModalView):
             layout.add_widget(self.tf_start)
             layout.add_widget(self.tf_end)
 
+        self.conflict_box = MDBoxLayout(
+            orientation="horizontal",
+            padding=[dp(10), dp(6)],
+            md_bg_color=[1.0, 0.92, 0.92, 1],
+            radius=[dp(8)],
+            adaptive_height=True,
+            opacity=0,
+        )
         self.lbl_conflict = MDLabel(
             text="",
-            theme_text_color="Error",
-            font_style="Label",
+            theme_text_color="Custom",
+            text_color=(0.78, 0.08, 0.08, 1),
+            bold=True,
+            font_style="Body",
             role="medium",
-            adaptive_height=True
+            adaptive_height=True,
         )
-        layout.add_widget(self.lbl_conflict)
+        self.conflict_box.add_widget(self.lbl_conflict)
+        layout.add_widget(self.conflict_box)
 
         # Hai nút riêng biệt: LƯU và HỦY BỎ
         btn_box = MDBoxLayout(orientation='horizontal', spacing=dp(10), size_hint_y=None, height=dp(44))
@@ -788,7 +799,18 @@ class EditEventTimeModal(ModalView):
         self.temp_end_time = t
         self.tf_deadline.text = t
 
+    def _set_conflict_text(self, msg, is_error=True):
+        self.lbl_conflict.text = msg
+        if is_error:
+            self.conflict_box.md_bg_color = [1.0, 0.92, 0.92, 1]
+            self.lbl_conflict.text_color = (0.78, 0.08, 0.08, 1)
+        else:
+            self.conflict_box.md_bg_color = [0.92, 0.94, 0.98, 1]
+            self.lbl_conflict.text_color = (0.25, 0.30, 0.40, 1)
+        self.conflict_box.opacity = 1 if msg else 0
+
     def open_start_picker(self):
+        self._set_conflict_text("")
         Time30mPickerModal(
             title="Select Start Time",
             current_time=self.temp_start_time,
@@ -796,21 +818,24 @@ class EditEventTimeModal(ModalView):
         ).open()
 
     def open_end_picker(self):
+        self._set_conflict_text("")
         Time30mPickerModal(
             title="Select End Time",
             current_time=self.temp_end_time,
+            min_time=self.temp_start_time,
+            min_exclusive=True,
             on_select=lambda t: (setattr(self, 'temp_end_time', t), setattr(self.tf_end, 'text', t))
         ).open()
 
     def confirm_save(self, instance):
-        self.lbl_conflict.text = ""
+        self._set_conflict_text("")
         if self.is_deadline:
             self.temp_end_time = self.temp_start_time
             new_start_iso = f"{self.date_str}T{self.temp_start_time}:00+07:00"
             new_end_iso = new_start_iso
         else:
             if self.temp_end_time <= self.temp_start_time:
-                self.lbl_conflict.text = "Error: End time must be after start time!"
+                self._set_conflict_text("Error: End time must be after start time!")
                 return
 
             new_start_iso = f"{self.date_str}T{self.temp_start_time}:00+07:00"
@@ -831,9 +856,9 @@ class EditEventTimeModal(ModalView):
                 try:
                     ov_s = datetime.fromisoformat(ov['start_time']).strftime('%H:%M')
                     ov_e = datetime.fromisoformat(ov['end_time']).strftime('%H:%M')
-                    self.lbl_conflict.text = f"Conflict with: '{ov.get('title')}' ({ov_s} - {ov_e})!"
+                    self._set_conflict_text(f"Conflict with: '{ov.get('title')}' ({ov_s} - {ov_e})!")
                 except Exception:
-                    self.lbl_conflict.text = f"Conflict with: '{ov.get('title')}'!"
+                    self._set_conflict_text(f"Conflict with: '{ov.get('title')}'!")
                 return
 
         # Cập nhật vào đối tượng sự kiện
@@ -899,8 +924,7 @@ class EditEventTimeModal(ModalView):
                 reminder_scheduler.cancel(event_id or 0)
 
         if event_id and getattr(api, "access_token", None):
-            self.lbl_conflict.text = "Saving changes to server..."
-            self.lbl_conflict.theme_text_color = "Hint"
+            self._set_conflict_text("Saving changes to server...", is_error=False)
 
             def on_patch_success(req, res):
                 store.refresh(api)
@@ -911,13 +935,11 @@ class EditEventTimeModal(ModalView):
             def on_patch_fail(req, res):
                 err_msg = res.get("detail", "Server rejected time update") if isinstance(res, dict) else str(res)
                 _rollback_local()
-                self.lbl_conflict.text = f"Server save error: {err_msg}"
-                self.lbl_conflict.theme_text_color = "Error"
+                self._set_conflict_text(f"Server save error: {err_msg}", is_error=True)
 
             def on_patch_err(req, err):
                 _rollback_local()
-                self.lbl_conflict.text = f"Server connection error: {err}"
-                self.lbl_conflict.theme_text_color = "Error"
+                self._set_conflict_text(f"Server connection error: {err}", is_error=True)
 
             api.patch_event(
                 event_id,

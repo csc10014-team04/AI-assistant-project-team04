@@ -511,17 +511,16 @@ class SchedulePreferencesDialog(ModalView):
         return _TfProxy(self)
 
     def show_time_picker(self, mode):
+        from event_modals import Time30mPickerModal
         lbl = self.lbl_start_sleep if mode == "start" else self.lbl_end_sleep
         btn_text = lbl.text if lbl else ""
         match = re.search(r"(\d{1,2}:\d{2})", btn_text)
         curr_time = match.group(1) if match else ("23:30" if mode == "start" else "06:30")
-        picker = SimpleTimePicker(
-            mode=mode,
-            current_time=curr_time,
+        Time30mPickerModal(
             title="Select Bedtime" if mode == "start" else "Select Wake-up Time",
-            callback=self.on_time_save
-        )
-        picker.open()
+            current_time=curr_time,
+            on_select=lambda ts, m=mode: self.on_time_save(ts, m),
+        ).open()
 
     def on_time_save(self, time_obj, mode):
         time_str = time_obj.strftime("%H:%M") if hasattr(time_obj, "strftime") else str(time_obj)
@@ -865,18 +864,17 @@ class SideBarMenu(ModalView):
         return _TfProxy(self)
 
     def show_time_picker(self, mode):
-        """Mở modal chọn giờ (Grid 4 cột 15 phút: :00, :15, :30, :45)."""
+        """Mở modal chọn giờ dạng bánh xe (00..23 x 00, 15, 30, 45)."""
+        from event_modals import Time30mPickerModal
         btn = self.btn_start_sleep if mode == "start" else self.btn_end_sleep
         btn_text = btn.children[0].text if btn.children else ""
         match = re.search(r"(\d{1,2}:\d{2})", btn_text)
         curr_time = match.group(1) if match else ("23:30" if mode == "start" else "06:30")
-        picker = SimpleTimePicker(
-            mode=mode,
-            current_time=curr_time,
+        Time30mPickerModal(
             title="Select Bedtime" if mode == "start" else "Select Wake-up Time",
-            callback=self.on_time_save
-        )
-        picker.open()
+            current_time=curr_time,
+            on_select=lambda ts, m=mode: self.on_time_save(ts, m),
+        ).open()
 
     def on_time_save(self, time_obj, mode):
         """Cập nhật nhãn nút giờ ngủ / thức dậy sau khi người dùng chọn mốc thời gian."""
