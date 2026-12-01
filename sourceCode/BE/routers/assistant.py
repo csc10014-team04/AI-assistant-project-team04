@@ -350,6 +350,10 @@ def understand(
         )
     ):
         has_date_cue = result.date_hint is not None or bool(_DATE_HINT_RE.search(body.prompt))
+        title_changed = bool(
+            result.title
+            and result.title.strip().lower() != (parent.task.title or "").strip().lower()
+        )
         if (
             result.preferred_time_of_day is not None
             or result.avoid_time_of_day is not None
@@ -357,6 +361,7 @@ def understand(
             or result.requested_end is not None
             or result.duration_minutes is not None
             or has_date_cue
+            or title_changed
             or bool(_RESCHEDULE_SHIFT_CUE_RE.search(body.prompt))
         ):
             result.intent = "reschedule"

@@ -1027,3 +1027,313 @@ def test_ocr_line_band_sorting_and_image_upscaling():
     large_img = Image.new("RGB", (2400, 1200), (255, 255, 255))
     prepared_large = parser._prepare_ocr_image(large_img)
     assert prepared_large.size == (2400, 1200)
+
+
+def test_structured_kb_whole_token_partial_name_and_false_refusal_guard(db_session, tmp_path):
+    from database import UTC_TZ
+    from services.kb_models import KbFaculty, KbLecturer, KbSource
+    import httpx
+
+    suffix = uuid.uuid4().hex[:6]
+    src = KbSource(
+        site_id=f"kb_{suffix}",
+        url=f"https://fit.hcmus.edu.vn/team-{suffix}",
+        url_hash=f"hk_{suffix}",
+        title="Team",
+        fetched_at=datetime.now(UTC_TZ).replace(tzinfo=None),
+    )
+    db_session.add(src)
+    db_session.flush()
+    fac = KbFaculty(
+        site_id=f"kb_{suffix}",
+        name="Khoa Công nghệ Thông tin",
+        name_folded="khoa cong nghe thong tin",
+        home_url="https://fit.hcmus.edu.vn",
+        source_id=src.id,
+    )
+    db_session.add(fac)
+    db_session.flush()
+    db_session.add_all([
+        KbLecturer(
+            faculty_id=fac.id,
+            source_id=src.id,
+            full_name="Đinh Bá Tiến",
+            name_folded="dinh ba tien",
+            academic_title="TS.",
+            position="Trưởng khoa",
+            review_status="APPROVED",
+            is_active=True,
+        ),
+        KbLecturer(
+            faculty_id=fac.id,
+            source_id=src.id,
+            full_name="Lê Hoài Bắc",
+            name_folded="le hoai bac",
+            academic_title="GS.TS.",
+            review_status="APPROVED",
+            is_active=True,
+        ),
+        KbLecturer(
+            faculty_id=fac.id,
+            source_id=src.id,
+            full_name="Trần Hoàng Quân",
+            name_folded="tran hoang quan",
+            academic_title="ThS.",
+            review_status="APPROVED",
+            is_active=True,
+        ),
+    ])
+    db_session.flush()
+
+    # partial name 'ba tien' must match 'Đinh Bá Tiến' (>=0.90) without matching 'ba' inside 'bac'
+    ba_tien_hits = search_engine._retrieve_structured_kb_hits(db_session, "ba tien", top_k=5)
+    assert ba_tien_hits
+    assert "Đinh Bá Tiến" in ba_tien_hits[0].text
+    assert ba_tien_hits[0].score >= 0.90
+    assert all("Lê Hoài Bắc" not in h.text for h in ba_tien_hits)
+
+    # refusal detector covers 'khong the tim thay' phrasings
+    assert search_engine._is_academic_rag_refusal(
+        "Tôi xin lỗi, nhưng tôi không thể tìm thấy thông tin về ba tien."
+    ) is True
+
+    # false refusal guard returns structured facts + citations when brief exact match exists
+    def _mock_handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={"choices": [{"message": {"content": "Tôi không tìm thấy thông tin về tran hoang quan."}}]},
+        )
+
+    mock_client = httpx.Client(transport=httpx.MockTransport(_mock_handler))
+    rag_dir = tmp_path / "academic_kb"
+    res = search_engine.ask_academic_knowledge_base(
+        "tran hoang quan",
+        db=db_session,
+        user_id=999,
+        directory=rag_dir,
+        client=mock_client,
+    )
+    assert "Trần Hoàng Quân" in res["answer"]
+    assert res["citations"]
+    assert "Trần Hoàng Quân" in res["citations"][0]["text"]
+
+
+def test_academic_qna_group1_hardening(db_session, tmp_path):
+    from database import UTC_TZ
+    from services.kb_models import KbDepartment, KbFaculty, KbLecturer, KbSource
+    import httpx
+
+    suffix = uuid.uuid4().hex[:6]
+    src = KbSource(
+        site_id=f"g1_{suffix}",
+        url=f"https://fit.hcmus.edu.vn/g1-{suffix}",
+        url_hash=f"hg1_{suffix}",
+        title="FIT Team",
+        fetched_at=datetime.now(UTC_TZ).replace(tzinfo=None),
+    )
+    db_session.add(src)
+    db_session.flush()
+    fac = KbFaculty(
+        site_id=f"g1_{suffix}",
+        name="Khoa Công nghệ Thông tin",
+        name_folded="khoa cong nghe thong tin",
+        short_name="FIT",
+        home_url="https://fit.hcmus.edu.vn",
+        source_id=src.id,
+    )
+    db_session.add(fac)
+    db_session.flush()
+    dept = KbDepartment(
+        faculty_id=fac.id,
+        source_id=src.id,
+        name="Khoa học máy tính",
+        name_folded="khoa hoc may tinh",
+        description="Nghiên cứu trí tuệ nhân tạo và học máy.",
+        review_status="APPROVED",
+    )
+    db_session.add(dept)
+    db_session.flush()
+    db_session.add_all([
+        KbLecturer(
+            faculty_id=fac.id,
+            department_id=dept.id,
+            source_id=src.id,
+            full_name="Đinh Bá Tiến",
+            name_folded="dinh ba tien",
+            academic_title="TS.",
+            position="Trưởng khoa",
+            review_status="APPROVED",
+            is_active=True,
+        ),
+        KbLecturer(
+            faculty_id=fac.id,
+            department_id=dept.id,
+            source_id=src.id,
+            full_name="Lê Hoài Bắc",
+            name_folded="le hoai bac",
+            academic_title="GS.TS.",
+            position="Trưởng bộ môn",
+            bio="GS.TS. Lê Hoài Bắc hiện là Trưởng Bộ môn Khoa học Máy tính.",
+            review_status="APPROVED",
+            is_active=True,
+        ),
+    ])
+    db_session.flush()
+
+    # 1. split course code join and new abbreviations
+    expanded = search_engine._expand_kb_abbreviations("dkhp mon csc 10008 ctda kltn drl")
+    assert "CSC10008" in expanded
+    assert "đăng ký học phần" in expanded
+    assert "khóa luận tốt nghiệp" in expanded
+    assert "điểm rèn luyện" in expanded
+
+    # 2. stuck-word boundary prevents glued phrase match 'nhiêuđinh bá tiến' -> 0.98
+    glued_hits = search_engine._retrieve_structured_kb_hits(
+        db_session, "giá vàng bao nhiêuđinh bá tiến", top_k=5
+    )
+    assert all(
+        not ("Đinh Bá Tiến" in h.text and h.score >= 0.98) for h in glued_hits
+    )
+
+    # 3. role + department ranks department head above department row
+    role_hits = search_engine._retrieve_structured_kb_hits(
+        db_session, "trưởng bộ môn khoa học máy tính là ai", top_k=5
+    )
+    assert role_hits
+    assert "Lê Hoài Bắc" in role_hits[0].text
+    assert role_hits[0].score == 0.96
+
+    # 4. _is_direct_entity_lookup distinguishes name/code lookups from rule/role/negation queries
+    assert search_engine._is_direct_entity_lookup("ba tien", ["ba", "tien"]) is True
+    assert search_engine._is_direct_entity_lookup(
+        "truong bo mon khoa hoc may tinh", ["bo", "mon", "khoa", "may", "tinh"]
+    ) is False
+    assert search_engine._is_direct_entity_lookup(
+        "khoa cong nghe thong tin khong co bo mon nao", ["cong", "nghe", "thong", "tin", "bo", "mon"]
+    ) is False
+
+    # 5. refusal detector separates full refusals from substantiated partial answers
+    assert search_engine._is_academic_rag_refusal(
+        "Xin lỗi, nhưng tôi không thể giúp bạn với câu hỏi này."
+    ) is True
+    assert search_engine._is_academic_rag_refusal(
+        "Tôi không hiểu rõ câu hỏi của bạn. Tuy nhiên, tôi có thể cung cấp thông tin về Tiên tiến."
+    ) is True
+    assert search_engine._is_academic_rag_refusal(
+        "Xin lỗi, tôi không thể cung cấp giá vàng. Tuy nhiên, theo nguồn Khoa Toán - Tin học, "
+        "học phí Chương trình Tăng cường tiếng Anh là 40,5 triệu đồng/năm học."
+    ) is False
+
+    # 6. personal schedule query misrouted to Academic Q&A returns My Schedule guidance without calling LLM
+    llm_calls = 0
+
+    def _fail_if_called(request: httpx.Request) -> httpx.Response:
+        nonlocal llm_calls
+        llm_calls += 1
+        return httpx.Response(500)
+
+    mock_client = httpx.Client(transport=httpx.MockTransport(_fail_if_called))
+    personal_res = search_engine.ask_academic_knowledge_base(
+        "ngày mai tôi học môn gì",
+        db=db_session,
+        user_id=999,
+        directory=tmp_path / "empty_kb",
+        client=mock_client,
+    )
+    assert llm_calls == 0
+    assert personal_res["citations"] == []
+    assert personal_res["redirect_target"] is None
+    assert "My Schedule" in personal_res["answer"]
+
+
+def test_reschedule_title_change_and_patch_proposal(client, db_session):
+    from database import VN_TZ
+    from services import proposals as proposal_svc
+    from services.nlu import NluResult
+
+    u = _register(client, "resched_patch")
+    # add a hard CLASS event on 2026-12-10 09:00-11:00 +07:00
+    cls_res = client.post(
+        "/api/v1/events",
+        headers=u["h"],
+        json={
+            "title": "Operating Systems",
+            "kind": "CLASS",
+            "start_time": "2026-12-10T09:00:00+07:00",
+            "end_time": "2026-12-10T11:00:00+07:00",
+            "is_hard": True,
+        },
+    )
+    assert cls_res.status_code in (200, 201), cls_res.text
+
+    now = datetime(2026, 12, 9, 8, 0, tzinfo=VN_TZ)
+    base_nlu = NluResult(
+        intent="schedule_task",
+        title="play basketball",
+        duration_minutes=90,
+        requested_start="13:00",
+        requested_end="14:30",
+        window_start=datetime(2026, 12, 10, 0, 0, tzinfo=VN_TZ).date(),
+        window_end=datetime(2026, 12, 10, 0, 0, tzinfo=VN_TZ).date(),
+        date_assumed=False,
+    )
+    parent = proposal_svc.create_proposal(
+        db_session, u["id"], base_nlu, "play basketball tomorrow 13:00-14:30", now
+    )
+    assert parent is not None
+    db_session.commit()
+
+    # 1. PATCH editing only title keeps exact start_time and end_time
+    patch_title = client.patch(
+        f"/api/v1/proposals/{parent.id}",
+        headers=u["h"],
+        json={"title": "  play badminton\n"},
+    )
+    assert patch_title.status_code == 200, patch_title.text
+    p_body = patch_title.json()
+    assert p_body["task_title"] == "play badminton"
+    assert p_body["start_time"].startswith("2026-12-10T13:00:00")
+    assert p_body["end_time"].startswith("2026-12-10T14:30:00")
+
+    # 2. PATCH editing time into hard CLASS conflict returns 409
+    patch_clash = client.patch(
+        f"/api/v1/proposals/{parent.id}",
+        headers=u["h"],
+        json={
+            "start_time": "2026-12-10T09:30:00+07:00",
+            "end_time": "2026-12-10T10:30:00+07:00",
+        },
+    )
+    assert patch_clash.status_code == 409
+
+    # 3. PATCH editing time into free slot succeeds and updates duration_minutes
+    patch_ok = client.patch(
+        f"/api/v1/proposals/{parent.id}",
+        headers=u["h"],
+        json={
+            "title": "play badminton singles",
+            "start_time": "2026-12-10T15:00:00+07:00",
+            "end_time": "2026-12-10T17:00:00+07:00",
+        },
+    )
+    assert patch_ok.status_code == 200, patch_ok.text
+    ok_body = patch_ok.json()
+    assert ok_body["task_title"] == "play badminton singles"
+    assert ok_body["duration_minutes"] == 120
+    assert ok_body["start_time"].startswith("2026-12-10T15:00:00")
+
+    # 4. Conversational reschedule changing title only keeps parent start/end time (no slot push-down)
+    child = proposal_svc.create_proposal(
+        db_session,
+        u["id"],
+        NluResult(intent="reschedule", title="play volleyball"),
+        "sorry, I wanna play volleyball",
+        now,
+        parent=parent,
+    )
+    assert child is not None
+    assert child.task.title == "play volleyball"
+    assert child.start_time == parent.start_time
+    assert child.end_time == parent.end_time
+
+

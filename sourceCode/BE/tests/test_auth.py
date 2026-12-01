@@ -360,3 +360,123 @@ def test_security_password_policy_lockout_refresh_logout_and_change_password(
     r_locked = client.post("/api/v1/auth/login", json={"username": uname, "password": new_pw})
     assert r_locked.status_code == 429
     reset_login_rate_limiter()
+
+
+def test_delete_account_hard_deletes_all_user_data_and_revokes_tokens(
+    client: TestClient,
+    db_session: Session,
+    tmp_path,
+    monkeypatch,
+) -> None:
+    """verify S29 Option A: DELETE /me requires password (or confirm=True for OAuth), purges all owned data, and revokes tokens."""
+    from models import (
+        AiErrorLog,
+        AiErrorType,
+        Course,
+        PendingClarification,
+        Proposal,
+        ProposalStatus,
+        Reminder,
+        Task,
+        TaskStatus,
+    )
+    from services import rag
+
+    monkeypatch.setattr(rag, "RAG_DIR", tmp_path)
+
+    # 1. password account with rich child graph (course, task, chained proposals, event, reminder, clarification, ai error, vector index)
+    uname = _unique_username("del_user")
+    pw = "DeleteStrong#2026"
+    reg = client.post(
+        "/api/v1/auth/register",
+        json={"username": uname, "password": pw, "display_name": "Delete Me"},
+    )
+    assert reg.status_code == 201
+    uid = reg.json()["user_id"]
+    access_tok = reg.json()["access_token"]
+    refresh_tok = reg.json()["refresh_token"]
+    headers = {"Authorization": f"Bearer {access_tok}"}
+
+    crs = Course(owner_id=uid, course_code="CSC10004", title="CTDL")
+    db_session.add(crs)
+    db_session.flush()
+    tsk = Task(owner_id=uid, title="Ôn tập", duration_minutes=60, priority=2, status=TaskStatus.SCHEDULED)
+    db_session.add(tsk)
+    db_session.flush()
+    start_utc = datetime(2026, 12, 1, 2, 0)
+    end_utc = datetime(2026, 12, 1, 3, 0)
+    p1 = Proposal(
+        owner_id=uid, task_id=tsk.id, start_time=start_utc, end_time=end_utc,
+        rationale="r1", source_prompt="p1", status=ProposalStatus.RESCHEDULED,
+    )
+    db_session.add(p1)
+    db_session.flush()
+    p2 = Proposal(
+        owner_id=uid, task_id=tsk.id, parent_id=p1.id, start_time=start_utc, end_time=end_utc,
+        rationale="r2", source_prompt="p2", status=ProposalStatus.CONFIRMED,
+    )
+    db_session.add(p2)
+    db_session.flush()
+    ev = Event(
+        owner_id=uid, course_id=crs.id, task_id=tsk.id, proposal_id=p2.id,
+        title="Ôn tập", kind=EventKind.TASK, source=EventSource.AI_CREATED,
+        start_time=start_utc, end_time=end_utc, is_hard=False, priority=2,
+    )
+    db_session.add(ev)
+    db_session.flush()
+    db_session.add_all([
+        Reminder(owner_id=uid, event_id=ev.id, offset_minutes=30),
+        PendingClarification(user_id=uid, context_json={"original_prompt": "test"}),
+        AiErrorLog(user_id=uid, prompt_text="test", error_type=AiErrorType.TIMEOUT),
+    ])
+    db_session.commit()
+
+    idx = rag.VectorIndex(uid)
+    idx.replace_source("personal.txt", ["my personal note"])
+    assert idx.path.is_file()
+
+    # wrong password -> 401 and data preserved
+    bad_del = client.request(
+        "DELETE", "/api/v1/auth/me", headers=headers, json={"current_password": "WrongPassword#1"}
+    )
+    assert bad_del.status_code == 401
+    assert db_session.get(User, uid) is not None
+
+    # right password -> 200 and complete hard delete + token revocation + vector file removal
+    ok_del = client.request(
+        "DELETE", "/api/v1/auth/me", headers=headers, json={"current_password": pw}
+    )
+    assert ok_del.status_code == 200 and ok_del.json()["status"] == "deleted"
+    db_session.expire_all()
+    for model_cls, col in (
+        (User, User.id),
+        (AuthIdentity, AuthIdentity.user_id),
+        (UserPreference, UserPreference.user_id),
+        (Course, Course.owner_id),
+        (Task, Task.owner_id),
+        (Proposal, Proposal.owner_id),
+        (Event, Event.owner_id),
+        (Reminder, Reminder.owner_id),
+        (PendingClarification, PendingClarification.user_id),
+        (AiErrorLog, AiErrorLog.user_id),
+    ):
+        assert db_session.scalar(select(model_cls).where(col == uid)) is None
+
+    assert not idx.path.exists()
+    assert client.get("/api/v1/reminders/audit", headers=headers).status_code == 401
+    assert client.post("/api/v1/auth/refresh", json={"refresh_token": refresh_tok}).status_code == 401
+
+    # 2. OAuth-only user requires explicit confirm=True
+    oauth_user = User(display_name="OAuth User")
+    db_session.add(oauth_user)
+    db_session.flush()
+    db_session.add_all([
+        AuthIdentity(user_id=oauth_user.id, provider=AuthProvider.GOOGLE, provider_user_id=f"sub_{uuid.uuid4().hex[:8]}"),
+        UserPreference(user_id=oauth_user.id),
+    ])
+    db_session.commit()
+    oauth_hdr = {"Authorization": f"Bearer {create_access_token(oauth_user.id)}"}
+    assert client.request("DELETE", "/api/v1/auth/me", headers=oauth_hdr, json={"confirm": False}).status_code == 400
+    assert client.request("DELETE", "/api/v1/auth/me", headers=oauth_hdr, json={"confirm": True}).status_code == 200
+    db_session.expire_all()
+    assert db_session.get(User, oauth_user.id) is None

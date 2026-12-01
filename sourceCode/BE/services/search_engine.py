@@ -679,10 +679,16 @@ def verify_and_format_search_results(
 ACADEMIC_KB_OWNER_ID = 0  # shared namespace id for university handbook & syllabus docs
 DEFAULT_PUBLIC_KB_URL = "https://hcmus.edu.vn/"
 ACADEMIC_RAG_SYSTEM_PROMPT = (
-    "You are a university academic advisor assistant. "
+    "You are an academic advisor assistant for VNUHCM - University of Science "
+    "(Trường Đại học Khoa học Tự nhiên, ĐHQG-HCM / HCMUS). "
     "Answer the student's question concisely in Vietnamese using ONLY the provided academic context. "
-    "If the context does not contain enough facts to answer, state clearly that the handbook/documents "
-    "do not mention it. Never invent regulations, room numbers, or deadlines."
+    "Note that Vietnamese queries may omit diacritics (for example 'tran hoang quan' matches 'Trần Hoàng Quân'); "
+    "if the context contains a matching lecturer, course, or department record (even brief, such as only name, academic title, and faculty), "
+    "state all available facts from that record rather than refusing. "
+    "Whenever citing numeric figures (such as tuition fees, credits, quotas, or training duration), explicitly state the exact faculty or program "
+    "named in the source and NEVER generalize a faculty-specific figure to the entire university. "
+    "Only if no record or chunk in the context answers the question, state clearly that HCMUS documents "
+    "do not mention it, and NEVER invent regulations, room numbers, deadlines, or mention any other university (such as FPT University or VNU Hanoi)."
 )
 ENGLISH_QUERY_VN_OUTPUT_NOTE = (
     "[Note: We understood your English question. Because the official university regulations "
@@ -695,7 +701,14 @@ _RAG_REFUSAL_PATTERNS = (
     "khong de cap",
     "khong co thong tin",
     "khong du thong tin",
-    "khong tim thay thong tin",
+    "khong tim thay",
+    "khong the tim thay",
+    "khong co du lieu",
+    "khong cung cap thong tin",
+    "khong the cung cap",
+    "khong the giup",
+    "khong hieu ro",
+    "khong lien quan den ngu canh",
     "khong nam trong",
     "ngoai pham vi",
     "tai lieu khong",
@@ -708,15 +721,40 @@ _RAG_REFUSAL_PATTERNS = (
     "not enough information",
     "not contain enough",
     "cannot answer",
+    "cannot find",
+    "could not find",
+)
+
+_PARTIAL_PIVOT_RE = re.compile(r"\b(?:tuy nhien|ngoai ra)\b")
+_NON_ANSWER_FILLER_PHRASES = (
+    "co the giup ban",
+    "ban muon hoi",
+    "vui long cung cap",
+    "hay thu",
+    "ban co the hoi",
 )
 
 
 def _is_academic_rag_refusal(answer: str) -> bool:
-    """detect out-of-scope refusal answers so unrelated retrieved citations can be suppressed."""
+    """detect full-refusal answers while preserving valid citations on substantiated partial answers."""
     folded = rag.fold(answer or "")
-    if any(pat in folded for pat in _RAG_REFUSAL_PATTERNS):
+    if "khong hieu ro" in folded:
         return True
-    return bool(re.search(r"ngu\s+canh[^\n.]{0,60}khong\s+(?:de\s+cap|co\s+thong\s+tin|du)", folded))
+    has_refusal = any(pat in folded for pat in _RAG_REFUSAL_PATTERNS) or bool(
+        re.search(r"ngu\s+canh[^\n.]{0,60}khong\s+(?:de\s+cap|co\s+thong\s+tin|du)", folded)
+    )
+    if not has_refusal:
+        return False
+    pivot_match = _PARTIAL_PIVOT_RE.search(folded)
+    if pivot_match:
+        tail = folded[pivot_match.end():].lstrip(" ,.:;-")
+        if (
+            len(tail) >= 40
+            and not any(pat in tail for pat in _RAG_REFUSAL_PATTERNS)
+            and not any(filler in tail for filler in _NON_ANSWER_FILLER_PHRASES)
+        ):
+            return False
+    return True
 
 
 def _get_academic_kb_dir(directory: Path | None = None) -> Path:
@@ -754,6 +792,17 @@ _KB_ABBREVIATIONS: dict[str, str] = {
     "ktpm": "kỹ thuật phần mềm",
     "tgmt": "thị giác máy tính",
     "khtn": "khoa học tự nhiên",
+    "dkhp": "đăng ký học phần",
+    "ctda": "chương trình đề án tăng cường tiếng anh chất lượng cao",
+    "tcta": "tăng cường tiếng anh",
+    "clc": "chất lượng cao",
+    "kltn": "khóa luận tốt nghiệp",
+    "drl": "điểm rèn luyện",
+    "ctdt": "chương trình đào tạo",
+    "dtbhk": "điểm trung bình học kỳ",
+    "dtb": "điểm trung bình",
+    "pdt": "phòng đào tạo",
+    "ctsv": "công tác sinh viên",
     "graduation": "tốt nghiệp",
     "requirements": "điều kiện chuẩn đầu ra",
     "requirement": "điều kiện yêu cầu",
@@ -808,7 +857,7 @@ _VN_UNACCENTED_ACADEMIC_TOKENS = {
     "sinh", "vien", "giang", "thay", "quy", "che", "dinh", "tuyen", "xet", "tinh",
     "dong", "rut", "huy", "canh", "buoc", "thoi", "chuong", "trinh", "dao", "tao",
     "cuong", "chuyen", "thong", "nang", "chat", "luong", "dieu", "kien", "phu", "luc",
-    "ctdt", "dtbhk", "dtb", "ctsv", "pdt",
+    "ctdt", "dtbhk", "dtb", "ctsv", "pdt", "ctda", "dkhp", "tcta", "clc", "kltn", "drl",
     "mang", "tinh", "ren", "luyen", "phong", "vat", "lich", "thu", "tuc", "giai",
     "thuat", "lieu", "tri", "tue", "nhan", "phan", "mem", "cung", "lop", "nhom",
     "hinh", "thuc", "nop", "phuc", "khao", "luu", "sung", "khieu", "nai", "ket",
@@ -851,13 +900,67 @@ _EN_ACADEMIC_CUES = {
 }
 
 
+_SPLIT_COURSE_CODE_RE = re.compile(r"\b([a-zA-Z]{3})\s+(\d{5})\b")
+_LECTURER_ROLE_CUES = (
+    "pho truong bo mon",
+    "truong bo mon",
+    "pho bo mon",
+    "truong khoa",
+    "pho khoa",
+)
+_NON_DIRECT_ENTITY_CUES_RE = re.compile(
+    r"\b(?:khong\s+co|khong\s+thuoc|truong\s+bo\s+mon|pho\s+bo\s+mon|"
+    r"pho\s+truong\s+bo\s+mon|truong\s+khoa|pho\s+khoa|giang\s+vien\s+nao|"
+    r"ai\s+day|ai\s+la\s+truong|nghien\s+cuu|dieu\s+kien|quy\s+dinh|quy\s+che|"
+    r"thuc\s+tap|hoc\s+phi|hoc\s+bong|canh\s+cao|buoc\s+thoi|chuan\s+dau\s+ra|"
+    r"lien\s+thong|tot\s+nghiep|dang\s+ky|so\s+sanh)\b"
+)
+_PERSONAL_ACADEMIC_BLOCKER_RE = re.compile(
+    r"\b(?:quy\s+che|quy\s+dinh|hoc\s+phi|hoc\s+bong|giang\s+vien|tin\s+chi|"
+    r"khoa|nganh|chuong\s+trinh|tot\s+nghiep|dang\s+ky\s+hoc\s+phan|dkhp|"
+    r"tien\s+quyet|bo\s+mon|ctda|tcta|kltn|drl|sinh\s+vien|thuc\s+tap|"
+    r"canh\s+cao|buoc\s+thoi|lien\s+thong|xet\s+tuyen|nhap\s+hoc)\b"
+)
+_PERSONAL_PRONOUN_SCHEDULE_RE = re.compile(
+    r"\b(?:toi|minh|em|my|i)\b[^\n.]{0,40}\b(?:hoc\s+mon\s+gi|co\s+lich|"
+    r"lich\s+hoc|lich\s+thi|ranh|ban\s+gi|deadline|schedule|classes|exams|free)\b"
+)
+_PERSONAL_DATE_SCHEDULE_RE = re.compile(
+    r"\b(?:hom\s+nay|ngay\s+mai|tuan\s+nay|tuan\s+sau|thu\s+[2-7]|chu\s+nhat|"
+    r"today|tomorrow|next\s+week)\b[^\n.]{0,40}\b(?:hoc\s+mon\s+gi|co\s+lich\s+gi|"
+    r"thi\s+mon\s+gi|ranh\s+may\s+gio|ranh\s+khong|co\s+tiet\s+nao|classes|exams)\b"
+)
+
+
 def _expand_kb_abbreviations(text: str) -> str:
-    """expand academic faculty/program shorthand before structured or vector retrieval."""
-    expanded = _expand_course_abbreviations(text)
+    """normalize split course codes and expand academic faculty/program shorthand."""
+    joined_codes = _SPLIT_COURSE_CODE_RE.sub(lambda m: f"{m.group(1).upper()}{m.group(2)}", text)
+    expanded = _expand_course_abbreviations(joined_codes)
     for short_key in sorted(_KB_ABBREVIATIONS, key=len, reverse=True):
         pattern = re.compile(rf"(?<![\w]){re.escape(short_key)}(?![\w])", re.IGNORECASE)
         expanded = pattern.sub(_KB_ABBREVIATIONS[short_key], expanded)
     return expanded
+
+
+def _contains_whole_phrase(haystack: str, phrase: str) -> bool:
+    """check whether folded phrase occurs on word boundaries (prevents glued-word false matches)."""
+    cleaned = re.sub(r"\s+", " ", phrase.strip())
+    if not cleaned:
+        return False
+    return re.search(rf"(?<!\w){re.escape(cleaned)}(?!\w)", haystack) is not None
+
+
+def _is_direct_entity_lookup(q_fold: str, q_tokens: list[str]) -> bool:
+    """return True only for short direct entity queries (name or course code), excluding rule/role queries."""
+    return 1 <= len(q_tokens) <= 5 and _NON_DIRECT_ENTITY_CUES_RE.search(q_fold) is None
+
+
+def _is_personal_schedule_query(raw_text: str) -> bool:
+    """detect personal timetable questions accidentally entered in Academic Q&A instead of My Schedule."""
+    folded = rag.fold(raw_text or "")
+    if not folded or _PERSONAL_ACADEMIC_BLOCKER_RE.search(folded):
+        return False
+    return bool(_PERSONAL_PRONOUN_SCHEDULE_RE.search(folded) or _PERSONAL_DATE_SCHEDULE_RE.search(folded))
 
 
 def _pack_rag_context(hits: list[rag.Hit], max_chars: int = MAX_RAG_CONTEXT_CHARS) -> str:
@@ -878,6 +981,11 @@ def _pack_rag_context(hits: list[rag.Hit], max_chars: int = MAX_RAG_CONTEXT_CHAR
     return "\n\n".join(parts)
 
 
+def _token_set(folded_text: str) -> set[str]:
+    """extract folded whole-word tokens for exact-word matching without substring false positives."""
+    return set(re.findall(r"\w+", folded_text))
+
+
 def _retrieve_structured_kb_hits(
     db: Session | None,
     normalized_query: str,
@@ -886,7 +994,7 @@ def _retrieve_structured_kb_hits(
     """
     input: db (Session | None), normalized_query (str), and top_k (int).
     core logic: query structured kb_* tables (faculties, lecturers, departments, programs, courses, achievements)
-                using folded token matching and format matching rows as rag.Hit records.
+                using folded whole-token matching and format matching rows as rag.Hit records.
     output: list[rag.Hit] sorted by relevance score; safely returns [] if kb_* tables are absent.
     typical flow: fold query -> match KbFaculty/KbLecturer/KbDepartment/KbProgram/KbCourse -> return top-k hits.
     """
@@ -899,6 +1007,7 @@ def _retrieve_structured_kb_hits(
     ]
     if not q_tokens:
         return []
+    q_phrase = " ".join(q_tokens)
 
     hits: list[rag.Hit] = []
     try:
@@ -911,9 +1020,10 @@ def _retrieve_structured_kb_hits(
             cand = rag.fold(
                 f"khoa {faculty.name} {faculty.name_folded} {faculty.short_name or ''} {faculty.site_id} {faculty.description or ''}"
             )
-            matched = sum(1 for tok in q_tokens if tok in cand)
+            cand_tokens = _token_set(cand)
+            matched = sum(1 for tok in q_tokens if tok in cand_tokens)
             exact_fac = bool(
-                (faculty.name_folded and faculty.name_folded in q_fold)
+                (faculty.name_folded and _contains_whole_phrase(q_fold, faculty.name_folded))
                 or (faculty.short_name and rag.fold(faculty.short_name) in q_tokens)
                 or (faculty.site_id and rag.fold(faculty.site_id) in q_tokens)
             )
@@ -949,15 +1059,51 @@ def _retrieve_structured_kb_hits(
         for lec in lecturers:
             dept = departments.get(lec.department_id) if lec.department_id else None
             fac = faculties.get(lec.faculty_id)
+            name_fold = rag.fold(lec.name_folded or lec.full_name or "").strip()
+            name_tokens = _token_set(name_fold)
             candidate_fold = rag.fold(
                 f"{lec.full_name} {lec.name_folded} {lec.academic_title or ''} "
                 f"{lec.position or ''} {dept.name if dept else ''} "
                 f"{fac.name if fac else ''} {fac.short_name if fac and fac.short_name else ''} {lec.bio or ''}"
             )
-            matched = sum(1 for tok in q_tokens if tok in candidate_fold)
-            if matched == 0 and q_fold not in candidate_fold:
+            cand_tokens = _token_set(candidate_fold)
+            matched = sum(1 for tok in q_tokens if tok in cand_tokens)
+            full_name_in_query = bool(name_fold and _contains_whole_phrase(q_fold, name_fold))
+            partial_name_phrase = bool(
+                len(q_tokens) >= 2 and q_phrase and _contains_whole_phrase(name_fold, q_phrase)
+            )
+            all_tokens_in_name = bool(q_tokens and all(tok in name_tokens for tok in q_tokens))
+            role_text = rag.fold(f"{lec.position or ''} {lec.bio or ''}")
+            dept_fold = rag.fold(dept.name_folded or dept.name or "") if dept is not None else ""
+            fac_fold = rag.fold(fac.name_folded or fac.name or "") if fac is not None else ""
+            role_unit_match = bool(
+                any(
+                    _contains_whole_phrase(q_fold, cue) and _contains_whole_phrase(role_text, cue)
+                    for cue in _LECTURER_ROLE_CUES
+                )
+                and (
+                    (dept_fold and _contains_whole_phrase(q_fold, dept_fold))
+                    or (fac_fold and _contains_whole_phrase(q_fold, fac_fold))
+                    or (
+                        fac is not None
+                        and fac.short_name
+                        and _contains_whole_phrase(q_fold, rag.fold(fac.short_name))
+                    )
+                )
+            )
+            if matched == 0 and not full_name_in_query and not partial_name_phrase and not role_unit_match:
                 continue
-            score = 0.95 if lec.name_folded and lec.name_folded in q_fold else 0.85 * (matched / len(q_tokens))
+            if full_name_in_query:
+                score = 0.98
+            elif role_unit_match:
+                score = 0.96
+            elif partial_name_phrase:
+                score = 0.93
+            elif all_tokens_in_name:
+                score = 0.90
+            else:
+                name_hits = sum(1 for tok in q_tokens if tok in name_tokens)
+                score = min(0.85, 0.80 * (matched / len(q_tokens)) + (0.05 if name_hits > 0 else 0.0))
             if score < 0.35:
                 continue
             title_prefix = f"{lec.academic_title} " if lec.academic_title else ""
@@ -987,8 +1133,9 @@ def _retrieve_structured_kb_hits(
             fac = faculties.get(dept.faculty_id)
             fac_ctx = f"khoa {fac.name} {fac.name_folded} {fac.short_name or ''} {fac.site_id}" if fac else ""
             cand = rag.fold(f"bộ môn {dept.name} {dept.name_folded} {dept.description or ''} {fac_ctx}")
-            matched = sum(1 for tok in q_tokens if tok in cand)
-            exact_dept = bool(dept.name_folded and dept.name_folded in q_fold)
+            cand_tokens = _token_set(cand)
+            matched = sum(1 for tok in q_tokens if tok in cand_tokens)
+            exact_dept = bool(dept.name_folded and _contains_whole_phrase(q_fold, dept.name_folded))
             if matched == 0 and not exact_dept:
                 continue
             score = 0.95 if exact_dept else 0.82 * (matched / len(q_tokens))
@@ -1008,8 +1155,9 @@ def _retrieve_structured_kb_hits(
             fac = faculties.get(prog.faculty_id)
             fac_ctx = f"khoa {fac.name} {fac.name_folded} {fac.short_name or ''} {fac.site_id}" if fac else ""
             cand = rag.fold(f"chương trình đào tạo {prog.name} {prog.name_folded} {prog.level or ''} {prog.description or ''} {fac_ctx}")
-            matched = sum(1 for tok in q_tokens if tok in cand)
-            exact_prog = bool(prog.name_folded and prog.name_folded in q_fold)
+            cand_tokens = _token_set(cand)
+            matched = sum(1 for tok in q_tokens if tok in cand_tokens)
+            exact_prog = bool(prog.name_folded and _contains_whole_phrase(q_fold, prog.name_folded))
             if matched == 0 and not exact_prog:
                 continue
             score = 0.95 if exact_prog else 0.82 * (matched / len(q_tokens))
@@ -1031,9 +1179,13 @@ def _retrieve_structured_kb_hits(
             fac = faculties.get(crs.faculty_id)
             fac_ctx = f"khoa {fac.name} {fac.name_folded} {fac.short_name or ''} {fac.site_id}" if fac else ""
             cand = rag.fold(f"{crs.course_code or ''} {crs.name} {crs.name_folded} {crs.description or ''} {fac_ctx}")
-            matched = sum(1 for tok in q_tokens if tok in cand)
+            cand_tokens = _token_set(cand)
+            matched = sum(1 for tok in q_tokens if tok in cand_tokens)
             code_fold = rag.fold(crs.course_code) if crs.course_code else ""
-            exact_course = bool((crs.name_folded and crs.name_folded in q_fold) or (code_fold and code_fold in q_tokens))
+            exact_course = bool(
+                (crs.name_folded and _contains_whole_phrase(q_fold, crs.name_folded))
+                or (code_fold and code_fold in q_tokens)
+            )
             if matched == 0 and not exact_course:
                 continue
             score = 0.95 if exact_course else 0.85 * (matched / len(q_tokens))
@@ -1221,6 +1373,20 @@ def ask_academic_knowledge_base(
             "redirect_target": "chat_home",
             "redirect_button_label": "AI Assistant",
         }
+    if _is_personal_schedule_query(clean_query):
+        return {
+            "query": raw_query,
+            "normalized_query": normalized_query,
+            "answer": (
+                "Câu hỏi này thuộc về lịch trình cá nhân của bạn. "
+                "Chế độ 'Academic Q&A' chỉ tra cứu thông tin học vụ của trường; "
+                "vui lòng chuyển sang chế độ 'My Schedule' ở thanh trên để xem lịch học, lịch thi hoặc khung giờ rảnh của bạn."
+            ),
+            "citations": [],
+            "fallback_mode": False,
+            "redirect_target": None,
+            "redirect_button_label": None,
+        }
 
     is_english_query = _is_english_academic_query(clean_query, normalized_plain)
 
@@ -1245,6 +1411,23 @@ def ask_academic_knowledge_base(
     kb_dir = _get_academic_kb_dir(directory)
     structured_hits = _retrieve_structured_kb_hits(db, kb_query, top_k=top_k)
     vector_hits = rag.retrieve(ACADEMIC_KB_OWNER_ID, vector_query, k=top_k, directory=kb_dir)
+    kb_q_fold = rag.fold(kb_query).strip()
+    sig_tokens = [
+        tok for tok in re.findall(r"\w+", kb_q_fold)
+        if len(tok) >= 2 and tok not in _KB_QUERY_STOPWORDS
+    ]
+    direct_entity_hits = [
+        h for h in structured_hits
+        if h.score >= 0.90 and h.text.startswith(("Giảng viên:", "Học phần:"))
+    ]
+    is_direct_lookup = bool(direct_entity_hits) and _is_direct_entity_lookup(kb_q_fold, sig_tokens)
+    if is_direct_lookup:
+        # prune unrelated partial matches and noisy low-overlap chunks only for short direct entity lookups
+        structured_hits = direct_entity_hits
+        vector_hits = [
+            v_hit for v_hit in vector_hits
+            if v_hit.score >= 0.70 or all(tok in _token_set(rag.fold(v_hit.text)) for tok in sig_tokens)
+        ]
     # interleave best structured rows and vector chunks so high sql scores never starve vector docs
     interleaved: list[rag.Hit] = []
     for s_hit, v_hit in zip_longest(structured_hits, vector_hits):
@@ -1333,6 +1516,17 @@ def ask_academic_knowledge_base(
                 source="llm",
             )
             is_refusal = _is_academic_rag_refusal(raw_output)
+            if is_refusal and is_direct_lookup:
+                # guard against false llm refusal on brief verified direct-entity records
+                grounded = direct_entity_hits[:top_k]
+                raw_output = "Thông tin tìm thấy trong cơ sở dữ liệu học vụ:\n" + "\n".join(
+                    f"- {h.text}" for h in grounded
+                )
+                citations = [
+                    {"source": h.source, "text": h.text, "score": round(h.score, 4)}
+                    for h in grounded
+                ]
+                is_refusal = False
             final_answer = (
                 f"{ENGLISH_QUERY_VN_OUTPUT_NOTE}\n\n{raw_output}"
                 if is_english_query
