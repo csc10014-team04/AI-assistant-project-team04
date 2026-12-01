@@ -24,12 +24,14 @@ from kivymd.uix.screen import MDScreen
 from kivymd.uix.boxlayout import MDBoxLayout
 from kivymd.uix.label import MDLabel
 from kivymd.uix.button import MDIconButton, MDButton, MDButtonText
+from kivymd.uix.textfield import MDTextField, MDTextFieldHintText
 
 # Import module API Client kết nối với máy chủ
 from api_client import api
 from fallback import clip_slot_to_window, is_timeout, parse_request, slice_slots_to_duration
 from notifier import VN_TZ, reminder_scheduler
 from event_store import store
+from event_modals import ClickableTextField, DatePickerModal, Time30mPickerModal
 
 # Import SideBarMenu để tích hợp tính năng menu trượt từ cạnh trái
 from side_bar_menu import SideBarMenu
@@ -584,102 +586,254 @@ class ProposalCard(MDBoxLayout):
         self._open_reschedule_modal()
 
     def _open_reschedule_modal(self):
+        now_vn = datetime.now(VN_TZ)
+        today_vn = now_vn.date()
+        # round current time up to next 15-minute slot for today's lower bound
+        rem = now_vn.minute % 15
+        rounded_now = (now_vn + timedelta(minutes=(15 - rem) if rem else 0)).replace(second=0, microsecond=0)
+        today_min_hhmm = rounded_now.strftime("%H:%M") if rounded_now.date() == today_vn else "23:45"
+
         try:
             st = datetime.fromisoformat(self.proposal["start_time"])
             et = datetime.fromisoformat(self.proposal["end_time"])
-            date_val, start_val, end_val = st.strftime("%Y-%m-%d"), st.strftime("%H:%M"), et.strftime("%H:%M")
+            orig_date = st.strftime("%Y-%m-%d")
+            orig_start = st.strftime("%H:%M")
+            orig_end = et.strftime("%H:%M")
+            orig_dur_mins = max(15, int((et - st).total_seconds() // 60))
         except Exception:
-            date_val, start_val, end_val = "", "", ""
-        title_val = self.proposal.get("task_title", self.proposal.get("title", ""))
+            orig_date = today_vn.isoformat()
+            orig_start = today_min_hhmm if today_min_hhmm < "22:30" else "09:00"
+            orig_end = "23:45"
+            orig_dur_mins = 60
+        orig_title = str(self.proposal.get("task_title", self.proposal.get("title", "")))
 
-        modal = ModalView(size_hint=(0.9, None), height=dp(360), auto_dismiss=True)
-        box = MDBoxLayout(orientation="vertical", padding=dp(16), spacing=dp(8), md_bg_color=WHITE_COLOR)
-        box.add_widget(MDLabel(text="Edit proposal or ask AI", bold=True, font_style="Title", role="medium", adaptive_height=True))
+        modal = ModalView(size_hint=(0.9, None), height=dp(500), auto_dismiss=False, background_color=[0, 0, 0, 0.55])
+        box = MDBoxLayout(
+            orientation="vertical",
+            padding=dp(16),
+            spacing=dp(8),
+            md_bg_color=[1, 1, 1, 1],
+            radius=[dp(12)],
+        )
+        box.add_widget(MDLabel(
+            text="Edit Proposal",
+            bold=True,
+            font_style="Title",
+            role="medium",
+            halign="center",
+            adaptive_height=True,
+        ))
 
-        txt_title = TextInput(text=str(title_val), hint_text="Title", multiline=False, size_hint_y=None, height=dp(36))
-        txt_date = TextInput(text=date_val, hint_text="Date YYYY-MM-DD", multiline=False, size_hint_y=None, height=dp(36))
-        time_row = MDBoxLayout(orientation="horizontal", spacing=dp(8), size_hint_y=None, height=dp(36))
-        txt_start = TextInput(text=start_val, hint_text="Start HH:MM", multiline=False)
-        txt_end = TextInput(text=end_val, hint_text="End HH:MM", multiline=False)
-        time_row.add_widget(txt_start)
-        time_row.add_widget(txt_end)
+        box.add_widget(MDLabel(text="Title", font_style="Label", role="medium", bold=True, adaptive_height=True))
+        tf_title = MDTextField(
+            MDTextFieldHintText(text="Activity title"),
+            text=orig_title,
+            mode="outlined",
+        )
+        box.add_widget(tf_title)
 
-        err_lbl = MDLabel(text="", theme_text_color="Custom", text_color=(0.75, 0.15, 0.15, 1), adaptive_height=True)
-        box.add_widget(txt_title)
-        box.add_widget(txt_date)
+        box.add_widget(MDLabel(text="Date", font_style="Label", role="medium", bold=True, adaptive_height=True))
+        tf_date = ClickableTextField(
+            MDTextFieldHintText(text="Tap to choose date"),
+            text=orig_date if orig_date >= today_vn.isoformat() else today_vn.isoformat(),
+            mode="outlined",
+        )
+        box.add_widget(tf_date)
+
+        lbl_row = MDBoxLayout(orientation="horizontal", spacing=dp(8), adaptive_height=True)
+        lbl_row.add_widget(MDLabel(text="Start Time", font_style="Label", role="medium", bold=True, adaptive_height=True))
+        lbl_row.add_widget(MDLabel(text="End Time", font_style="Label", role="medium", bold=True, adaptive_height=True))
+        box.add_widget(lbl_row)
+
+        time_row = MDBoxLayout(orientation="horizontal", spacing=dp(8), adaptive_height=True)
+        tf_start = ClickableTextField(
+            MDTextFieldHintText(text="Tap to choose start"),
+            text=orig_start,
+            mode="outlined",
+        )
+        tf_end = ClickableTextField(
+            MDTextFieldHintText(text="Tap to choose end"),
+            text=orig_end,
+            mode="outlined",
+        )
+        time_row.add_widget(tf_start)
+        time_row.add_widget(tf_end)
         box.add_widget(time_row)
+
+        err_lbl = MDLabel(text="", theme_text_color="Error", font_style="Label", role="medium", adaptive_height=True)
         box.add_widget(err_lbl)
 
-        btn_save = MDButton(
-            MDButtonText(text="Save Changes", theme_text_color="Custom", text_color=WHITE_COLOR, font_style="Label", role="small"),
-            style="filled", theme_bg_color="Custom", md_bg_color=BLUE_COLOR, size_hint_x=1,
-        )
-        btn_ai = MDButton(
-            MDButtonText(text="Ask AI for another slot", theme_text_color="Custom", text_color=WHITE_COLOR, font_style="Label", role="small"),
-            style="filled", theme_bg_color="Custom", md_bg_color=[0.14, 0.32, 0.58, 1], size_hint_x=1,
+        primary_txt = MDButtonText(text="Save Changes", theme_text_color="Custom", text_color=WHITE_COLOR)
+        btn_primary = MDButton(
+            primary_txt,
+            style="filled",
+            theme_bg_color="Custom",
+            md_bg_color=BLUE_COLOR,
+            size_hint_x=1,
         )
         btn_cancel = MDButton(
-            MDButtonText(text="Cancel", theme_text_color="Custom", text_color=BLUE_COLOR, font_style="Label", role="small"),
-            style="outlined", size_hint_x=1,
+            MDButtonText(text="Cancel", theme_text_color="Custom", text_color=BLUE_COLOR),
+            style="outlined",
+            size_hint_x=1,
+        )
+        btn_ask_ai = MDButton(
+            MDButtonText(text="Prefer describing in chat? Ask AI instead", theme_text_color="Custom", text_color=BLUE_COLOR, font_style="Label", role="small"),
+            style="text",
+            pos_hint={"center_x": 0.5},
         )
 
-        def _on_save(*_):
-            clean_title = txt_title.text.strip()
+        def _time_changed():
+            return (tf_date.text.strip(), tf_start.text.strip(), tf_end.text.strip()) != (orig_date, orig_start, orig_end)
+
+        def _sync_primary_btn(*_):
+            primary_txt.text = "Request Proposal" if _time_changed() else "Save Changes"
+
+        def _ensure_end_after_start(new_start_str):
+            if tf_end.text.strip() <= new_start_str:
+                try:
+                    sh, sm = map(int, new_start_str.split(":"))
+                    cand_end = datetime.combine(today_vn, datetime.min.time().replace(hour=sh, minute=sm)) + timedelta(minutes=orig_dur_mins)
+                    max_end = datetime.combine(today_vn, datetime.min.time().replace(hour=23, minute=45))
+                    tf_end.text = min(cand_end, max_end).strftime("%H:%M")
+                except Exception:
+                    tf_end.text = "23:45"
+
+        def _open_date_picker():
+            err_lbl.text = ""
+            def _picked(iso_day):
+                tf_date.text = iso_day
+                if iso_day == today_vn.isoformat() and tf_start.text.strip() < today_min_hhmm:
+                    tf_start.text = today_min_hhmm
+                    _ensure_end_after_start(tf_start.text)
+                _sync_primary_btn()
+
+            DatePickerModal(
+                title="Select Date",
+                current_date=tf_date.text.strip(),
+                min_date=today_vn,
+                on_select=_picked,
+            ).open()
+
+        def _open_start_picker():
+            err_lbl.text = ""
+            min_t = today_min_hhmm if tf_date.text.strip() == today_vn.isoformat() else None
+
+            def _picked(t_str):
+                tf_start.text = t_str
+                _ensure_end_after_start(t_str)
+                _sync_primary_btn()
+
+            Time30mPickerModal(
+                title="Select Start Time",
+                current_time=tf_start.text.strip(),
+                min_time=min_t,
+                min_exclusive=False,
+                on_select=_picked,
+            ).open()
+
+        def _open_end_picker():
+            err_lbl.text = ""
+            def _picked(t_str):
+                tf_end.text = t_str
+                _sync_primary_btn()
+
+            Time30mPickerModal(
+                title="Select End Time",
+                current_time=tf_end.text.strip(),
+                min_time=tf_start.text.strip(),
+                min_exclusive=True,
+                on_select=_picked,
+            ).open()
+
+        tf_date.on_click = _open_date_picker
+        tf_start.on_click = _open_start_picker
+        tf_end.on_click = _open_end_picker
+
+        def _handle_primary(*_):
+            clean_title = tf_title.text.strip()
             if not clean_title:
                 err_lbl.text = "Title cannot be empty."
                 return
-            try:
-                day = datetime.strptime(txt_date.text.strip(), "%Y-%m-%d").date()
-                sh, sm = map(int, txt_start.text.strip().split(":"))
-                eh, em = map(int, txt_end.text.strip().split(":"))
-                start_dt = datetime.combine(day, datetime.min.time().replace(hour=sh, minute=sm), tzinfo=VN_TZ)
-                end_dt = datetime.combine(day, datetime.min.time().replace(hour=eh, minute=em), tzinfo=VN_TZ)
-            except Exception:
-                err_lbl.text = "Invalid date (YYYY-MM-DD) or time (HH:MM)."
-                return
-            if end_dt <= start_dt:
-                err_lbl.text = "End time must be after start time."
-                return
-            btn_save.disabled = True
+            btn_primary.disabled = True
             err_lbl.text = ""
             pid = self.proposal.get("id")
 
-            def _ok(req, res):
-                btn_save.disabled = False
-                self.refresh_from_proposal(res)
-                self.show_status("Proposal updated.")
-                modal.dismiss()
-
             def _fail(req, res):
-                btn_save.disabled = False
-                detail = res.get("detail") if isinstance(res, dict) else None
+                btn_primary.disabled = False
+                code = getattr(req, "resp_status", None)
+                detail = (res.get("detail") if isinstance(res, dict) else "") or ""
+                if code == 404 or (code == 409 and detail.lower().startswith("proposal is already")):
+                    modal.dismiss()
+                    self.disable_card(self._failure_text(res))
+                    return
                 err_lbl.text = str(detail or "Could not update proposal.")
 
             def _err(req, err):
-                btn_save.disabled = False
+                btn_primary.disabled = False
                 err_lbl.text = "Server connection error."
 
-            api.update_proposal(
+            if not _time_changed():
+                def _ok_title(req, res):
+                    btn_primary.disabled = False
+                    self.refresh_from_proposal(res)
+                    self.show_status("Title updated.")
+                    modal.dismiss()
+
+                api.update_proposal(
+                    pid,
+                    {"title": clean_title},
+                    on_success=_ok_title,
+                    on_failure=_fail,
+                    on_error=_err,
+                )
+                return
+
+            try:
+                day = datetime.strptime(tf_date.text.strip(), "%Y-%m-%d").date()
+                sh, sm = map(int, tf_start.text.strip().split(":"))
+                eh, em = map(int, tf_end.text.strip().split(":"))
+                start_dt = datetime.combine(day, datetime.min.time().replace(hour=sh, minute=sm), tzinfo=VN_TZ)
+                end_dt = datetime.combine(day, datetime.min.time().replace(hour=eh, minute=em), tzinfo=VN_TZ)
+            except Exception:
+                btn_primary.disabled = False
+                err_lbl.text = "Please choose valid date and time slots."
+                return
+            if end_dt <= start_dt:
+                btn_primary.disabled = False
+                err_lbl.text = "End time must be after start time."
+                return
+
+            def _ok_slot(req, res):
+                btn_primary.disabled = False
+                self.disable_card("Rescheduled")
+                self.chat_screen.append_proposal_card(
+                    res,
+                    message="Here is your requested time slot. Please confirm or adjust it.",
+                )
+                modal.dismiss()
+
+            api.request_proposal_slot(
                 pid,
                 {"title": clean_title, "start_time": start_dt.isoformat(), "end_time": end_dt.isoformat()},
-                on_success=_ok,
+                on_success=_ok_slot,
                 on_failure=_fail,
                 on_error=_err,
             )
 
-        def _on_ai(*_):
+        def _on_ask_ai(*_):
             modal.dismiss()
             self.chat_screen.trigger_reschedule_mode(self)
 
-        btn_save.bind(on_release=_on_save)
-        btn_ai.bind(on_release=_on_ai)
+        _sync_primary_btn()
+        btn_primary.bind(on_release=_handle_primary)
         btn_cancel.bind(on_release=lambda *_: modal.dismiss())
+        btn_ask_ai.bind(on_release=_on_ask_ai)
 
-        row_actions = MDBoxLayout(orientation="horizontal", spacing=dp(6), adaptive_height=True)
-        row_actions.add_widget(btn_save)
-        row_actions.add_widget(btn_ai)
+        row_actions = MDBoxLayout(orientation="horizontal", spacing=dp(10), size_hint_y=None, height=dp(44))
+        row_actions.add_widget(btn_primary)
         row_actions.add_widget(btn_cancel)
         box.add_widget(row_actions)
+        box.add_widget(btn_ask_ai)
         modal.add_widget(box)
         modal.open()
 
@@ -1059,6 +1213,22 @@ class ChatAssistantScreen(MDScreen):
         ).open()
         Clock.schedule_once(self.scroll_to_bottom, 0.2)
 
+    def _disable_active_cards(self, status_msg):
+        for card in self.active_cards[:]:
+            card.disable_card(status_msg)
+
+    def append_proposal_card(self, proposal, message=None):
+        """render a new proposal card in chat and persist it to the current thread."""
+        self.append_ai_message(message or "I propose this time slot:")
+        msg_entry = {"type": "proposal", "proposal": dict(proposal), "disabled": False, "status": ""}
+        new_card = ProposalCard(proposal_data=proposal, chat_screen=self)
+        new_card._session_msg = msg_entry
+        self.current_session_messages.append(msg_entry)
+        self.chat_history.add_widget(new_card)
+        self.active_cards.append(new_card)
+        self.save_current_session()
+        Clock.schedule_once(self.scroll_to_bottom, 0.2)
+
     def on_api_success(self, req, result):
         """Xử lý dữ liệu trả về từ máy chủ Backend"""
         if not result:
@@ -1099,20 +1269,17 @@ class ChatAssistantScreen(MDScreen):
 
         proposal = result.get("proposal")
         pending_resched = getattr(self, "_pending_reschedule_card", None)
+        if result.get("abandoned_proposals", 0) > 0 and pending_resched is None:
+            self._disable_active_cards("Superseded by newer request")
         if proposal:  # server found a free slot -> show the Accept / Reject / Reschedule card
             if pending_resched is not None:
                 pending_resched.disable_card("Rescheduled")
                 self._pending_reschedule_card = None
                 self._clear_reschedule_banner()
-            self.append_ai_message(result.get("message") or "I propose this time slot:")
-            msg_entry = {"type": "proposal", "proposal": dict(proposal), "disabled": False, "status": ""}
-            new_card = ProposalCard(proposal_data=proposal, chat_screen=self)
-            new_card._session_msg = msg_entry
-            self.current_session_messages.append(msg_entry)
-            self.chat_history.add_widget(new_card)
-            self.active_cards.append(new_card)
-            self.save_current_session()
-            Clock.schedule_once(self.scroll_to_bottom, 0.2)
+            self.append_proposal_card(
+                proposal,
+                message=result.get("message") or "I propose this time slot:",
+            )
             return
 
         if nlu.get("needs_clarification") and nlu.get("clarification_question"):
@@ -1240,6 +1407,7 @@ class ChatAssistantScreen(MDScreen):
 
     def start_new_chat(self, *args):
         self._sync_user_session_storage()
+        self._disable_active_cards("Closed in previous chat")
         self.save_current_session()
         self._save_chat_history_to_db(immediate=True, user_key=self._loaded_user_key)
         self._mark_reset_backend_context()
@@ -1248,6 +1416,7 @@ class ChatAssistantScreen(MDScreen):
     def load_chat_session(self, index):
         """Được gọi khi người dùng bấm vào 1 đoạn chat trong sidebar"""
         self._sync_user_session_storage()
+        self._disable_active_cards("Closed when switching chats")
         self.save_current_session()
         self._save_chat_history_to_db(immediate=True, user_key=self._loaded_user_key)
         

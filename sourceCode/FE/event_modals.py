@@ -200,7 +200,7 @@ class Time30mPickerModal(ModalView):
       - Cột 3: XX:30
       - Cột 4: XX:45
     """
-    def __init__(self, title="Select Time", current_time="08:00", on_select=None, **kwargs):
+    def __init__(self, title="Select Time", current_time="08:00", on_select=None, min_time=None, min_exclusive=True, **kwargs):
         super().__init__(**kwargs)
         self.size_hint = (0.92, 0.8)
         self.auto_dismiss = True
@@ -230,14 +230,29 @@ class Time30mPickerModal(ModalView):
         for h in range(24):
             for m in (0, 15, 30, 45):
                 time_str = f"{h:02d}:{m:02d}"
-                is_curr = (time_str == current_time)
+                is_disabled = bool(
+                    min_time and (time_str <= min_time if min_exclusive else time_str < min_time)
+                )
+                is_curr = (time_str == current_time) and not is_disabled
+                if is_disabled:
+                    bg_color = [0.95, 0.95, 0.95, 1]
+                    fg_color = [0.68, 0.68, 0.68, 1]
+                elif is_curr:
+                    bg_color = [0, 51/255, 204/255, 1]
+                    fg_color = [1, 1, 1, 1]
+                else:
+                    bg_color = [0.93, 0.94, 0.97, 1]
+                    fg_color = [0.1, 0.1, 0.1, 1]
                 btn = Button(
                     text=time_str,
                     font_size=dp(13),
                     bold=is_curr,
+                    disabled=is_disabled,
                     background_normal='',
-                    background_color=[0, 51/255, 204/255, 1] if is_curr else [0.93, 0.94, 0.97, 1],
-                    color=[1, 1, 1, 1] if is_curr else [0.1, 0.1, 0.1, 1],
+                    background_disabled_normal='',
+                    background_color=bg_color,
+                    color=fg_color,
+                    disabled_color=fg_color,
                     size_hint_y=None,
                     height=dp(36),
                     on_release=lambda _, ts=time_str: self._choose(ts)
@@ -268,6 +283,92 @@ class Time30mPickerModal(ModalView):
 
 # Alias để gọi tên phù hợp với bước nhảy 15 phút
 TimePickerModal = Time30mPickerModal
+
+
+class DatePickerModal(ModalView):
+    """Scrollable date selector showing valid dates from min_date (default today VN_TZ) onward."""
+
+    _WD_SHORT = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+
+    def __init__(self, title="Select Date", current_date=None, min_date=None, days_ahead=90, on_select=None, **kwargs):
+        super().__init__(**kwargs)
+        self.size_hint = (0.88, 0.72)
+        self.auto_dismiss = True
+        self.on_select = on_select
+
+        today = datetime.now(VN_TZ).date()
+        base_date = min_date or today
+        if isinstance(current_date, str):
+            curr_str = current_date.strip()
+        elif current_date is not None:
+            curr_str = current_date.isoformat()
+        else:
+            curr_str = base_date.isoformat()
+
+        layout = MDBoxLayout(
+            orientation='vertical',
+            padding=dp(14),
+            spacing=dp(8),
+            md_bg_color=[1, 1, 1, 1],
+            radius=[dp(12)]
+        )
+        layout.add_widget(MDLabel(
+            text=title,
+            bold=True,
+            font_style="Title",
+            role="medium",
+            adaptive_height=True,
+            halign="center"
+        ))
+
+        scroll = ScrollView(size_hint=(1, 1))
+        grid = GridLayout(cols=1, spacing=dp(6), size_hint_y=None)
+        grid.bind(minimum_height=grid.setter('height'))
+
+        for offset in range(max(1, days_ahead + 1)):
+            day_obj = base_date + timedelta(days=offset)
+            day_iso = day_obj.isoformat()
+            wd = self._WD_SHORT[day_obj.weekday()]
+            if day_obj == today:
+                label = f"{wd}, {day_obj.strftime('%d/%m/%Y')} (Today)"
+            elif day_obj == today + timedelta(days=1):
+                label = f"{wd}, {day_obj.strftime('%d/%m/%Y')} (Tomorrow)"
+            else:
+                label = f"{wd}, {day_obj.strftime('%d/%m/%Y')}"
+            is_curr = (day_iso == curr_str)
+            btn = Button(
+                text=label,
+                font_size=dp(13),
+                bold=is_curr,
+                background_normal='',
+                background_color=[0, 51/255, 204/255, 1] if is_curr else [0.93, 0.94, 0.97, 1],
+                color=[1, 1, 1, 1] if is_curr else [0.1, 0.1, 0.1, 1],
+                size_hint_y=None,
+                height=dp(38),
+                on_release=lambda _, iso=day_iso: self._choose(iso)
+            )
+            grid.add_widget(btn)
+
+        scroll.add_widget(grid)
+        layout.add_widget(scroll)
+
+        btn_cancel = Button(
+            text="CANCEL",
+            font_size=dp(13),
+            background_normal='',
+            background_color=[0.9, 0.9, 0.9, 1],
+            color=[0.3, 0.3, 0.3, 1],
+            size_hint_y=None,
+            height=dp(38),
+            on_release=self.dismiss
+        )
+        layout.add_widget(btn_cancel)
+        self.add_widget(layout)
+
+    def _choose(self, iso_date):
+        if self.on_select:
+            self.on_select(iso_date)
+        self.dismiss()
 
 
 # ==============================================================================

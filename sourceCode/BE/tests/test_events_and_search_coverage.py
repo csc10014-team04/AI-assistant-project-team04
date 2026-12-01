@@ -1335,5 +1335,53 @@ def test_reschedule_title_change_and_patch_proposal(client, db_session):
     assert child.task.title == "play volleyball"
     assert child.start_time == parent.start_time
     assert child.end_time == parent.end_time
+    db_session.commit()
+
+    # 5. POST /proposals/{id}/request-slot rejects hard conflicts (409), succeeds on free slot (200),
+    # and rejects already-ABANDONED proposals (409)
+    conflict_req = client.post(
+        f"/api/v1/proposals/{child.id}/request-slot",
+        headers=u["h"],
+        json={
+            "title": "play tennis",
+            "start_time": "2026-12-10T09:30:00+07:00",
+            "end_time": "2026-12-10T10:30:00+07:00",
+        },
+    )
+    assert conflict_req.status_code == 409
+    assert "Operating Systems" in conflict_req.json()["detail"]
+
+    ok_req = client.post(
+        f"/api/v1/proposals/{child.id}/request-slot",
+        headers=u["h"],
+        json={
+            "title": "play tennis",
+            "start_time": "2026-12-10T18:30:00+07:00",
+            "end_time": "2026-12-10T20:00:00+07:00",
+        },
+    )
+    assert ok_req.status_code == 200, ok_req.text
+    req_body = ok_req.json()
+    assert req_body["parent_id"] == child.id
+    assert req_body["task_title"] == "play tennis"
+    assert req_body["duration_minutes"] == 90
+    assert req_body["start_time"].startswith("2026-12-10T18:30:00")
+    assert "no conflicts" in req_body["rationale"]
+    assert client.get(f"/api/v1/proposals/{child.id}", headers=u["h"]).json()["status"] == "RESCHEDULED"
+
+    from models import Proposal, ProposalStatus
+    db_session.query(Proposal).filter(Proposal.id == req_body["id"]).update({"status": ProposalStatus.ABANDONED})
+    db_session.commit()
+    abandoned_req = client.post(
+        f"/api/v1/proposals/{req_body['id']}/request-slot",
+        headers=u["h"],
+        json={
+            "title": "play tennis",
+            "start_time": "2026-12-10T18:30:00+07:00",
+            "end_time": "2026-12-10T20:00:00+07:00",
+        },
+    )
+    assert abandoned_req.status_code == 409
+    assert "ABANDONED" in abandoned_req.json()["detail"]
 
 
