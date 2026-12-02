@@ -1975,11 +1975,11 @@ class ImportStep1Modal(ModalView):
         elif isinstance(res, str):
             error_msg = res
 
-        # Thông báo thân thiện nếu ảnh/OCR chưa khả dụng (không lộ thông báo kỹ thuật OCR)
+        # Chỉ hiển thị thông báo OCR chưa khả dụng khi thiếu Tesseract/Pillow trên server
         if (
             "Tesseract OCR engine is not installed" in error_msg
-            or "OCR confidence" in error_msg
-            or "OCR" in error_msg
+            or "Pillow and pytesseract are not installed" in error_msg
+            or "Pillow and pytesseract are required" in error_msg
         ):
             error_msg = "Image import is currently unavailable. Please upload a .csv or .txt file instead."
 
