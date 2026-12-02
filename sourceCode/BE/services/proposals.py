@@ -266,6 +266,22 @@ def _is_past(start: datetime) -> bool:
     return start < datetime.now(VN_TZ) - PAST_TOLERANCE
 
 
+def list_pending_proposals(db: Session, owner_id: int) -> list[Proposal]:
+    """suggestions still waiting for an answer, earliest first; stale ones and deleted tasks are left out."""
+    return list(db.scalars(
+        select(Proposal)
+        .join(Task, Task.id == Proposal.task_id)
+        .where(
+            Proposal.owner_id == owner_id,
+            Task.owner_id == owner_id,
+            Task.deleted_at.is_(None),
+            Proposal.status == ProposalStatus.PROPOSED,
+            Proposal.start_time >= to_db_utc(datetime.now(VN_TZ) - PAST_TOLERANCE),
+        )
+        .order_by(Proposal.start_time, Proposal.id)
+    ).all())
+
+
 def create_proposal(
     db: Session,
     owner_id: int,

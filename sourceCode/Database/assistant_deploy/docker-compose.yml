@@ -66,6 +66,9 @@ services:
       GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
       GITHUB_CLIENT_ID: ${GITHUB_CLIENT_ID:-}
       GITHUB_CLIENT_SECRET: ${GITHUB_CLIENT_SECRET:-}
+      # telemetry is on in docker: RAM / queue depth / latency every minute and FIFO queue timings (P2-11)
+      TELEMETRY_INTERVAL_SECONDS: ${TELEMETRY_INTERVAL_SECONDS:-60}
+      INFERENCE_QUEUE_LOGGING: ${INFERENCE_QUEUE_LOGGING:-1}
     ports:
       - "8080:8080"
     depends_on:

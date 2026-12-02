@@ -3,7 +3,7 @@
 import re
 from datetime import datetime, time, timedelta
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Response, status
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 
 from database import UTC_TZ, VN_TZ, active_events_stmt, from_db_to_vn, get_db, to_db_utc
 from models import Event, EventKind, EventSource, Reminder, TimeSlot, User, UserPreference
-from routers.reminders import _audit
+from routers.reminders import ReminderChange, _audit, fire_time
 from services.security import get_current_user
 from services.validator import find_conflicting_events, lock_user_calendar
 
@@ -62,6 +62,28 @@ class EventOut(BaseModel):
     is_important: bool
     priority: int = 3
     source: str = "MANUAL"
+    reminder: ReminderChange | None = None  # set when the local alarm must be registered, moved or cancelled
+
+
+def _reminder_state(db: Session, owner_id: int, event: Event) -> tuple[int, str] | None:
+    """(offset, alarm time) of the event's reminder, or None when it has none."""
+    offset = db.scalar(
+        select(Reminder.offset_minutes).where(Reminder.event_id == event.id, Reminder.owner_id == owner_id)
+    )
+    return None if offset is None else (offset, fire_time(event.start_time, offset))
+
+
+def _reminder_change(
+    event_id: int, before: tuple[int, str] | None, after: tuple[int, str] | None
+) -> ReminderChange | None:
+    if before == after:
+        return None
+    if after is None:
+        assert before is not None
+        return ReminderChange(event_id=event_id, action="cancelled", offset_minutes=before[0],
+                              fire_at=None, previous_fire_at=before[1])
+    return ReminderChange(event_id=event_id, action="updated", offset_minutes=after[0],
+                          fire_at=after[1], previous_fire_at=before[1] if before else None)
 
 
 def _event_out(e: Event) -> EventOut:
@@ -152,7 +174,9 @@ def create_event(
 
     db.commit()
     db.refresh(event)
-    return _event_out(event)
+    out = _event_out(event)
+    out.reminder = _reminder_change(event.id, None, _reminder_state(db, current_user.id, event))
+    return out
 
 
 @router.patch("/{event_id}", response_model=EventOut)
@@ -164,6 +188,7 @@ def patch_event(
 ) -> EventOut:
     lock_user_calendar(db, current_user.id)
     event = _get_event(db, current_user.id, event_id)
+    reminder_before = _reminder_state(db, current_user.id, event)
     start_changed = False
     if body.start_time is not None or body.end_time is not None:
         if event.is_hard and event.kind != EventKind.DEADLINE and not body.allow_hard_edit and body.is_hard is not False:
@@ -234,18 +259,26 @@ def patch_event(
 
     db.commit()
     db.refresh(event)
-    return _event_out(event)
+    out = _event_out(event)
+    out.reminder = _reminder_change(event.id, reminder_before, _reminder_state(db, current_user.id, event))
+    return out
 
 
 @router.delete("/{event_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_event(
     event_id: int,
+    response: Response,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
+    """soft delete. When the event had a reminder, headers name the local alarm the phone must cancel."""
     event = _get_event(db, current_user.id, event_id)
+    reminder = _reminder_state(db, current_user.id, event)
     event.deleted_at = datetime.now(UTC_TZ).replace(tzinfo=None)
     db.commit()
+    if reminder is not None:
+        response.headers["X-Reminder-Offset-Minutes"] = str(reminder[0])
+        response.headers["X-Reminder-Cancelled-Fire-At"] = reminder[1]
 
 
 @router.post("/{event_id}/reminder-audit")

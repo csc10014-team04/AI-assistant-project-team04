@@ -921,12 +921,29 @@ class APIClient:
     def report_reminder_scheduled(self, event_id):
         self._request(f"/api/v1/reminders/{event_id}/scheduled", method="POST", payload=self._device_time())
 
-    def report_reminder_delivered(self, event_id):
-        self._request(f"/api/v1/reminders/{event_id}/delivered", method="POST", payload=self._device_time())
+    def report_reminder_delivered(self, event_id, at=None, on_done=None):
+        """`at` = when the notification was shown (ISO 8601); `on_done` runs once the server has settled it."""
+        payload = {"at": at} if at else self._device_time()
+        on_success = on_failure = None
+        if on_done is not None:
+            def on_success(_req, _res):
+                on_done()
+
+            def on_failure(req, _res):
+                if getattr(req, "resp_status", None) == 404:  # event or reminder is gone: nothing left to report
+                    on_done()
+
+        self._request(f"/api/v1/reminders/{event_id}/delivered", method="POST", payload=payload,
+                      on_success=on_success, on_failure=on_failure)
 
     # =========================================================================
     # 4. PROPOSAL LIFECYCLE (Accept / Reject buttons) AND MANUAL PICKER
     # =========================================================================
+    def list_pending_proposals(self, on_success, on_failure=None, on_error=None):
+        """suggested slots still waiting for Accept / Reject (the calendar draws them)."""
+        self._request("/api/v1/proposals", method="GET",
+                      on_success=on_success, on_failure=on_failure, on_error=on_error)
+
     def get_proposal(self, proposal_id, on_success, on_failure=None, on_error=None):
         self._request(f"/api/v1/proposals/{proposal_id}", method="GET",
                       on_success=on_success, on_failure=on_failure, on_error=on_error)

@@ -18,6 +18,7 @@ WINDOW_DAYS_BACK = 31   # how far back a refresh looks
 WINDOW_DAYS_AHEAD = 150  # about one semester ahead
 MAX_EVENTS = 200        # the backend allows at most 200 per request (top_k); fuller ranges are split
 MIN_SPLIT = timedelta(days=1)
+SUGGESTED = "SUGGESTED"  # kind of a block that is only proposed
 
 
 def normalize(raw: dict) -> dict | None:
@@ -56,6 +57,7 @@ def normalize(raw: dict) -> dict | None:
 class EventStore:
     def __init__(self) -> None:
         self.events: list[dict] = []
+        self.suggestions: list[dict] = []  # slots proposed by the assistant and not yet answered; not real events
         self.is_demo = True
         self.last_error: str | None = None
         self.cached_start: date | None = None
@@ -75,6 +77,7 @@ class EventStore:
 
         self.cached_start = None
         self.cached_end = None
+        self.suggestions = []
         self.set_events(list(mock_events), demo=True)
 
     def by_date(self) -> dict[date, list[dict]]:
@@ -120,6 +123,31 @@ class EventStore:
                 on_done()
 
         self._fetch_range(api, start, end, ok, fail)
+        self.refresh_suggestions(api)
+
+    def refresh_suggestions(self, api) -> None:
+        """load pending proposals for the calendar. On any failure none are shown rather than outdated ones."""
+        fetch = getattr(api, "list_pending_proposals", None)
+        if fetch is None:
+            return
+
+        def apply(items: list[dict]) -> None:
+            self.suggestions = items
+            for listener in list(self._listeners):
+                listener()
+
+        def ok(_req, result):
+            blocks = []
+            for proposal in result if isinstance(result, list) else []:
+                first = {"start_time": proposal.get("start_time"), "end_time": proposal.get("end_time")}
+                for slot in [first, *(proposal.get("extra_slots") or [])]:
+                    block = normalize({**slot, "title": proposal.get("task_title"), "kind": SUGGESTED,
+                                       "proposal_id": proposal.get("id"), "is_hard": False})
+                    if block:
+                        blocks.append(block)
+            apply(blocks)
+
+        fetch(ok, lambda _req, _res: apply([]), lambda _req, _err: apply([]))
 
     @staticmethod
     def _fetch_range(api, start: datetime, end: datetime, on_complete, on_fail) -> None:
