@@ -284,6 +284,18 @@ def test_x_process_time_ms_header(client):
     assert float(invalid.headers["X-Process-Time-Ms"]) >= 0.0
 
 
+def _fake_model(monkeypatch, answer):
+    """answer only the model call; the test client is an httpx.Client too and must keep working."""
+    real_post = nlu.httpx.Client.post
+
+    def post(self, url, *args, **kwargs):
+        if "chat/completions" in str(url):
+            return answer(self, url, *args, **kwargs)
+        return real_post(self, url, *args, **kwargs)
+
+    monkeypatch.setattr(nlu.httpx.Client, "post", post)
+
+
 def test_reschedule_inherits_parent_duration_without_clarification(client, db_session, monkeypatch):
     import json
 
@@ -297,13 +309,9 @@ def test_reschedule_inherits_parent_duration_without_clarification(client, db_se
         def json(self) -> dict:
             return {"choices": [{"message": {"content": json.dumps(self._payload)}}]}
 
-    monkeypatch.setattr(
-        nlu.httpx.Client,
-        "post",
-        lambda self, *args, **kwargs: _FakeResp(
-            {"intent": "schedule_task", "title": "run", "duration_minutes": 60, "date_hint": "ngày mai"}
-        ),
-    )
+    _fake_model(monkeypatch, lambda *args, **kwargs: _FakeResp(
+        {"intent": "schedule_task", "title": "run", "duration_minutes": 60, "date_hint": "ngày mai"}
+    ))
 
     u = _register(client, "ai_user_resched")
     task = Task(owner_id=u["id"], title="run", duration_minutes=60)
@@ -356,7 +364,7 @@ def test_clarification_duration_reply_keeps_task_and_no_busy_fallback(client, mo
             return _FakeResp({"intent": "schedule_task", "title": "học bài", "duration_minutes": 120})
         return _FakeResp({"intent": "schedule_task", "title": "học bài", "duration_minutes": None})
 
-    monkeypatch.setattr(nlu.httpx.Client, "post", fake_post)
+    _fake_model(monkeypatch, fake_post)
     u = _register(client, "ai_user_clarif_dur")
 
     turn1 = client.post(

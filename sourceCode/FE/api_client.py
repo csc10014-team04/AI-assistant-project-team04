@@ -8,10 +8,34 @@ from pathlib import Path
 from kivy.network.urlrequest import UrlRequest
 from kivy.storage.jsonstore import JsonStore
 
+import secure_store
 from fallback import AI_TIMEOUT_SECONDS
 
 FE_DIR = Path(__file__).resolve().parent
 FE_DEBUG_LOG_PATH = FE_DIR / "fe_http_debug.log"  # local diagnostic log on user/tester machine
+FE_DEBUG_LOG_MAX_BYTES = 1024 * 1024
+# values of these keys never reach the log: credentials, OAuth exchange values and what the student typed
+_SENSITIVE_KEYS = {
+    "password", "current_password", "new_password", "access_token", "refresh_token", "token", "client_secret",
+    "authorization", "authorize_url", "code", "state", "prompt", "raw_content", "raw_text", "input",
+    "natural_language_preference",
+}
+
+
+def redact(value):
+    """copy of a payload or response body that is safe to log. Text that is not JSON is replaced entirely."""
+    if isinstance(value, dict):
+        return {key: "***" if str(key).lower() in _SENSITIVE_KEYS and item not in (None, "") else redact(item)
+                for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [redact(item) for item in value]
+    if isinstance(value, (bytes, str)):
+        try:
+            parsed = json.loads(value)
+        except ValueError:
+            return value if isinstance(value, str) and len(value) <= 80 else f"*** ({len(value)} characters)"
+        return redact(parsed) if isinstance(parsed, (dict, list)) else "***"
+    return value
 
 
 def format_api_error(res, fallback="Request failed."):
@@ -67,7 +91,7 @@ class APIClient:
     def __init__(self):
         # Thuộc tính instance giúp truy cập qua self.base_url
         # in APIClient.__init__ replace the hard-coded address (8000 is the AI engine, the backend is 8080):
-        self.store = JsonStore(str(FE_DIR / "auth_session.json"))
+        self.store = JsonStore(os.getenv("FE_SESSION_FILE") or str(FE_DIR / "auth_session.json"))
         # order: environment variable (desktop) > address saved in the app (phones have no env vars) > localhost
         saved = self.store.get("settings").get("base_url") if self.store.exists("settings") else None
         self.base_url = (os.getenv("ASSISTANT_API_URL") or saved or "http://127.0.0.1:8080").rstrip("/")
@@ -80,7 +104,7 @@ class APIClient:
         self.username = None
         self._refreshing_auth = False
         self._refresh_waiters = []
-        self.debug_http = os.getenv("FE_DEBUG_HTTP", "1") != "0"  # print detailed http failures to console by default
+        self.debug_http = os.getenv("FE_DEBUG_HTTP", "0") == "1"  # off unless a developer asks for diagnostics
         self._load_session()
 
     @property
@@ -127,12 +151,7 @@ class APIClient:
     @classmethod
     def _encrypt_token(cls, token: str | None) -> str | None:
         """Mã hóa access_token sang chuỗi có tiền tố 'enc:v1:' trước khi lưu vào JsonStore."""
-        if not token:
-            return token
-        key = cls._derive_token_key()
-        cipher_bytes = cls._xor_keystream(token.encode("utf-8"), key)
-        encoded = base64.urlsafe_b64encode(cipher_bytes).decode("ascii")
-        return f"{cls._TOKEN_ENC_PREFIX}{encoded}"
+        return secure_store.seal(token) if token else token
 
     @classmethod
     def _decrypt_token(cls, stored_value: str | None) -> tuple[str | None, bool]:
@@ -144,13 +163,15 @@ class APIClient:
         """
         if not stored_value or not isinstance(stored_value, str):
             return None, False
+        if stored_value.startswith(secure_store.PREFIX):
+            return secure_store.unseal(stored_value), False
         if not stored_value.startswith(cls._TOKEN_ENC_PREFIX):
             return stored_value, True
         try:
             b64_part = stored_value[len(cls._TOKEN_ENC_PREFIX):]
             cipher_bytes = base64.urlsafe_b64decode(b64_part.encode("ascii"))
             plain_bytes = cls._xor_keystream(cipher_bytes, cls._derive_token_key())
-            return plain_bytes.decode("utf-8"), False
+            return plain_bytes.decode("utf-8"), True  # legacy format: re-encrypt
         except Exception:
             return None, False
 
@@ -243,23 +264,17 @@ class APIClient:
 
     @staticmethod
     def _safe_payload_preview(payload):
-        """serialize payload for debug printing while redacting secret fields."""
+        """serialize a payload for debug printing with every sensitive value removed."""
         if payload is None:
             return "None"
-        if isinstance(payload, dict):
-            redacted = dict(payload)
-            changed = False
-            for secret_key in ("password", "current_password", "new_password", "refresh_token", "access_token"):
-                if secret_key in redacted and redacted[secret_key]:
-                    redacted[secret_key] = "***"
-                    changed = True
-            return json.dumps(redacted if changed else payload, ensure_ascii=False)
-        return json.dumps(payload, ensure_ascii=False)
+        return json.dumps(redact(payload), ensure_ascii=False, default=str)
 
     def _emit_diagnostic_block(self, block):
-        """print diagnostic block to console and append it to the local log file."""
+        """print diagnostic block to console and append it to the local log file (rotated at 1 MB)."""
         print(block, flush=True)
         try:
+            if FE_DEBUG_LOG_PATH.exists() and FE_DEBUG_LOG_PATH.stat().st_size > FE_DEBUG_LOG_MAX_BYTES:
+                os.replace(FE_DEBUG_LOG_PATH, FE_DEBUG_LOG_PATH.with_suffix(".old.log"))
             with open(FE_DEBUG_LOG_PATH, "a", encoding="utf-8") as log_file:
                 log_file.write(block + "\n")
         except Exception:
@@ -283,7 +298,8 @@ class APIClient:
             resp_headers = getattr(req, "resp_headers", None)
         if status_code is None and req is not None:
             status_code = getattr(req, "resp_status", None)
-        response_data = result if result is not None else raw_body
+        url = url.split("?", 1)[0]  # query strings carry search text and redirect addresses
+        response_data = redact(result if result is not None else raw_body)
         req_id = self._header_ci(resp_headers, "X-Request-ID") or "N/A"
         elapsed_ms = self._header_ci(resp_headers, "X-Process-Time-Ms") or "N/A"
         hdr_src = self._header_ci(resp_headers, "X-Error-Source")
@@ -310,6 +326,7 @@ class APIClient:
         """print and persist diagnostic box when client cannot reach backend or times out."""
         if not self.debug_http:
             return
+        url = url.split("?", 1)[0]
         err_obj = exc if exc is not None else error
         exc_type = type(err_obj).__name__ if err_obj is not None else "UnknownError"
         timestamp = datetime.now(timezone.utc).isoformat(timespec="seconds")

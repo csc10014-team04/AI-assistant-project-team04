@@ -31,6 +31,7 @@ from api_client import api, format_api_error
 from fallback import clip_slot_to_window, is_timeout, parse_request, slice_slots_to_duration
 from notifier import VN_TZ, reminder_scheduler
 from event_store import store
+import secure_store
 from event_modals import ClickableTextField, DatePickerModal, Time30mPickerModal
 
 # Import SideBarMenu để tích hợp tính năng menu trượt từ cạnh trái
@@ -1004,6 +1005,10 @@ class ChatAssistantScreen(MDScreen):
         
         # c. Quản lý trạng thái chat và lưu dữ liệu vào database cục bộ JsonStore
         self.chat_db = JsonStore(str(FE_DIR / "chat_history_db.json"))
+        try:
+            secure_store.seal_plaintext_history(self.chat_db)  # history written by an older version
+        except Exception as e:
+            print("Failed to encrypt old chat history:", e)
         self.chat_sessions = []
         self.current_session_id = str(uuid.uuid4())
         self.current_session_title = "New conversation"
@@ -1021,12 +1026,9 @@ class ChatAssistantScreen(MDScreen):
     def _load_chat_history_from_db(self, user_key=None):
         key = user_key or self._db_user_key()
         self._loaded_user_key = key
-        if self.chat_db.exists(key):
-            try:
-                self.chat_sessions = self.chat_db.get(key).get("sessions", [])
-            except Exception:
-                self.chat_sessions = []
-        else:
+        try:
+            self.chat_sessions = secure_store.load_sessions(self.chat_db, key)
+        except Exception:
             self.chat_sessions = []
 
     def _save_chat_history_to_db(self, immediate=False, user_key=None):
@@ -1040,7 +1042,7 @@ class ChatAssistantScreen(MDScreen):
         if not key:
             return
         try:
-            self.chat_db.put(key, sessions=self.chat_sessions)
+            secure_store.save_sessions(self.chat_db, key, self.chat_sessions)
         except Exception as e:
             print("Failed to save chat history:", e)
 

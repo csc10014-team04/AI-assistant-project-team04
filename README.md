@@ -147,7 +147,8 @@ docker compose logs -f llama_engine     # wait for "Application startup complete
 docker compose up -d --build backend
 ```
 
-The container does not auto-load the academic knowledge base, and its RAG indexes and logs are lost when it is recreated.
+On first start the container loads the academic knowledge base from `database/UniInfo` (mounted read-only). Retrieval
+indexes and logs are kept in the `backend_rag` and `backend_logs` volumes.
 
 **Or from source** (stop the container first with `docker compose stop backend` to free port 8080), from the repository root:
 
@@ -158,6 +159,9 @@ pip install -r requirements-fullStack.txt          # full-stack set: backend + U
 cd sourceCode/BE
 uvicorn main:app --host 0.0.0.0 --port 8080
 ```
+
+MySQL (3307) and the model (8000) listen **on the host computer only**. A machine that serves them to others must set
+`DB_BIND=0.0.0.0` / `LLM_BIND=0.0.0.0` in `assistant_deploy/.env`, and should limit the ports with its firewall.
 
 The backend finds the database from `assistant_deploy/.env` (host `localhost`, port `3307`). To use a shared host instead,
 create `sourceCode/BE/.env` or set the variables:
@@ -271,6 +275,24 @@ Key rules, enforced in code (see [AGENTS.md](AGENTS.md)):
 
 ## 5. Configuration reference
 
+> **Existing databases:** also run `migrations/002_add_token_revocation.sql` once **before** starting the new backend.
+> It only adds two tables; without them every authenticated request fails.
+>
+> ```powershell
+> Get-Content sourceCode/Database/assistant_deploy/migrations/002_add_token_revocation.sql | docker exec -i schedule_db sh -c 'mysql -uroot -p"$MYSQL_ROOT_PASSWORD" "$MYSQL_DATABASE"'
+> ```
+
+### Security notes
+
+- **Keys:** every server needs its own `JWT_SECRET_KEY` and `DATA_ENCRYPTION_KEY`. Session tokens committed long ago
+  are still readable in the git history of this public repository; they are harmless only on servers whose keys differ.
+  To close this for good the team can enable GitHub secret scanning and push protection, make the repository private,
+  or rewrite history with `git filter-repo` (needs a force push, everyone clones again, copies already taken remain).
+- **Data at rest:** retrieval indexes, and on the phone the tokens and chat history, are encrypted. MySQL is not:
+  use disk encryption on the database host (BitLocker, LUKS).
+- **Transport:** the API is plain HTTP. Put it behind an HTTPS reverse proxy before using it outside a trusted network.
+
+
 > **Upgrading an existing database:** run `sourceCode/Database/assistant_deploy/migrations/001_add_study_program.sql`
 > once **before** starting the new backend. Without it registration, login-time preferences and scheduling fail with
 > `Unknown column 'study_program'`.
@@ -304,6 +326,9 @@ placeholders until a regular-program timetable is available.
 | `GOOGLE_CLIENT_ID` / `_SECRET`, `GITHUB_CLIENT_ID` / `_SECRET` | empty                                                                     | Google / GitHub sign-in ([3.7](#37-optional-google--github-sign-in))      |
 | `OAUTH_REDIRECT_PORT` (app)                                        | `8765`                                                                  | port of the OAuth redirect URI                                            |
 | `INFERENCE_QUEUE_LOGGING`                                          | `0`; `1` in docker                                                      | `1` writes queue timings to `inference_queue_logs`                    |
+| `INFERENCE_QUEUE_MAX_WAIT_SECONDS`                                 | `1.0` (0 to 30)                                                         | wait for a busy model before the manual picker opens; longer can break the 4 s target |
+| `DB_BIND`, `LLM_BIND`, `FRONTEND_BIND` (docker)                    | `127.0.0.1`                                                             | which interface publishes ports 3307, 8000, 80                          |
+| `FE_DEBUG_HTTP` (app)                                              | `0`                                                                     | `1` logs failed requests with secrets and chat text removed             |
 | `TELEMETRY_INTERVAL_SECONDS`                                       | `0` (off); `60` in docker                                               | sample RAM/VRAM/queue depth into `telemetry_metric_logs`                |
 | `CORS_ORIGINS`                                                     | empty                                                                     | comma-separated browser origins (the native app needs none)               |
 | `AI_ERROR_LOG_PATH`, `REMINDER_AUDIT_LOG_PATH`, `RAG_DATA_DIR` | `sourceCode/BE/logs/…`, `data/rag`                                   | runtime files (git-ignored)                                               |

@@ -295,6 +295,44 @@ class AuthScreen(MDScreen):
         self.add_widget(top_right)
 
         self.update_main_container_width()
+        self.resume_session()
+
+    def resume_session(self):
+        """skip the login form when a saved session is still accepted by the server."""
+        if not (api.access_token or api.refresh_token):
+            return
+        self._resuming = True
+        self.show_error("Restoring your session...")
+        # a 401 makes the client try the refresh token before reporting failure
+        api.get_preferences(on_success=self._on_session_restored, on_failure=self._on_session_rejected,
+                            on_error=self._on_session_unreachable)
+
+    def _on_session_restored(self, req, result):
+        if not getattr(self, "_resuming", False) or not api.access_token:
+            return  # the user chose another way to sign in meanwhile
+        self._resuming = False
+        self.clear_error()
+        store.set_events([], demo=False)
+        store.refresh(api, on_done=lambda: reminder_scheduler.sync_from_backend(api, store.events))
+        app = MDApp.get_running_app()
+        if app and app.root and getattr(app.root, "current", None) in (None, self.name):
+            app.root.current = "calendar_home"
+
+    def _on_session_rejected(self, req, result):
+        if not getattr(self, "_resuming", False):
+            return
+        self._resuming = False
+        if getattr(req, "resp_status", None) in (401, 403):
+            api.clear_session()
+            self.show_error("Your session has expired. Please log in again.")
+        else:
+            self.show_error(format_api_error(result, "Could not restore your session. Please log in."))
+
+    def _on_session_unreachable(self, req, error):
+        if not getattr(self, "_resuming", False):
+            return
+        self._resuming = False  # keep the saved session: it works again once the server is reachable
+        self.show_error("Cannot reach the server. Your session is kept; reopen the app when you are online.")
 
     def open_server_config(self, *args):
         """Mở hộp thoại cấu hình IP/URL Backend."""
@@ -463,6 +501,7 @@ class AuthScreen(MDScreen):
     # --- Google / GitHub sign-in (P2-8): consent in the system browser, answer on a loopback address ---
     def start_oauth_login(self, provider):
         """provider = "google" | "github". Only a token returned by the backend lets the user into the app."""
+        self._resuming = False
         self.clear_error()
         self._cancel_oauth()
         try:
@@ -556,6 +595,7 @@ class AuthScreen(MDScreen):
             app.root.current = "calendar_home"
 
     def do_register(self, username, display_name, password):
+        self._resuming = False
         self.clear_error()
         self._cancel_oauth()
         username = (username or "").strip()
@@ -594,6 +634,7 @@ class AuthScreen(MDScreen):
             self.show_error(format_api_error(result, fallback))
 
     def do_login(self, username, password):
+        self._resuming = False
         self.clear_error()
         self._cancel_oauth()
         username = (username or "").strip()

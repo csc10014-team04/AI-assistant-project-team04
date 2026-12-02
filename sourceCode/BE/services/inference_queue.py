@@ -2,6 +2,7 @@
 # duty: pic reads, understands, maintains, and fixes any issues in this module.
 import logging
 import math
+import os
 import threading
 import time
 import uuid
@@ -15,7 +16,19 @@ from models import InferenceQueueLog, QueueStatus
 
 T = TypeVar("T")
 
-QUEUE_MAX_WAIT_SECONDS = 1.0  # + 3.0s llm timeout keeps worst-case end-to-end latency at 4s
+DEFAULT_QUEUE_WAIT_SECONDS = 1.0  # + 3.0s llm timeout keeps worst-case end-to-end latency at 4s
+
+
+def read_queue_wait_seconds() -> float:
+    """INFERENCE_QUEUE_MAX_WAIT_SECONDS, between 0 and 30; anything unreadable keeps the default."""
+    try:
+        value = float(os.getenv("INFERENCE_QUEUE_MAX_WAIT_SECONDS", "") or DEFAULT_QUEUE_WAIT_SECONDS)
+    except ValueError:
+        return DEFAULT_QUEUE_WAIT_SECONDS
+    return value if math.isfinite(value) and 0 <= value <= 30 else DEFAULT_QUEUE_WAIT_SECONDS
+
+
+QUEUE_MAX_WAIT_SECONDS = read_queue_wait_seconds()
 _logger = logging.getLogger(__name__)
 
 

@@ -1,0 +1,2 @@
+# extra packages the test suites need on a CI runner (the Kivy screens are not run there)
+pytest>=8

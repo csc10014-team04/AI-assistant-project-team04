@@ -219,8 +219,8 @@ def register_user(
     db.commit()
     db.refresh(user)
 
-    token = create_access_token(user.id)
-    refresh = create_refresh_token(user.id)
+    token = create_access_token(user.id, db=db)
+    refresh = create_refresh_token(user.id, db=db)
     return RegisterResponse(
         user_id=user.id,
         username=payload.username,
@@ -285,8 +285,8 @@ def login_user(
         _LOGIN_FAILURES.pop(bucket_key, None)
         _LOGIN_LOCKED_UNTIL.pop(bucket_key, None)
 
-    token = create_access_token(identity.user_id)  # sign fresh session token for user
-    refresh = create_refresh_token(identity.user_id)
+    token = create_access_token(identity.user_id, db=db)  # sign fresh session token for user
+    refresh = create_refresh_token(identity.user_id, db=db)
     user = db.scalar(select(User).where(User.id == identity.user_id))
     display_name = user.display_name if user is not None else None
     return TokenResponse(
@@ -305,7 +305,7 @@ def refresh_session_token(
     db: Session = Depends(get_db),
 ) -> TokenResponse:
     """exchange a valid, unrevoked refresh token for a rotated access + refresh token pair."""
-    user_id, old_jti, old_exp = decode_refresh_token(payload.refresh_token)
+    user_id, old_jti, old_exp = decode_refresh_token(payload.refresh_token, db)
     user = db.scalar(select(User).where(User.id == user_id))
     if user is None:
         raise HTTPException(
@@ -313,7 +313,7 @@ def refresh_session_token(
             detail="user account not found",
             headers={"WWW-Authenticate": "Bearer"},
         )
-    revoke_token(old_jti, old_exp)  # rotate refresh token so replaying the old one fails
+    revoke_token(old_jti, old_exp, db)  # rotate refresh token so replaying the old one fails
     identity = db.scalar(
         select(AuthIdentity).where(
             AuthIdentity.user_id == user.id,
@@ -321,8 +321,8 @@ def refresh_session_token(
         )
     )
     return TokenResponse(
-        access_token=create_access_token(user.id),
-        refresh_token=create_refresh_token(user.id),
+        access_token=create_access_token(user.id, db=db),
+        refresh_token=create_refresh_token(user.id, db=db),
         token_type="bearer",
         user_id=user.id,
         username=identity.provider_user_id if identity is not None else None,
@@ -335,15 +335,17 @@ def logout_user(
     payload: LogoutRequest | None = None,
     token: str = Depends(oauth2_scheme),
     current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
 ) -> dict[str, str]:
     """revoke the caller's active access token (and optional refresh token) immediately."""
-    claims = decode_access_token_claims(token)
-    revoke_token(str(claims.get("jti") or ""), float(claims.get("exp") or 0.0) or None)
+    user_id = current_user.id  # read before revoke_token commits and expires the instance
+    claims = decode_access_token_claims(token, db)
+    revoke_token(str(claims.get("jti") or ""), float(claims.get("exp") or 0.0) or None, db)
     if payload is not None and payload.refresh_token:
         try:
-            ref_uid, ref_jti, ref_exp = decode_refresh_token(payload.refresh_token)
-            if ref_uid == current_user.id:
-                revoke_token(ref_jti, ref_exp)
+            ref_uid, ref_jti, ref_exp = decode_refresh_token(payload.refresh_token, db)
+            if ref_uid == user_id:
+                revoke_token(ref_jti, ref_exp, db)
         except HTTPException:
             pass
     return {"status": "ok", "message": "logged out"}
@@ -384,10 +386,10 @@ def change_password(
 
     identity.hashed_password = hash_password(payload.new_password)
     db.commit()
-    revoke_user_tokens(current_user.id)
+    revoke_user_tokens(current_user.id, db)
     return TokenResponse(
-        access_token=create_access_token(current_user.id),
-        refresh_token=create_refresh_token(current_user.id),
+        access_token=create_access_token(current_user.id, db=db),
+        refresh_token=create_refresh_token(current_user.id, db=db),
         token_type="bearer",
         user_id=current_user.id,
         username=identity.provider_user_id,
@@ -495,7 +497,7 @@ def delete_account(
     db.execute(delete(User).where(User.id == uid))
     db.commit()
 
-    revoke_user_tokens(uid)
+    revoke_user_tokens(uid, db)
     try:
         rag.VectorIndex(uid).clear()
     except OSError:

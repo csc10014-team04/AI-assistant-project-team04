@@ -10,11 +10,12 @@ import bcrypt
 import jwt
 from fastapi import Depends, HTTPException, status
 from fastapi.security import OAuth2PasswordBearer
-from sqlalchemy import select
+from sqlalchemy import delete, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from database import UTC_TZ, get_db
-from models import User
+from models import RevokedToken, User, UserTokenState
 from services.privacy import _DEFAULT_ENCRYPTION_KEY
 
 _DEFAULT_JWT_SECRET = "dev-secret-key-change-in-production-32b"
@@ -91,8 +92,15 @@ def verify_password(plain_password: str, hashed_password: str) -> bool:
         return False  # avoid 500 crash if stored hash format is corrupted
 
 
-def revoke_token(jti: str, exp_timestamp: float | None = None) -> None:
-    """mark a specific token jti as revoked until its expiry timestamp."""
+def _utc_naive(timestamp: float) -> datetime:
+    return datetime.fromtimestamp(timestamp, UTC_TZ).replace(tzinfo=None)
+
+
+def revoke_token(jti: str, exp_timestamp: float | None = None, db: Session | None = None) -> None:
+    """
+    mark a specific token jti as revoked until its expiry timestamp. With `db` the revocation is committed to the
+    database so it survives a restart; every API endpoint passes it.
+    """
     if not jti:
         return
     now_ts = datetime.now(UTC_TZ).timestamp()
@@ -102,14 +110,39 @@ def revoke_token(jti: str, exp_timestamp: float | None = None) -> None:
         for k in stale:
             del _REVOKED_JTIS[k]
         _REVOKED_JTIS[jti] = exp_ts
+    if db is None:
+        return
+    db.execute(delete(RevokedToken).where(RevokedToken.expires_at <= _utc_naive(now_ts)))
+    if db.get(RevokedToken, jti) is None:
+        db.add(RevokedToken(jti=jti, expires_at=_utc_naive(exp_ts)))
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()  # a parallel request revoked the same token first
 
 
-def revoke_user_tokens(user_id: int) -> int:
-    """advance per-user token generation so all previously issued access/refresh tokens become invalid."""
+def _current_generation(user_id: int, db: Session | None) -> int:
     with _REVOKE_LOCK:
-        next_gen = _USER_TOKEN_GEN.get(int(user_id), 0) + 1
+        generation = _USER_TOKEN_GEN.get(int(user_id), 0)
+    if db is not None:
+        stored = db.scalar(select(UserTokenState.generation).where(UserTokenState.user_id == int(user_id)))
+        generation = max(generation, stored or 0)
+    return generation
+
+
+def revoke_user_tokens(user_id: int, db: Session | None = None) -> int:
+    """advance per-user token generation so all previously issued access/refresh tokens become invalid."""
+    next_gen = _current_generation(user_id, db) + 1
+    with _REVOKE_LOCK:
         _USER_TOKEN_GEN[int(user_id)] = next_gen
-        return next_gen
+    if db is not None:
+        state = db.get(UserTokenState, int(user_id))
+        if state is None:
+            db.add(UserTokenState(user_id=int(user_id), generation=next_gen))
+        else:
+            state.generation = next_gen
+        db.commit()
+    return next_gen
 
 
 def clear_revoked_tokens() -> None:
@@ -119,15 +152,19 @@ def clear_revoked_tokens() -> None:
         _USER_TOKEN_GEN.clear()
 
 
-def _is_token_revoked(user_id: int, jti: str | None, gen: int) -> bool:
+def _is_token_revoked(user_id: int, jti: str | None, gen: int, db: Session | None = None) -> bool:
     now_ts = datetime.now(UTC_TZ).timestamp()
     with _REVOKE_LOCK:
         if jti and _REVOKED_JTIS.get(jti, 0.0) > now_ts:
             return True
-        return gen < _USER_TOKEN_GEN.get(int(user_id), 0)
+    if gen < _current_generation(user_id, db):
+        return True
+    return db is not None and bool(jti) and db.scalar(
+        select(RevokedToken.jti).where(RevokedToken.jti == jti)
+    ) is not None
 
 
-def create_access_token(user_id: int, expires_delta: timedelta | None = None) -> str:
+def create_access_token(user_id: int, expires_delta: timedelta | None = None, db: Session | None = None) -> str:
     """
     input: user_id (int) and optional custom lifetime expires_delta (timedelta | None).
     core logic: build jwt claims (sub, type='access', jti, gen, iat, exp) in utc and sign with HS256.
@@ -140,8 +177,7 @@ def create_access_token(user_id: int, expires_delta: timedelta | None = None) ->
         if expires_delta is not None
         else timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
     )
-    with _REVOKE_LOCK:
-        gen = _USER_TOKEN_GEN.get(int(user_id), 0)
+    gen = _current_generation(user_id, db)
     payload = {
         "sub": str(user_id),  # rfc 7519 requires subject claim as string
         "type": "access",
@@ -153,7 +189,7 @@ def create_access_token(user_id: int, expires_delta: timedelta | None = None) ->
     return jwt.encode(payload, JWT_SECRET_KEY, algorithm=JWT_ALGORITHM)
 
 
-def create_refresh_token(user_id: int, expires_delta: timedelta | None = None) -> str:
+def create_refresh_token(user_id: int, expires_delta: timedelta | None = None, db: Session | None = None) -> str:
     """issue a longer-lived refresh JWT bound to user_id and current revocation generation."""
     now = datetime.now(UTC_TZ)
     expire = now + (
@@ -161,8 +197,7 @@ def create_refresh_token(user_id: int, expires_delta: timedelta | None = None) -
         if expires_delta is not None
         else timedelta(minutes=REFRESH_TOKEN_EXPIRE_MINUTES)
     )
-    with _REVOKE_LOCK:
-        gen = _USER_TOKEN_GEN.get(int(user_id), 0)
+    gen = _current_generation(user_id, db)
     payload = {
         "sub": str(user_id),
         "type": "refresh",
@@ -174,7 +209,7 @@ def create_refresh_token(user_id: int, expires_delta: timedelta | None = None) -
     return jwt.encode(payload, JWT_SECRET_KEY, algorithm=JWT_ALGORITHM)
 
 
-def decode_access_token_claims(token: str) -> dict:
+def decode_access_token_claims(token: str, db: Session | None = None) -> dict:
     """decode and verify access JWT claims including signature, expiry, token type, and revocation."""
     credentials_error = HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
@@ -192,7 +227,7 @@ def decode_access_token_claims(token: str) -> dict:
         user_id = int(sub)
         jti = str(payload.get("jti") or "")
         gen = int(payload.get("gen") or 0)
-        if _is_token_revoked(user_id, jti or None, gen):
+        if _is_token_revoked(user_id, jti or None, gen, db):
             raise credentials_error
         return payload
     except HTTPException:
@@ -201,17 +236,17 @@ def decode_access_token_claims(token: str) -> dict:
         raise credentials_error from exc
 
 
-def decode_access_token(token: str) -> int:
+def decode_access_token(token: str, db: Session | None = None) -> int:
     """
     input: token (str) extracted from HTTP Authorization Bearer header.
     core logic: verify HS256 signature, expiration, type, and revocation, then parse integer user_id.
     output: int representing authenticated user_id (or raises HTTP 401 on any token flaw).
     typical flow: valid token -> int(sub); expired/tampered/revoked -> raise 401.
     """
-    return int(decode_access_token_claims(token)["sub"])
+    return int(decode_access_token_claims(token, db)["sub"])
 
 
-def decode_refresh_token(token: str) -> tuple[int, str, float]:
+def decode_refresh_token(token: str, db: Session | None = None) -> tuple[int, str, float]:
     """verify a refresh JWT and return (user_id, jti, exp_timestamp) or raise HTTP 401."""
     credentials_error = HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
@@ -227,7 +262,7 @@ def decode_refresh_token(token: str) -> tuple[int, str, float]:
         if not jti:
             raise credentials_error
         gen = int(payload.get("gen") or 0)
-        if _is_token_revoked(user_id, jti, gen):
+        if _is_token_revoked(user_id, jti, gen, db):
             raise credentials_error
         exp_ts = float(payload.get("exp") or 0.0)
         return user_id, jti, exp_ts
@@ -247,7 +282,7 @@ def get_current_user(
     output: User orm instance for the caller (or raises HTTP 401 if token/account invalid).
     typical flow: request with Bearer token -> decode user_id -> query users table -> return User.
     """
-    user_id = decode_access_token(token)
+    user_id = decode_access_token(token, db)
     user = db.scalar(select(User).where(User.id == user_id))
     if user is None:
         raise HTTPException(

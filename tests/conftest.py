@@ -6,6 +6,7 @@
 #                         WARNING: tables are dropped/recreated per test, so point it at a *scratch* schema only.
 import os
 import sys
+import tempfile
 from pathlib import Path
 
 import httpx
@@ -15,6 +16,11 @@ from sqlalchemy import BigInteger, create_engine
 from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
+
+# the app modules open their saved session when imported: point them at throwaway files, never the developer's own
+_FE_TMP = tempfile.mkdtemp(prefix="ula_fe_")
+os.environ["FE_SESSION_FILE"] = os.path.join(_FE_TMP, "auth_session.json")
+os.environ["FE_DEVICE_KEY_FILE"] = os.path.join(_FE_TMP, ".device_key")
 
 _REAL_HTTPX_CLIENT = httpx.Client
 REPO_ROOT = Path(__file__).resolve().parent.parent

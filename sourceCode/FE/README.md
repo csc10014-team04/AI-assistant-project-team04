@@ -31,6 +31,7 @@ If the app says it cannot connect, the address is wrong or the backend is not ru
 | `fallback.py` | strict AI timeout (`ASSISTANT_AI_TIMEOUT`, default 9 s) and an offline parser so the manual picker can open when the AI is too slow |
 | `notifier.py` | local reminders: arms an alarm from each reminder's `fire_at`, shows a notification, reports `scheduled` / `delivered` to the server |
 | `alarm_queue.py` | the alarm queue shared with `service/main.py` (Android), so a reminder is shown once and reported as delivered |
+| `secure_store.py` | encrypts the saved tokens and chat history with a random key kept in the app directory |
 | `mock_data.py` | demo events shown only when nobody is logged in |
 | `buildozer.spec` | Android build settings (permissions: internet, notifications, exact alarms) |
 | `../../requirements-endUser.txt` | Python packages (Kivy 2.3.1, KivyMD 2.0.0, plyer ...) |
@@ -51,6 +52,13 @@ If the app says it cannot connect, the address is wrong or the backend is not ru
 - A course without a published schedule (e.g. military training) appears as a yellow card: **Edit** it and enter the
   weekdays (`MON`, `MON,WED` or `MON-SAT`), times and dates, or **Skip** it. One edit takes one time range per day.
 - The registration screen and the side menu choose the study program (CLC / Regular).
+
+## Sign-in, storage and diagnostics
+- A saved session is resumed at start; if the server rejects it the login form is shown again.
+- Tokens (`auth_session.json`) and chat history (`chat_history_db.json`) are encrypted with the key in `.device_key`.
+  History from older versions is converted on first start. This does not use Android Keystore: whoever can read the
+  whole app directory can still decrypt it.
+- HTTP diagnostics are off. Set `FE_DEBUG_HTTP=1` to log failed requests; secrets and chat text are replaced by `***`.
 
 ## Settings
 | Setting | Where | Meaning |

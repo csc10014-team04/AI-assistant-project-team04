@@ -175,7 +175,9 @@ def test_DB15_abandon_pending_proposals_only_touches_owner_and_proposed(db):
 
 # ---------------- deployment configuration (P1-2 privacy, README contract) -------------------
 def test_DB16_compose_publishes_documented_ports():
-    for mapping in ('"3307:3306"', '"8000:8000"', '"8080:8080"', '"80:80"'):
+    # database, model and status page listen on this computer only unless .env says otherwise; the API stays reachable
+    for mapping in ('"${DB_BIND:-127.0.0.1}:3307:3306"', '"${LLM_BIND:-127.0.0.1}:8000:8000"', '"8080:8080"',
+                    '"${FRONTEND_BIND:-127.0.0.1}:80:80"'):
         assert mapping in COMPOSE, f"{mapping} missing (README section 1)"
 
 

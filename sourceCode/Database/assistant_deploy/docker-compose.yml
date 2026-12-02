@@ -9,7 +9,8 @@ services:
       MYSQL_USER: ${DB_USER}
       MYSQL_PASSWORD: ${DB_PASSWORD}
     ports:
-      - "3307:3306"
+      # reachable from this computer only; set DB_BIND=0.0.0.0 in .env if another machine must connect
+      - "${DB_BIND:-127.0.0.1}:3307:3306"
     volumes:
       - db_data:/var/lib/mysql
       - ./init.sql:/docker-entrypoint-initdb.d/init.sql
@@ -28,7 +29,8 @@ services:
       - CUDA_VISIBLE_DEVICES=0
       - HF_TOKEN=${HF_TOKEN}
     ports:
-      - "8000:8000"
+      # the backend reaches the model over the internal network; set LLM_BIND for an AI host used by other machines
+      - "${LLM_BIND:-127.0.0.1}:8000:8000"
     deploy:
       resources:
         reservations:
@@ -69,6 +71,19 @@ services:
       # telemetry is on in docker: RAM / queue depth / latency every minute and FIFO queue timings (P2-11)
       TELEMETRY_INTERVAL_SECONDS: ${TELEMETRY_INTERVAL_SECONDS:-60}
       INFERENCE_QUEUE_LOGGING: ${INFERENCE_QUEUE_LOGGING:-1}
+      INFERENCE_QUEUE_MAX_WAIT_SECONDS: ${INFERENCE_QUEUE_MAX_WAIT_SECONDS:-1.0}
+      # public university data mounted below; loaded into kb_* tables and the search index on first start
+      PYTHONUNBUFFERED: "1"  # startup messages appear in docker logs at once
+      ACADEMIC_KB_DATA_DIR: /app/seed/repo/database/UniInfo
+      ACADEMIC_KB_CRAWLER_DIR: /app/seed/repo/sourceCode/Database/knowledgebase/crawler
+    volumes:
+      # (same layout as the repository: the loader scripts find the data relative to it)
+      - ../../../database/UniInfo:/app/seed/repo/database/UniInfo:ro
+      - ../knowledgebase/crawler:/app/seed/repo/sourceCode/Database/knowledgebase/crawler:ro
+      # keep retrieval indexes and logs when the container is recreated (not all of /app/data: the image
+      # ships the academic calendars there)
+      - backend_rag:/app/data/rag
+      - backend_logs:/app/logs
     ports:
       - "8080:8080"
     depends_on:
@@ -81,12 +96,14 @@ services:
     build: ./frontend
     container_name: schedule_frontend
     ports:
-      - "80:80"
+      - "${FRONTEND_BIND:-127.0.0.1}:80:80"
     networks:
       - internal_bridge
 
 volumes:
   db_data:
+  backend_rag:
+  backend_logs:
 
 networks:
   internal_bridge:

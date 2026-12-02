@@ -84,7 +84,9 @@ def _score(candidate: TimeSlot, prefer: str | None, avoid: str | None) -> float:
             return 0.0
     if avoid in TIME_OF_DAY:
         a, b = TIME_OF_DAY[avoid]
-        if a <= hour < b:
+        midnight = candidate.start.replace(hour=0, minute=0, second=0, microsecond=0)
+        # any overlap counts: a 17:30-19:00 block is not "outside the evening"
+        if candidate.start < midnight + timedelta(hours=b) and candidate.end > midnight + timedelta(hours=a):
             return 3.0
     return 1.0 if 8 <= hour < 21 else 2.0
 

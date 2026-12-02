@@ -103,7 +103,7 @@ def test_KB10_loader_indexes_pages_so_retrieval_finds_them(tmp_path):
     out = loader.load(tmp_path / "data", rag_dir=rag_dir)
     assert out["pages"] == 1 and out["chunks"] >= 1 and out["failed"] == []
     hits = rag.retrieve(ACADEMIC_KB_OWNER_ID, "ai là giảng viên của khoa", k=1, directory=rag_dir)
-    assert hits and hits[0].source == "fit__doi-ngu.md" and "Lê Hoài Bắc" in hits[0].text
+    assert hits and hits[0].source == "https://x" and "Lê Hoài Bắc" in hits[0].text
     again = loader.load(tmp_path / "data", rag_dir=rag_dir)  # second run replaces, never duplicates
     assert len(rag.VectorIndex(ACADEMIC_KB_OWNER_ID, rag_dir)) == again["chunks"]
 

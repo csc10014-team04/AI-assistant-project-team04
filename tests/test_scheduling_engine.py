@@ -206,15 +206,14 @@ def test_ENG17_free_slots_within_window_only():
 
 
 # ---- ENG-18: Soft event does not block free time --------------------------
-def test_ENG18_soft_task_event_does_not_block():
-    """Contract: TASK-kind events with is_hard=False do not reduce free time."""
+def test_ENG18_soft_task_event_still_occupies_its_time():
+    """Contract (team decision 12/2026): a soft block, e.g. a confirmed TASK, is busy time so work never stacks."""
     soft = ev(vn(8), vn(10), kind=EventKind.TASK, hard=False, eid=5)
     gaps_no_soft = find_free_slots([], vn(6), vn(22), 60)
     gaps_with_soft = find_free_slots([soft], vn(6), vn(22), 60)
     total_no = sum(g.duration_minutes() for g in gaps_no_soft)
     total_with = sum(g.duration_minutes() for g in gaps_with_soft)
-    # Soft events should NOT reduce free time
-    assert total_with == total_no
+    assert total_no - total_with == 120
 
 
 # ---- ENG-19: Hard EXAM event blocks free time like CLASS ------------------
