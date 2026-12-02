@@ -1342,5 +1342,116 @@ def test_reschedule_title_change_and_patch_proposal(client, db_session):
     assert child.task.title == "play volleyball"
     assert child.start_time == parent.start_time
     assert child.end_time == parent.end_time
+    db_session.commit()
+
+    # 5. POST /proposals/{id}/request-slot rejects hard conflicts (409), succeeds on free slot (200),
+    # and rejects already-ABANDONED proposals (409)
+    conflict_req = client.post(
+        f"/api/v1/proposals/{child.id}/request-slot",
+        headers=u["h"],
+        json={
+            "title": "play tennis",
+            "start_time": "2026-12-10T09:30:00+07:00",
+            "end_time": "2026-12-10T10:30:00+07:00",
+        },
+    )
+    assert conflict_req.status_code == 409
+    assert "Operating Systems" in conflict_req.json()["detail"]
+
+    ok_req = client.post(
+        f"/api/v1/proposals/{child.id}/request-slot",
+        headers=u["h"],
+        json={
+            "title": "play tennis",
+            "start_time": "2026-12-10T18:30:00+07:00",
+            "end_time": "2026-12-10T20:00:00+07:00",
+        },
+    )
+    assert ok_req.status_code == 200, ok_req.text
+    req_body = ok_req.json()
+    assert req_body["parent_id"] == child.id
+    assert req_body["task_title"] == "play tennis"
+    assert req_body["duration_minutes"] == 90
+    assert req_body["start_time"].startswith("2026-12-10T18:30:00")
+    assert "no conflicts" in req_body["rationale"]
+    assert client.get(f"/api/v1/proposals/{child.id}", headers=u["h"]).json()["status"] == "RESCHEDULED"
+
+    from models import Proposal, ProposalStatus
+    db_session.query(Proposal).filter(Proposal.id == req_body["id"]).update({"status": ProposalStatus.ABANDONED})
+    db_session.commit()
+    abandoned_req = client.post(
+        f"/api/v1/proposals/{req_body['id']}/request-slot",
+        headers=u["h"],
+        json={
+            "title": "play tennis",
+            "start_time": "2026-12-10T18:30:00+07:00",
+            "end_time": "2026-12-10T20:00:00+07:00",
+        },
+    )
+    assert abandoned_req.status_code == 409
+    assert "ABANDONED" in abandoned_req.json()["detail"]
+
+
+def test_event_priority_is_hard_and_allow_hard_edit_contract(client):
+    u = _register(client, "prio_user")
+
+    # POST /events accepts priority (1..3) and is_hard overrides and echoes priority/source in EventOut
+    res_cls = client.post(
+        "/api/v1/events",
+        headers=u["h"],
+        json={
+            "title": "Operating Systems",
+            "kind": "CLASS",
+            "room": "C.45",
+            "start_time": "2026-12-15T07:30:00+07:00",
+            "end_time": "2026-12-15T09:30:00+07:00",
+            "priority": 1,
+            "is_hard": True,
+        },
+    )
+    assert res_cls.status_code == 201, res_cls.text
+    ev = res_cls.json()
+    assert ev["priority"] == 1 and ev["is_hard"] is True and ev["source"] == "MANUAL"
+
+    # Metadata edits (title, room, priority) succeed directly on hard CLASS events
+    meta = client.patch(
+        f"/api/v1/events/{ev['id']}",
+        headers=u["h"],
+        json={"title": "Operating Systems (Room Change)", "room": "I.44", "priority": 2},
+    )
+    assert meta.status_code == 200, meta.text
+    assert meta.json()["title"] == "Operating Systems (Room Change)"
+    assert meta.json()["room"] == "I.44"
+    assert meta.json()["priority"] == 2
+
+    # Time edit without allow_hard_edit still returns 400 (backward compatible)
+    blocked = client.patch(
+        f"/api/v1/events/{ev['id']}",
+        headers=u["h"],
+        json={"start_time": "2026-12-15T09:30:00+07:00", "end_time": "2026-12-15T11:30:00+07:00"},
+    )
+    assert blocked.status_code == 400
+
+    # Time edit with allow_hard_edit=True shifts a single hard CLASS session and preserves metadata
+    shifted = client.patch(
+        f"/api/v1/events/{ev['id']}",
+        headers=u["h"],
+        json={
+            "start_time": "2026-12-15T09:30:00+07:00",
+            "end_time": "2026-12-15T11:30:00+07:00",
+            "allow_hard_edit": True,
+        },
+    )
+    assert shifted.status_code == 200, shifted.text
+    assert shifted.json()["start_time"].startswith("2026-12-15T09:30:00")
+
+    # Toggling is_hard=False allows subsequent time edits without allow_hard_edit
+    unhard = client.patch(
+        f"/api/v1/events/{ev['id']}",
+        headers=u["h"],
+        json={"is_hard": False, "start_time": "2026-12-15T13:30:00+07:00", "end_time": "2026-12-15T15:30:00+07:00"},
+    )
+    assert unhard.status_code == 200 and unhard.json()["is_hard"] is False
+
 
 

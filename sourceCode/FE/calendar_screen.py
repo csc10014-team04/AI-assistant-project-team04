@@ -533,7 +533,9 @@ class EventBlock(ButtonBehavior, FloatLayout):
         else:
             self.title = raw_title
 
-        self.is_hard = (self.kind in ["CLASS", "EXAM"])
+        self.is_hard = bool(
+            event_data["is_hard"] if "is_hard" in event_data else (self.kind in ["CLASS", "EXAM"])
+        )
         
         if self.kind == "CLASS": base_color = EV_CLASS
         elif self.kind == "EXAM": base_color = EV_EXAM
@@ -1176,17 +1178,23 @@ class CalendarHomeScreen(MDScreen):
                 y_from_top = start_min_from_midnight * pixels_per_min
                 child.y = self.timeline_height - y_from_top - child.height
 
+    def _ensure_loaded_for(self, target_val):
+        target_d = target_val.date() if isinstance(target_val, datetime) else target_val
+        store.ensure_date_loaded(api, target_d)
+
     def change_time_period(self, delta):
         if self.content_sm.current == "month_view":
             self.change_month(delta)
         else:
             if hasattr(self, 'current_week_start'):
                 self.current_week_start += timedelta(days=7 * delta)
+                self._ensure_loaded_for(self.current_week_start)
                 self.render_week_view()
 
     def shift_week_view_by_day(self, delta_days):
         if hasattr(self, 'current_week_start'):
             self.current_week_start += timedelta(days=delta_days)
+            self._ensure_loaded_for(self.current_week_start)
             self.render_week_view()
 
     def change_month(self, delta):
@@ -1197,6 +1205,7 @@ class CalendarHomeScreen(MDScreen):
             self.display_month, self.display_year = 12, self.display_year - 1
         else:
             self.display_month = new_month
+        self._ensure_loaded_for(datetime(self.display_year, self.display_month, 1).date())
         self.render_month_view()
 
     def open_month_selector(self, *args):
@@ -1209,6 +1218,7 @@ class CalendarHomeScreen(MDScreen):
     def on_month_selected_from_modal(self, selected_month, selected_year):
         self.display_month = selected_month
         self.display_year = selected_year
+        self._ensure_loaded_for(datetime(self.display_year, self.display_month, 1).date())
         self.render_month_view()
 
     def reset_view(self):

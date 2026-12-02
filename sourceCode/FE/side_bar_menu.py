@@ -30,13 +30,256 @@ from kivymd.uix.label import MDLabel
 from kivymd.uix.textfield import MDTextField, MDTextFieldHintText
 
 
-from api_client import api
+from api_client import api, format_api_error
 from event_store import store
 
 WHITE_COLOR = [1, 1, 1, 1]
 BLUE_COLOR = [0, 51/255, 204/255, 1]
 LIGHT_GRAY = [0.95, 0.95, 0.95, 1]
 BLACK_COLOR = [0,0,0,1]
+RED_ERROR_COLOR = [0.78, 0.08, 0.08, 1]
+
+
+def _perform_local_signout(sidebar=None, call_logout_api=True):
+    """Cancel alarms, reset UI screens safely without racing /assistant/reset, and switch to auth."""
+    if sidebar is not None:
+        try:
+            sidebar.dismiss()
+        except Exception:
+            pass
+    try:
+        from notifier import reminder_scheduler
+        reminder_scheduler.cancel_all()
+    except Exception:
+        pass
+    app = MDApp.get_running_app()
+    if app and app.root:
+        for scr_name, method_name in (("chat_home", "reset_state"), ("search_home", "reset_state"), ("calendar_home", "reset_view")):
+            try:
+                scr = app.root.get_screen(scr_name)
+                if hasattr(scr, method_name):
+                    if scr_name == "chat_home":
+                        getattr(scr, method_name)(sync_server=False)
+                    else:
+                        getattr(scr, method_name)()
+            except Exception:
+                pass
+    if call_logout_api:
+        api.logout()
+    else:
+        api.clear_session()
+    store.use_demo()
+    if app and app.root:
+        app.root.current = "auth_screen"
+
+
+class AccountSettingsModal(ModalView):
+    """Modal for changing username, password, or permanently deleting the account."""
+    def __init__(self, sidebar=None, **kwargs):
+        super().__init__(**kwargs)
+        self.sidebar = sidebar
+        self.size_hint = (0.92, None)
+        self.height = dp(520)
+        self.auto_dismiss = True
+        self.background_color = [0, 0, 0, 0.5]
+
+        root = MDBoxLayout(
+            orientation="vertical",
+            padding=dp(16),
+            spacing=dp(10),
+            md_bg_color=WHITE_COLOR,
+            radius=[dp(14)],
+        )
+        root.add_widget(MDLabel(
+            text="Account Settings",
+            bold=True,
+            font_style="Title",
+            role="medium",
+            theme_text_color="Custom",
+            text_color=BLUE_COLOR,
+            size_hint_y=None,
+            height=dp(30),
+        ))
+
+        scroll = ScrollView(size_hint=(1, 1))
+        body = MDBoxLayout(orientation="vertical", adaptive_height=True, spacing=dp(10))
+
+        # 1. Change Username
+        body.add_widget(MDLabel(text="Change Username", bold=True, font_style="Label", role="large", adaptive_height=True))
+        self.tf_new_user = MDTextField(
+            MDTextFieldHintText(text="New username (min 3 chars)"),
+            text=getattr(api, "username", "") or "",
+            mode="outlined",
+        )
+        self.tf_user_pw = MDTextField(
+            MDTextFieldHintText(text="Current password (if set)"),
+            password=True,
+            mode="outlined",
+        )
+        btn_user = MDButton(
+            MDButtonText(text="Update Username", theme_text_color="Custom", text_color=WHITE_COLOR),
+            style="filled",
+            theme_bg_color="Custom",
+            md_bg_color=BLUE_COLOR,
+            size_hint_x=1,
+            on_release=self._do_update_username,
+        )
+        body.add_widget(self.tf_new_user)
+        body.add_widget(self.tf_user_pw)
+        body.add_widget(btn_user)
+
+        # 2. Change Password
+        body.add_widget(MDLabel(text="Change Password", bold=True, font_style="Label", role="large", adaptive_height=True))
+        self.tf_cur_pw = MDTextField(
+            MDTextFieldHintText(text="Current password"),
+            password=True,
+            mode="outlined",
+        )
+        self.tf_new_pw = MDTextField(
+            MDTextFieldHintText(text="New password (min 8 chars, letters + numbers)"),
+            password=True,
+            mode="outlined",
+        )
+        btn_pw = MDButton(
+            MDButtonText(text="Change Password", theme_text_color="Custom", text_color=WHITE_COLOR),
+            style="filled",
+            theme_bg_color="Custom",
+            md_bg_color=BLUE_COLOR,
+            size_hint_x=1,
+            on_release=self._do_change_password,
+        )
+        body.add_widget(self.tf_cur_pw)
+        body.add_widget(self.tf_new_pw)
+        body.add_widget(btn_pw)
+
+        # 3. Danger Zone: Delete Account
+        body.add_widget(MDLabel(
+            text="Danger Zone: Delete Account",
+            bold=True,
+            font_style="Label",
+            role="large",
+            theme_text_color="Custom",
+            text_color=RED_ERROR_COLOR,
+            adaptive_height=True,
+        ))
+        self.tf_del_pw = MDTextField(
+            MDTextFieldHintText(text="Current password to confirm (if set)"),
+            password=True,
+            mode="outlined",
+        )
+        btn_del = MDButton(
+            MDButtonText(text="Delete Account Permanently", theme_text_color="Custom", text_color=WHITE_COLOR),
+            style="filled",
+            theme_bg_color="Custom",
+            md_bg_color=RED_ERROR_COLOR,
+            size_hint_x=1,
+            on_release=self._do_delete_account,
+        )
+        body.add_widget(self.tf_del_pw)
+        body.add_widget(btn_del)
+
+        scroll.add_widget(body)
+        root.add_widget(scroll)
+
+        self.lbl_status = MDLabel(
+            text="",
+            font_style="Body",
+            role="small",
+            theme_text_color="Custom",
+            text_color=RED_ERROR_COLOR,
+            adaptive_height=True,
+        )
+        root.add_widget(self.lbl_status)
+
+        btn_close = MDButton(
+            MDButtonText(text="Close", theme_text_color="Custom", text_color=BLUE_COLOR),
+            style="outlined",
+            size_hint_x=1,
+            on_release=self.dismiss,
+        )
+        root.add_widget(btn_close)
+        self.add_widget(root)
+
+    def _set_status(self, msg, is_error=True):
+        self.lbl_status.text_color = RED_ERROR_COLOR if is_error else [0, 0.55, 0.15, 1]
+        self.lbl_status.text = msg
+
+    def _do_update_username(self, *_):
+        new_u = (self.tf_new_user.text or "").strip()
+        pw = self.tf_user_pw.text or ""
+        if len(new_u) < 3:
+            self._set_status("Username must be at least 3 characters.")
+            return
+        self._set_status("Updating username...", is_error=False)
+
+        def _ok(req, res):
+            uname = res.get("username") if isinstance(res, dict) and res.get("username") else new_u
+            api.save_session(
+                token=api.access_token,
+                user_id=api.user_id,
+                display_name=api.display_name,
+                username=uname,
+                refresh_token=api.refresh_token,
+            )
+            if self.sidebar and hasattr(self.sidebar, "user_widget"):
+                self.sidebar.user_widget.lbl_username.text = f"@{uname}"
+            self.tf_user_pw.text = ""
+            self._set_status("Username updated!", is_error=False)
+
+        api.update_username(
+            new_u,
+            pw or None,
+            on_success=_ok,
+            on_failure=lambda req, res: self._set_status(format_api_error(res, "Failed to update username.")),
+            on_error=lambda req, err: self._set_status("Cannot connect to server."),
+        )
+
+    def _do_change_password(self, *_):
+        cur_pw = self.tf_cur_pw.text or ""
+        new_pw = self.tf_new_pw.text or ""
+        if not cur_pw or len(new_pw) < 8:
+            self._set_status("Enter current password and a new password (>= 8 chars).")
+            return
+        self._set_status("Changing password...", is_error=False)
+
+        def _ok(req, res):
+            if isinstance(res, dict) and res.get("access_token"):
+                api.save_session(
+                    token=res.get("access_token"),
+                    user_id=res.get("user_id") or api.user_id,
+                    display_name=api.display_name,
+                    username=api.username,
+                    refresh_token=res.get("refresh_token") or api.refresh_token,
+                )
+            self.tf_cur_pw.text = ""
+            self.tf_new_pw.text = ""
+            self._set_status("Password changed successfully!", is_error=False)
+
+        api.change_password(
+            cur_pw,
+            new_pw,
+            on_success=_ok,
+            on_failure=lambda req, res: self._set_status(format_api_error(res, "Failed to change password.")),
+            on_error=lambda req, err: self._set_status("Cannot connect to server."),
+        )
+
+    def _do_delete_account(self, *_):
+        pw = self.tf_del_pw.text or None
+        self._set_status("Deleting account...", is_error=False)
+
+        def _ok(req, res):
+            self.dismiss()
+            _perform_local_signout(sidebar=self.sidebar, call_logout_api=False)
+
+        api.delete_account(
+            current_password=pw,
+            confirm=True,
+            on_success=_ok,
+            on_failure=lambda req, res: self._set_status(format_api_error(res, "Failed to delete account.")),
+            on_error=lambda req, err: self._set_status("Cannot connect to server."),
+        )
+
+
 # ==============================================================================
 # WIDGET THÔNG TIN TÀI KHOẢN (CỐ ĐỊNH DƯỚI CÙNG)
 # ==============================================================================
@@ -50,6 +293,13 @@ class UserAccountWidget(ButtonBehavior, MDBoxLayout):
         self.padding = dp(10)
         self.md_bg_color = LIGHT_GRAY
         
+        self.account_btn = MDButton(
+            MDButtonText(text="Account Settings", text_color=BLUE_COLOR),
+            style="outlined", size_hint_x=1, pos_hint={"center_x": 0.5},
+            opacity=0, disabled=True
+        )
+        self.account_btn.bind(on_release=self.open_account_settings)
+
         # Nút đăng xuất (mặc định ẩn)
         self.logout_btn = MDButton(
             MDButtonText(text="Log out", text_color=[1, 0, 0, 1]),
@@ -57,7 +307,8 @@ class UserAccountWidget(ButtonBehavior, MDBoxLayout):
             opacity=0, disabled=True
         )
         self.logout_btn.bind(on_release=self.do_logout)
-        self.logout_container = MDBoxLayout(size_hint_y=None, height=0, opacity=0)
+        self.logout_container = MDBoxLayout(orientation="vertical", size_hint_y=None, height=0, opacity=0, spacing=dp(6))
+        self.logout_container.add_widget(self.account_btn)
         self.logout_container.add_widget(self.logout_btn)
         
         # Thông tin user
@@ -73,39 +324,24 @@ class UserAccountWidget(ButtonBehavior, MDBoxLayout):
         self.add_widget(self.logout_container)
         self.add_widget(self.info_box)
 
+    def _set_expanded(self, expanded):
+        self.logout_container.height = dp(88) if expanded else 0
+        self.logout_container.opacity = 1 if expanded else 0
+        for btn in (self.account_btn, self.logout_btn):
+            btn.disabled = not expanded
+            btn.opacity = 1 if expanded else 0
+        self.height = dp(148) if expanded else dp(60)
+
     def on_release(self):
-        # Toggle hiển thị nút Đăng xuất
-        is_hidden = self.logout_container.height == 0
-        self.logout_container.height = dp(40) if is_hidden else 0
-        self.logout_container.opacity = 1 if is_hidden else 0
-        self.logout_btn.disabled = not is_hidden
-        self.logout_btn.opacity = 1 if is_hidden else 0
-        self.height = dp(100) if is_hidden else dp(60)
+        # Toggle hiển thị nút Tài khoản & Đăng xuất
+        self._set_expanded(self.logout_container.height == 0)
+
+    def open_account_settings(self, instance):
+        self._set_expanded(False)
+        AccountSettingsModal(sidebar=self.sidebar).open()
 
     def do_logout(self, instance):
-        if self.sidebar is not None:
-            try:
-                self.sidebar.dismiss()
-            except Exception:
-                pass
-        try:
-            from notifier import reminder_scheduler
-            reminder_scheduler.cancel_all()
-        except Exception:
-            pass
-        app = MDApp.get_running_app()
-        if app and app.root:
-            for scr_name, method_name in (("chat_home", "reset_state"), ("search_home", "reset_state"), ("calendar_home", "reset_view")):
-                try:
-                    scr = app.root.get_screen(scr_name)
-                    if hasattr(scr, method_name):
-                        getattr(scr, method_name)()
-                except Exception:
-                    pass
-        api.logout()
-        store.use_demo()
-        if app and app.root:
-            app.root.current = "auth_screen" # Chuyển về màn hình đăng nhập
+        _perform_local_signout(sidebar=self.sidebar, call_logout_api=True)
 
 
 
@@ -511,17 +747,16 @@ class SchedulePreferencesDialog(ModalView):
         return _TfProxy(self)
 
     def show_time_picker(self, mode):
+        from event_modals import Time30mPickerModal
         lbl = self.lbl_start_sleep if mode == "start" else self.lbl_end_sleep
         btn_text = lbl.text if lbl else ""
         match = re.search(r"(\d{1,2}:\d{2})", btn_text)
         curr_time = match.group(1) if match else ("23:30" if mode == "start" else "06:30")
-        picker = SimpleTimePicker(
-            mode=mode,
-            current_time=curr_time,
+        Time30mPickerModal(
             title="Select Bedtime" if mode == "start" else "Select Wake-up Time",
-            callback=self.on_time_save
-        )
-        picker.open()
+            current_time=curr_time,
+            on_select=lambda ts, m=mode: self.on_time_save(ts, m),
+        ).open()
 
     def on_time_save(self, time_obj, mode):
         time_str = time_obj.strftime("%H:%M") if hasattr(time_obj, "strftime") else str(time_obj)
@@ -535,7 +770,7 @@ class SchedulePreferencesDialog(ModalView):
             title="Break duration between sessions (mins)",
             current_val=self.break_minutes,
             start_min=0,
-            max_min=120,
+            max_min=360,
             step_min=15,
             on_select=self.on_break_save
         )
@@ -550,7 +785,7 @@ class SchedulePreferencesDialog(ModalView):
         picker = DurationGridPickerModal(
             title="Max continuous session (mins)",
             current_val=self.max_continuous_minutes,
-            start_min=30,
+            start_min=15,
             max_min=720,
             step_min=15,
             on_select=self.on_max_duration_save
@@ -688,6 +923,16 @@ class SideBarMenu(ModalView):
         snooze_row.add_widget(self.tf_snooze_m)
         self.menu_list.add_widget(snooze_row)
 
+        btn_tasks_queue = MDButton(
+            MDButtonText(text="Priority Tasks Queue", text_color=BLUE_COLOR),
+            style="outlined",
+            size_hint_x=1,
+            size_hint_y=None,
+            height=dp(42),
+            on_release=self._open_tasks_queue,
+        )
+        self.menu_list.add_widget(btn_tasks_queue)
+
         # Header Tùy chọn xếp lịch
         pref_title = MDLabel(
             text="Scheduling Preferences",
@@ -729,7 +974,7 @@ class SideBarMenu(ModalView):
         bedtime_box.add_widget(self.btn_end_sleep)
         self.menu_list.add_widget(bedtime_box)
 
-        # 2. Thời gian nghỉ đệm (Grid 5 cột: 0 - 120 phút)
+        # 2. Thời gian nghỉ đệm (0 - 360 phút)
         self.menu_list.add_widget(MDLabel(
             text="Break between sessions:",
             font_style="Body",
@@ -749,7 +994,7 @@ class SideBarMenu(ModalView):
         )
         self.menu_list.add_widget(self.btn_break)
 
-        # 3. Thời lượng liên tục tối đa (Grid 5 cột: 30 - 720 phút)
+        # 3. Thời lượng liên tục tối đa (15 - 720 phút)
         self.menu_list.add_widget(MDLabel(
             text="Max continuous session:",
             font_style="Body",
@@ -865,18 +1110,17 @@ class SideBarMenu(ModalView):
         return _TfProxy(self)
 
     def show_time_picker(self, mode):
-        """Mở modal chọn giờ (Grid 4 cột 15 phút: :00, :15, :30, :45)."""
+        """Mở modal chọn giờ dạng bánh xe (00..23 x 00, 15, 30, 45)."""
+        from event_modals import Time30mPickerModal
         btn = self.btn_start_sleep if mode == "start" else self.btn_end_sleep
         btn_text = btn.children[0].text if btn.children else ""
         match = re.search(r"(\d{1,2}:\d{2})", btn_text)
         curr_time = match.group(1) if match else ("23:30" if mode == "start" else "06:30")
-        picker = SimpleTimePicker(
-            mode=mode,
-            current_time=curr_time,
+        Time30mPickerModal(
             title="Select Bedtime" if mode == "start" else "Select Wake-up Time",
-            callback=self.on_time_save
-        )
-        picker.open()
+            current_time=curr_time,
+            on_select=lambda ts, m=mode: self.on_time_save(ts, m),
+        ).open()
 
     def on_time_save(self, time_obj, mode):
         """Cập nhật nhãn nút giờ ngủ / thức dậy sau khi người dùng chọn mốc thời gian."""
@@ -886,13 +1130,19 @@ class SideBarMenu(ModalView):
         else:
             self.lbl_end_sleep.text = f"Wake: {time_str}"
 
+    def _open_tasks_queue(self, *args):
+        """Dismiss sidebar and open the Priority Tasks Queue modal."""
+        self.dismiss()
+        from event_modals import TasksQueueModal
+        TasksQueueModal().open()
+
     def show_break_picker(self, *args):
-        """Mở modal chọn thời gian nghỉ giữa ca (Grid 5 cột: 0 - 120 phút, scale 15 phút)."""
+        """Mở modal chọn thời gian nghỉ giữa ca (0 - 360 phút, scale 15 phút)."""
         picker = DurationGridPickerModal(
             title="Break duration between sessions (mins)",
             current_val=self.break_minutes,
             start_min=0,
-            max_min=120,
+            max_min=360,
             step_min=15,
             on_select=self.on_break_save
         )
@@ -905,11 +1155,11 @@ class SideBarMenu(ModalView):
             self.lbl_break.text = f"{self.break_minutes} mins"
 
     def show_max_duration_picker(self, *args):
-        """Mở modal chọn thời lượng liên tục tối đa (Grid 5 cột: 30 - 720 phút, scale 15 phút)."""
+        """Mở modal chọn thời lượng liên tục tối đa (15 - 720 phút, scale 15 phút)."""
         picker = DurationGridPickerModal(
             title="Max continuous session (mins)",
             current_val=self.max_continuous_minutes,
-            start_min=30,
+            start_min=15,
             max_min=720,
             step_min=15,
             on_select=self.on_max_duration_save
@@ -926,23 +1176,51 @@ class SideBarMenu(ModalView):
         """Lưu cấu hình xếp lịch vào Local Store và gửi cập nhật lên Backend Server."""
         start_txt = self.lbl_start_sleep.text if hasattr(self, "lbl_start_sleep") else "Sleep: 23:30"
         end_txt = self.lbl_end_sleep.text if hasattr(self, "lbl_end_sleep") else "Wake: 06:30"
+        m_start = re.search(r"(\d{1,2}:\d{2})", start_txt)
+        m_end = re.search(r"(\d{1,2}:\d{2})", end_txt)
+        s_start = m_start.group(1) if m_start else "23:30"
+        s_end = m_end.group(1) if m_end else "06:30"
+
         payload = {
-            "sleep_schedule": f"{start_txt} - {end_txt}",
-            "min_break_minutes": self.break_minutes,
-            "max_continuous_minutes": self.max_continuous_minutes,
+            "sleep_start": s_start,
+            "sleep_end": s_end,
+            "min_break_minutes": int(self.break_minutes),
+            "max_block_minutes": int(self.max_continuous_minutes),
         }
+        local_record = dict(payload)
+        local_record["sleep_schedule"] = f"{start_txt} - {end_txt}"
         pref_key = f"user_preferences_{api.user_id or 'guest'}"
         try:
-            api.store.put(pref_key, **payload)
+            api.store.put(pref_key, **local_record)
         except Exception:
             pass
 
         def on_ok(req, res):
+            if isinstance(res, dict):
+                srv_s = res.get("sleep_start")
+                srv_e = res.get("sleep_end")
+                if srv_s and hasattr(self, "lbl_start_sleep"):
+                    self.lbl_start_sleep.text = f"Sleep: {srv_s}"
+                if srv_e and hasattr(self, "lbl_end_sleep"):
+                    self.lbl_end_sleep.text = f"Wake: {srv_e}"
+                if res.get("min_break_minutes") is not None:
+                    self.break_minutes = int(res["min_break_minutes"])
+                    if hasattr(self, "lbl_break"):
+                        self.lbl_break.text = f"{self.break_minutes} mins"
+                if res.get("max_block_minutes") is not None:
+                    self.max_continuous_minutes = int(res["max_block_minutes"])
+                    if hasattr(self, "lbl_max_duration"):
+                        self.lbl_max_duration.text = f"{self.max_continuous_minutes} mins"
             self.lbl_pref_status.text_color = [0, 0.6, 0, 1]
             self.lbl_pref_status.text = "Preferences saved successfully!"
             Clock.schedule_once(lambda dt: setattr(self.lbl_pref_status, "text", ""), 3)
 
-        def on_local_only(req, res_or_err):
+        def on_fail(req, res):
+            self.lbl_pref_status.text_color = RED_ERROR_COLOR
+            self.lbl_pref_status.text = format_api_error(res, "Invalid preferences.")
+            Clock.schedule_once(lambda dt: setattr(self.lbl_pref_status, "text", ""), 4)
+
+        def on_local_only(req, err):
             self.lbl_pref_status.text_color = [0.85, 0.45, 0, 1]
             self.lbl_pref_status.text = "Saved locally only (server offline)."
             Clock.schedule_once(lambda dt: setattr(self.lbl_pref_status, "text", ""), 4)
@@ -950,7 +1228,7 @@ class SideBarMenu(ModalView):
         api.save_preferences(
             payload,
             on_success=on_ok,
-            on_failure=on_local_only,
+            on_failure=on_fail,
             on_error=on_local_only,
         )
 
@@ -960,8 +1238,12 @@ class SideBarMenu(ModalView):
         try:
             if api.store.exists(pref_key):
                 data = api.store.get(pref_key)
+                if data.get("sleep_start") and hasattr(self, "lbl_start_sleep"):
+                    self.lbl_start_sleep.text = f"Sleep: {data['sleep_start']}"
+                if data.get("sleep_end") and hasattr(self, "lbl_end_sleep"):
+                    self.lbl_end_sleep.text = f"Wake: {data['sleep_end']}"
                 sched = data.get("sleep_schedule", "")
-                if " - " in sched:
+                if " - " in sched and not (data.get("sleep_start") and data.get("sleep_end")):
                     parts = sched.split(" - ")
                     if len(parts) == 2 and hasattr(self, "lbl_start_sleep") and hasattr(self, "lbl_end_sleep"):
                         self.lbl_start_sleep.text = parts[0]
@@ -970,8 +1252,11 @@ class SideBarMenu(ModalView):
                     self.break_minutes = int(data["min_break_minutes"])
                     if hasattr(self, 'lbl_break'):
                         self.lbl_break.text = f"{self.break_minutes} mins"
-                if data.get("max_continuous_minutes") is not None:
-                    self.max_continuous_minutes = int(data["max_continuous_minutes"])
+                max_blk = data.get("max_block_minutes")
+                if max_blk is None:
+                    max_blk = data.get("max_continuous_minutes")
+                if max_blk is not None:
+                    self.max_continuous_minutes = int(max_blk)
                     if hasattr(self, 'lbl_max_duration'):
                         self.lbl_max_duration.text = f"{self.max_continuous_minutes} mins"
         except Exception:
@@ -995,7 +1280,7 @@ class SideBarMenu(ModalView):
                     if hasattr(self, 'lbl_max_duration'):
                         self.lbl_max_duration.text = f"{self.max_continuous_minutes} mins"
 
-        if getattr(api, "token", None):
+        if getattr(api, "access_token", None) or getattr(api, "token", None):
             api.get_preferences(
                 on_success=on_server_pref,
                 on_failure=lambda req, res: None,
@@ -1023,10 +1308,7 @@ class SideBarMenu(ModalView):
         uname_display = f"@{uname}" if not uname.startswith("ID:") else uname
         self.user_widget.lbl_display.text = disp
         self.user_widget.lbl_username.text = uname_display
-        self.user_widget.logout_container.height = 0
-        self.user_widget.logout_container.opacity = 0
-        self.user_widget.logout_btn.disabled = True
-        self.user_widget.height = dp(60)
+        self.user_widget._set_expanded(False)
 
         super().open(*args, **kwargs)
         anim = Animation(x=0, duration=0.25, t='out_quad')
@@ -1042,12 +1324,9 @@ class SideBarMenu(ModalView):
         return True 
 
     def on_touch_down(self, touch):
-        # Tự động gập nút Đăng xuất nếu bấm ra ngoài vùng UserAccountWidget
+        # Tự động gập nút Tài khoản & Đăng xuất nếu bấm ra ngoài vùng UserAccountWidget
         if not self.user_widget.collide_point(*touch.pos):
-            self.user_widget.logout_container.height = 0
-            self.user_widget.logout_container.opacity = 0
-            self.user_widget.logout_btn.disabled = True
-            self.user_widget.height = dp(60)
+            self.user_widget._set_expanded(False)
         return super().on_touch_down(touch)
 
 # ==============================================================================

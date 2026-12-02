@@ -1476,7 +1476,11 @@ def _ocr_with_lang_fallback(ocr_fn: Any, image: Any, **kwargs: Any) -> Any:
 
 def _prepare_ocr_image(image: Any) -> Any:
     """upscale small raster screenshots (e.g. web timetable captures) and normalize to RGB for sharper OCR."""
-    prepared = image.convert("RGB") if getattr(image, "mode", None) != "RGB" else image
+    if getattr(image, "mode", None) != "RGB":
+        prepared = image.convert("RGB")
+    else:
+        image.load()  # materialize pixels before caller's Image.open() context closes fp
+        prepared = image.copy()
     width, height = prepared.size
     if width <= 0 or height <= 0:
         return prepared

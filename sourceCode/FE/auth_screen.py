@@ -17,7 +17,7 @@ from kivymd.uix.boxlayout import MDBoxLayout
 from kivymd.uix.button import MDIconButton
 from kivymd.uix.textfield import MDTextField, MDTextFieldHintText, MDTextFieldTrailingIcon
 from kivymd.uix.label import MDLabel
-from api_client import api
+from api_client import api, format_api_error
 from event_store import store
 from notifier import reminder_scheduler
 
@@ -115,7 +115,7 @@ class ServerConfigModal(ModalView):
         super().__init__(**kwargs)
         self.on_saved = on_saved
         self.size_hint = (0.9, None)
-        self.height = dp(265)
+        self.height = dp(325)
         self.background_color = [0, 0, 0, 0]
         self.auto_dismiss = True
 
@@ -167,6 +167,9 @@ class ServerConfigModal(ModalView):
             height=dp(18),
         )
 
+        btn_test = CustomButton(text="TEST CONNECTION", is_outlined=True, size_hint_y=None, height=dp(38))
+        btn_test.bind(on_release=self._test_connection)
+
         btn_row = BoxLayout(orientation="horizontal", spacing=dp(10), size_hint_y=None, height=dp(42))
         btn_save = CustomButton(text="SAVE", bg_color=BLUE_COLOR, size_hint_x=0.5)
         btn_save.bind(on_release=self._save_url)
@@ -179,14 +182,44 @@ class ServerConfigModal(ModalView):
         container.add_widget(hint)
         container.add_widget(self.url_field)
         container.add_widget(self.err_lbl)
+        container.add_widget(btn_test)
         container.add_widget(btn_row)
         self.add_widget(container)
 
-    def _save_url(self, *args):
-        """Kiểm tra định dạng URL hợp lệ rồi lưu vào api_client (auth_session.json)."""
+    def _validate_url_text(self):
         new_url = (self.url_field.text or "").strip().rstrip("/")
         if not new_url.startswith(("http://", "https://")) or len(new_url) <= 8:
+            self.err_lbl.text_color = RED_COLOR
             self.err_lbl.text = "URL start with http:// or https://"
+            return None
+        return new_url
+
+    def _test_connection(self, *args):
+        new_url = self._validate_url_text()
+        if not new_url:
+            return
+        self.err_lbl.text_color = BLUE_COLOR
+        self.err_lbl.text = "Checking server health..."
+
+        def _ok(req, res):
+            self.err_lbl.text_color = [0.05, 0.52, 0.22, 1]
+            self.err_lbl.text = "Server reachable!"
+
+        def _fail(req, res):
+            self.err_lbl.text_color = RED_COLOR
+            code = getattr(req, "resp_status", None)
+            self.err_lbl.text = format_api_error(res, f"Server returned HTTP {code}.")
+
+        def _err(req, err):
+            self.err_lbl.text_color = RED_COLOR
+            self.err_lbl.text = "Cannot reach server."
+
+        api.check_health(on_success=_ok, on_failure=_fail, on_error=_err, base_url=new_url)
+
+    def _save_url(self, *args):
+        """Kiểm tra định dạng URL hợp lệ rồi lưu vào api_client (auth_session.json)."""
+        new_url = self._validate_url_text()
+        if not new_url:
             return
         api.set_base_url(new_url)
         if callable(self.on_saved):
@@ -438,6 +471,9 @@ class AuthScreen(MDScreen):
         )
 
     def on_register_success(self, req, result):
+        if isinstance(result, dict) and result.get("access_token"):
+            self.on_login_success(req, result)
+            return
         self.clear_error()
         self._reset_inputs()
         self.switch_tab("login_tab", "right")
@@ -446,16 +482,9 @@ class AuthScreen(MDScreen):
         status_code = req.resp_status
         if status_code == 409:
             self.show_error("Username already exists")
-        elif status_code == 422 and isinstance(result, dict):
-            detail = result.get("detail")
-            if isinstance(detail, list) and detail:
-                msg = detail[0].get("msg") if isinstance(detail[0], dict) else str(detail[0])
-                self.show_error(str(msg or "Invalid registration input."))
-            else:
-                self.show_error(str(detail or "Invalid registration input."))
         else:
-            detail = result.get("detail") if isinstance(result, dict) else None
-            self.show_error(str(detail) if detail else f"System error ({status_code}). Please try again later.")
+            fallback = "Invalid registration input." if status_code == 422 else f"System error ({status_code}). Please try again later."
+            self.show_error(format_api_error(result, fallback))
 
     def do_login(self, username, password):
         self.clear_error()
@@ -495,9 +524,14 @@ class AuthScreen(MDScreen):
         if status_code == 401:
             self.show_error("Invalid username or password!")
         elif status_code == 429:
-            self.show_error("Too many failed login attempts. Please wait a few minutes and try again.")
+            headers = getattr(req, "resp_headers", None) or {}
+            retry_after = headers.get("Retry-After") or headers.get("retry-after")
+            if retry_after:
+                self.show_error(f"Too many failed login attempts. Please wait {retry_after}s and try again.")
+            else:
+                self.show_error("Too many failed login attempts. Please wait a few minutes and try again.")
         else:
-            self.show_error(f"Login failed ({status_code})")
+            self.show_error(format_api_error(result, f"Login failed ({status_code})"))
 
     def on_network_error(self, req, error):
         self.show_error("Cannot connect to server. Please check your network connection.")

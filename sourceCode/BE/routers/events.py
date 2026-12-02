@@ -28,6 +28,8 @@ class CreateEventRequest(BaseModel):
     room: str | None = Field(default=None, max_length=100)
     is_important: bool = False
     allow_conflict: bool = False
+    priority: int | None = Field(default=None, ge=1, le=3)
+    is_hard: bool | None = None
     recurrence_rule: str | None = Field(default=None, max_length=255)
     description: str | None = None
 
@@ -39,6 +41,9 @@ class EventPatchRequest(BaseModel):
     allow_conflict: bool | None = None
     title: str | None = None
     room: str | None = None
+    priority: int | None = Field(default=None, ge=1, le=3)
+    is_hard: bool | None = None
+    allow_hard_edit: bool = False
 
 
 class ReminderAuditRequest(BaseModel):
@@ -55,6 +60,8 @@ class EventOut(BaseModel):
     end_time: str
     is_hard: bool
     is_important: bool
+    priority: int = 3
+    source: str = "MANUAL"
 
 
 def _event_out(e: Event) -> EventOut:
@@ -67,6 +74,8 @@ def _event_out(e: Event) -> EventOut:
         end_time=from_db_to_vn(e.end_time).isoformat(),
         is_hard=e.is_hard,
         is_important=e.is_important,
+        priority=e.priority,
+        source=e.source.value if hasattr(e.source, "value") else str(e.source),
     )
 
 
@@ -118,6 +127,10 @@ def create_event(
                 f"time slot conflicts with: {', '.join(sorted({ev.title for ev in conflicts}))}",
             )
 
+    default_priority = 1 if body.kind in (EventKind.EXAM, EventKind.DEADLINE) else (2 if body.kind == EventKind.CLASS else 3)
+    resolved_priority = body.priority if body.priority is not None else default_priority
+    resolved_is_hard = (body.kind in (EventKind.CLASS, EventKind.EXAM)) if body.is_hard is None else bool(body.is_hard)
+
     event = Event(
         owner_id=current_user.id,
         title=clean_title,
@@ -126,7 +139,8 @@ def create_event(
         source=EventSource.MANUAL,
         start_time=to_db_utc(start_aware),
         end_time=to_db_utc(end_aware),
-        is_hard=body.kind in (EventKind.CLASS, EventKind.EXAM),
+        is_hard=resolved_is_hard,
+        priority=resolved_priority,
         is_important=bool(body.is_important),
     )
     db.add(event)
@@ -150,7 +164,7 @@ def patch_event(
     event = _get_event(db, current_user.id, event_id)
     start_changed = False
     if body.start_time is not None or body.end_time is not None:
-        if event.is_hard and event.kind != EventKind.DEADLINE:
+        if event.is_hard and event.kind != EventKind.DEADLINE and not body.allow_hard_edit and body.is_hard is not False:
             raise HTTPException(status.HTTP_400_BAD_REQUEST, "cannot edit time of hard events (CLASS/EXAM)")
         cand_start = to_db_utc(_parse_aware_dt(body.start_time)) if body.start_time is not None else event.start_time
         cand_end = to_db_utc(_parse_aware_dt(body.end_time)) if body.end_time is not None else event.end_time
@@ -209,6 +223,12 @@ def patch_event(
 
     if body.room is not None:
         event.room = body.room.strip() or None
+
+    if body.priority is not None:
+        event.priority = body.priority
+
+    if body.is_hard is not None:
+        event.is_hard = bool(body.is_hard)
 
     db.commit()
     db.refresh(event)

@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import date, datetime
 import webbrowser
 from kivy.metrics import dp
 from kivy.core.window import Window
@@ -46,7 +46,7 @@ from kivymd.uix.boxlayout import MDBoxLayout
 from kivymd.uix.label import MDLabel
 from kivy.metrics import dp
 from kivy.graphics import Color, RoundedRectangle, Line
-from datetime import datetime
+from datetime import date, datetime
 import webbrowser
 
 class EventCard(ButtonBehavior, MDBoxLayout):
@@ -110,12 +110,13 @@ class EventCard(ButtonBehavior, MDBoxLayout):
         start_time_str = start_dt.strftime("%H:%M")
         end_time_str = end_dt.strftime("%H:%M")
         title = escape_markup(str(event.get("title") or "(untitled)"))
+        prio_tag = self._priority_tag(event)
         room = event.get("room")
         room_clean = str(room).strip() if (room and str(room).strip() and str(room).lower() not in ("none", "null")) else ""
 
         if event.get("kind") == "DEADLINE":
             lbl_deadline = MDLabel(
-                text=f"[b]Deadline:[/b] {title} - {end_time_str} ({date_str})",
+                text=f"[b]Deadline:[/b] {title}{prio_tag} - {end_time_str} ({date_str})",
                 markup=True, halign='left', valign='top',
                 theme_text_color="Custom", text_color=BLACK_COLOR,
                 adaptive_height=True, size_hint_x=1
@@ -129,7 +130,7 @@ class EventCard(ButtonBehavior, MDBoxLayout):
                 adaptive_height=True, size_hint_x=1
             )
             lbl_title = MDLabel(
-                text=f"Event: {title}",
+                text=f"Event: {title}{prio_tag}",
                 markup=True, halign='left',
                 theme_text_color="Custom", text_color=BLACK_COLOR,
                 adaptive_height=True, size_hint_x=1
@@ -158,6 +159,14 @@ class EventCard(ButtonBehavior, MDBoxLayout):
         
         # Thiết lập chiều cao khởi tạo ngay tức thì để Kivy render không bị co giật
         self.height = len(self.labels) * dp(24) + dp(20)
+
+    @staticmethod
+    def _priority_tag(ev):
+        try:
+            p = int(ev.get("priority")) if ev.get("priority") is not None else None
+        except (TypeError, ValueError):
+            p = None
+        return f" [P{p}]" if p in (1, 2, 3) else ""
 
     def _on_content_height(self, instance, val):
         self.height = val + dp(20)
@@ -194,13 +203,14 @@ class EventCard(ButtonBehavior, MDBoxLayout):
             s_str = st.strftime("%H:%M")
             e_str = et.strftime("%H:%M")
             title_escaped = escape_markup(str(self.event.get("title") or "(untitled)"))
+            prio_tag = self._priority_tag(self.event)
             if self.event.get("kind") == "DEADLINE":
                 if self.labels:
-                    self.labels[0].text = f"[b]Deadline:[/b] {title_escaped} - {e_str} ({date_str})"
+                    self.labels[0].text = f"[b]Deadline:[/b] {title_escaped}{prio_tag} - {e_str} ({date_str})"
             else:
                 if len(self.labels) >= 3:
                     self.labels[0].text = f"[b]{day_str}, {date_str}:[/b]"
-                    self.labels[1].text = f"Event: {title_escaped}"
+                    self.labels[1].text = f"Event: {title_escaped}{prio_tag}"
                     self.labels[2].text = f"Time: {s_str} - {e_str}"
             room = self.event.get("room")
             room_clean = str(room).strip() if (room and str(room).strip() and str(room).lower() not in ("none", "null")) else ""
@@ -292,6 +302,9 @@ class SearchScreen(MDScreen):
             "TASK": True, "DEADLINE": True
         }
         self.filter_important_only = False
+        self.filter_room = ""
+        self.filter_start_date = ""
+        self.filter_end_date = ""
 
         # Phân trang lazy loading: vẽ 15 thẻ mỗi đợt khi cuộn để chống giật lag
         self._all_matching_events = []
@@ -545,14 +558,16 @@ class SearchScreen(MDScreen):
     # --- POPUP BỘ LỌC ---
     # --- POPUP BỘ LỌC ---
     def open_filter_modal(self, *args):
+        from event_modals import DatePickerModal
+        from api_client import VN_TZ
         self.filter_modal = ModalView(
-            size_hint=(0.9, None), height=dp(250), 
+            size_hint=(0.92, None), height=dp(440),
             background_color=[0, 0, 0, 0.5], auto_dismiss=True
         )
         
         modal_content = BoxLayout(
             orientation='vertical', 
-            padding=[dp(20), dp(20), dp(20), dp(20)], 
+            padding=[dp(20), dp(18), dp(20), dp(18)], 
             spacing=dp(10)
         )
         
@@ -574,11 +589,11 @@ class SearchScreen(MDScreen):
         
         lbl_title = Label(
             text="EVENT FILTERS", bold=True, color=BLACK_COLOR,
-            size_hint_y=None, height=dp(30) 
+            size_hint_y=None, height=dp(28)
         )
         modal_content.add_widget(lbl_title)
         
-        grid = GridLayout(cols=2, size_hint_y=None, spacing=dp(5))
+        grid = GridLayout(cols=2, size_hint_y=None, spacing=dp(4))
         grid.bind(minimum_height=grid.setter('height'))
         
         options = {
@@ -589,14 +604,16 @@ class SearchScreen(MDScreen):
         
         def update_filter(key):
             return lambda inst, val: self.active_filters.update({key: val})
-            
+
+        kind_chks = {}
         for key, text_val in options.items():
-            box = BoxLayout(orientation='horizontal', size_hint_y=None, height=dp(35))
+            box = BoxLayout(orientation='horizontal', size_hint_y=None, height=dp(34))
             chk = CheckBox(
                 active=self.active_filters.get(key, True), 
-                size_hint=(None, None), size=(dp(35), dp(35)), color=BLUE_COLOR
+                size_hint=(None, None), size=(dp(34), dp(34)), color=BLUE_COLOR
             )
             chk.bind(active=update_filter(key))
+            kind_chks[key] = chk
             
             lbl_item = Label(text=text_val, color=BLACK_COLOR, halign="left", valign="center")
             lbl_item.bind(size=lbl_item.setter('text_size'))
@@ -605,10 +622,10 @@ class SearchScreen(MDScreen):
             box.add_widget(lbl_item)
             grid.add_widget(box)
             
-        box_imp = BoxLayout(orientation='horizontal', size_hint_y=None, height=dp(35))
+        box_imp = BoxLayout(orientation='horizontal', size_hint_y=None, height=dp(34))
         chk_imp = CheckBox(
             active=getattr(self, 'filter_important_only', False), 
-            size_hint=(None, None), size=(dp(35), dp(35)), color=BLUE_COLOR
+            size_hint=(None, None), size=(dp(34), dp(34)), color=BLUE_COLOR
         )
         chk_imp.bind(active=lambda inst, val: setattr(self, 'filter_important_only', val))
         
@@ -620,11 +637,80 @@ class SearchScreen(MDScreen):
         grid.add_widget(box_imp)
         
         modal_content.add_widget(grid)
+
+        room_row = BoxLayout(orientation='horizontal', size_hint_y=None, height=dp(36), spacing=dp(8))
+        lbl_room = Label(text="Room:", color=BLACK_COLOR, bold=True, size_hint_x=0.25, halign="left", valign="center")
+        lbl_room.bind(size=lbl_room.setter('text_size'))
+        self._flt_room_input = TextInput(
+            text=getattr(self, "filter_room", ""),
+            hint_text="Optional (e.g. B4-202)",
+            multiline=False,
+            size_hint_x=0.75,
+            padding=[dp(8), dp(8), dp(8), dp(8)],
+        )
+        room_row.add_widget(lbl_room)
+        room_row.add_widget(self._flt_room_input)
+        modal_content.add_widget(room_row)
+
+        date_row = BoxLayout(orientation='horizontal', size_hint_y=None, height=dp(38), spacing=dp(8))
+        today_iso = datetime.now(VN_TZ).date().isoformat()
+        btn_from = Button(
+            text=f"From: {self.filter_start_date or 'Any'}",
+            background_normal='', background_color=WHITE_COLOR, color=BLACK_COLOR,
+            size_hint_x=0.5,
+        )
+        btn_to = Button(
+            text=f"To: {self.filter_end_date or 'Any'}",
+            background_normal='', background_color=WHITE_COLOR, color=BLACK_COLOR,
+            size_hint_x=0.5,
+        )
+
+        def _pick_bound(attr_name, btn_widget, prefix, title_txt):
+            cur = getattr(self, attr_name, "") or today_iso
+            def _picked(d_obj):
+                d_str = d_obj.isoformat() if hasattr(d_obj, "isoformat") else str(d_obj)
+                setattr(self, attr_name, d_str)
+                btn_widget.text = f"{prefix}: {d_str}"
+            DatePickerModal(
+                title=title_txt,
+                current_date=cur,
+                min_date=date(2020, 1, 1),
+                days_ahead=5000,
+                on_select=_picked,
+            ).open()
+
+        btn_from.bind(on_release=lambda *_: _pick_bound("filter_start_date", btn_from, "From", "Filter From Date"))
+        btn_to.bind(on_release=lambda *_: _pick_bound("filter_end_date", btn_to, "To", "Filter To Date"))
+        date_row.add_widget(btn_from)
+        date_row.add_widget(btn_to)
+        modal_content.add_widget(date_row)
+
+        action_row = BoxLayout(orientation='horizontal', size_hint_y=None, height=dp(40), spacing=dp(10))
+        btn_clear = Button(
+            text="Clear",
+            background_normal='', background_color=[0.78, 0.78, 0.82, 1], color=BLACK_COLOR, bold=True,
+            size_hint_x=0.4,
+        )
+
+        def _clear_all(*_):
+            for k, chk in kind_chks.items():
+                chk.active = True
+                self.active_filters[k] = True
+            chk_imp.active = False
+            self.filter_important_only = False
+            self.filter_room = ""
+            self._flt_room_input.text = ""
+            self.filter_start_date = ""
+            self.filter_end_date = ""
+            btn_from.text = "From: Any"
+            btn_to.text = "To: Any"
+
+        btn_clear.bind(on_release=_clear_all)
         
         btn_apply = Button(
             text="Apply & Search",
             background_normal='', background_color=BLUE_COLOR, color=WHITE_COLOR, bold=True,
-            size_hint=(None, None), size=(dp(180), dp(40)), pos_hint={"center_x": 0.5} 
+            size_hint_x=0.6,
         )
         with btn_apply.canvas.before:
             Color(*BLUE_COLOR)
@@ -635,12 +721,16 @@ class SearchScreen(MDScreen):
         btn_apply.bind(pos=update_btn_bg, size=update_btn_bg)
         
         btn_apply.bind(on_release=self.apply_filters)
-        modal_content.add_widget(btn_apply)
+        action_row.add_widget(btn_clear)
+        action_row.add_widget(btn_apply)
+        modal_content.add_widget(action_row)
         
         self.filter_modal.add_widget(modal_content)
         self.filter_modal.open()
 
     def apply_filters(self, *args):
+        if hasattr(self, "_flt_room_input") and self._flt_room_input is not None:
+            self.filter_room = self._flt_room_input.text.strip()
         self.filter_modal.dismiss()
         self.perform_search()
 
@@ -777,14 +867,51 @@ class SearchScreen(MDScreen):
         else:
             self._perform_schedule_search(query, req_seq=req_seq)
 
+    def _matches_schedule_filters(self, event):
+        kind = event.get("kind", "EVENT")
+        is_important = event.get("is_important", False)
+        if not self.active_filters.get(kind, True):
+            return False
+        if self.filter_important_only and not is_important:
+            return False
+        room_q = (getattr(self, "filter_room", "") or "").strip().lower()
+        if room_q and room_q not in (event.get("room") or "").lower():
+            return False
+        s_date = (getattr(self, "filter_start_date", "") or "").strip()
+        e_date = (getattr(self, "filter_end_date", "") or "").strip()
+        if s_date or e_date:
+            try:
+                ev_date = datetime.fromisoformat(
+                    str(event.get("start_time") or "").replace("Z", "+00:00")
+                ).date().isoformat()
+                if s_date and ev_date < s_date:
+                    return False
+                if e_date and ev_date > e_date:
+                    return False
+            except Exception:
+                return False
+        return True
+
     def _perform_schedule_search(self, query, req_seq=None):
-        if query and api.access_token:
+        selected_kinds = [k for k, v in self.active_filters.items() if v]
+        kind_param = selected_kinds[0] if len(selected_kinds) == 1 else None
+        room_param = (getattr(self, "filter_room", "") or "").strip() or None
+        s_date = (getattr(self, "filter_start_date", "") or "").strip()
+        e_date = (getattr(self, "filter_end_date", "") or "").strip()
+        start_from = f"{s_date}T00:00:00" if s_date else None
+        end_until = f"{e_date}T23:59:59" if e_date else None
+        has_server_filter = bool(query or room_param or start_from or end_until or kind_param)
+        if has_server_filter and api.access_token:
             api.search_events_query(
-                query,
+                query or "",
                 on_success=lambda req, res: self._on_schedule_search_ok(req, res, req_seq=req_seq),
                 on_failure=lambda req, res: self._local_schedule_filter(query.lower()) if req_seq in (None, self._search_seq) else None,
                 on_error=lambda req, err: self._local_schedule_filter(query.lower()) if req_seq in (None, self._search_seq) else None,
                 top_k=200,
+                kind=kind_param,
+                room=room_param,
+                start_from=start_from,
+                end_until=end_until,
             )
         else:
             self._local_schedule_filter(query.lower())
@@ -807,28 +934,17 @@ class SearchScreen(MDScreen):
             return
 
         events = res.get("events", [])
-        matching = []
-        for event in events:
-            kind = event.get("kind", "EVENT")
-            is_important = event.get("is_important", False)
-            if not self.active_filters.get(kind, True):
-                continue
-            if self.filter_important_only and not is_important:
-                continue
-            matching.append(event)
+        matching = [event for event in events if self._matches_schedule_filters(event)]
 
         self._set_search_results(matching)
 
     def _local_schedule_filter(self, query):
         matching = []
         for event in store.events:
-            kind = event.get("kind", "EVENT")
-            is_important = event.get("is_important", False)
-            if not self.active_filters.get(kind, True):
-                continue
-            if self.filter_important_only and not is_important:
+            if not self._matches_schedule_filters(event):
                 continue
 
+            kind = event.get("kind", "EVENT")
             try:
                 ev_start = datetime.fromisoformat(event["start_time"])
                 date_full_str = ev_start.strftime("%d/%m/%Y")
@@ -1024,6 +1140,9 @@ class SearchScreen(MDScreen):
             "TASK": True, "DEADLINE": True,
         }
         self.filter_important_only = False
+        self.filter_room = ""
+        self.filter_start_date = ""
+        self.filter_end_date = ""
         if hasattr(self, "txt_search"):
             self.txt_search.text = ""
         if hasattr(self, "results_box"):

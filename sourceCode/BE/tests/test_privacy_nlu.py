@@ -217,3 +217,141 @@ def test_long_prompt_header_auth_and_oauth_email_masking(monkeypatch):
     monkeypatch.setattr("routers.oauth.httpx.Client", _MockOAuthClient)
     sub, name = fetch_profile("google", "code123", "http://localhost/cb")
     assert sub == "g-123" and name == "student.private" and "@" not in name
+
+
+def test_finalize_literal_text_guards_prevent_hallucinations():
+    # 1. Accent-folded word-boundary check keeps unaccented date_hint and rejects substring ('mai' in 'email')
+    rules_no_date = nlu.NluResult(intent="schedule_task", title="hoc toan", duration_minutes=120, source="rules")
+    llm_accented_date = nlu.NluResult(
+        intent="schedule_task", title="học toán", duration_minutes=120, date_hint="thứ sáu", source="llm"
+    )
+    res_kept = nlu._finalize(llm_accented_date, rules_no_date, "xep hoc toan 2 tieng thu sau", NOW, False)
+    assert res_kept.date_hint == "thứ sáu"
+
+    r_sub = nlu.understand_prompt(
+        "gui email cho giang vien 1 tieng",
+        NOW,
+        client=_client(lambda _: _llm_reply({
+            "intent": "schedule_task",
+            "title": "gửi email cho giảng viên",
+            "duration_minutes": 60,
+            "date_hint": "mai",
+        })),
+    )
+    assert r_sub.date_hint is None and r_sub.date_assumed is True
+
+    # 2. English time-of-day words ('morning') must be stripped from date_hint
+    r_tod = nlu.understand_prompt(
+        "study math 2 hours tomorrow morning",
+        NOW,
+        client=_client(lambda _: _llm_reply({
+            "intent": "schedule_task",
+            "title": "study math",
+            "duration_minutes": 120,
+            "date_hint": "morning",
+        })),
+    )
+    assert r_tod.date_hint is None or r_tod.date_hint.lower() != "morning"
+
+    # 3. Deadline hallucination guard: single date without deadline cue cannot duplicate into deadline_hint
+    rules_fri = nlu.NluResult(
+        intent="schedule_task", title="học toán", duration_minutes=120, date_hint="thứ sáu", source="rules"
+    )
+    llm_dup_dl = nlu.NluResult(
+        intent="schedule_task",
+        title="học toán",
+        duration_minutes=120,
+        date_hint="thứ sáu",
+        deadline_hint="thứ sáu",
+        source="llm",
+    )
+    res_no_dl = nlu._finalize(llm_dup_dl, rules_fri, "xếp học toán 2 tiếng thứ sáu", NOW, False)
+    assert res_no_dl.deadline_hint is None and res_no_dl.deadline is None
+
+    r_real_dl = nlu.understand_prompt(
+        "hạn nộp bài tập thứ sáu, xếp 2 tiếng tuần này",
+        NOW,
+        client=_client(lambda _: _llm_reply({
+            "intent": "schedule_task",
+            "title": "làm bài tập",
+            "duration_minutes": 120,
+            "date_hint": "tuần này",
+            "deadline_hint": "thứ sáu",
+        })),
+    )
+    assert r_real_dl.date_hint == "tuần này" and r_real_dl.deadline_hint == "thứ sáu"
+
+    # 4. preferred_time_of_day / avoid_time_of_day & priority guards strip unstated values
+    r_hallucinated_attrs = nlu.understand_prompt(
+        "học toán 2 tiếng ngày mai",
+        NOW,
+        client=_client(lambda _: _llm_reply({
+            "intent": "schedule_task",
+            "title": "học toán",
+            "duration_minutes": 120,
+            "priority": 1,
+            "preferred_time_of_day": "morning",
+            "avoid_time_of_day": "evening",
+            "date_hint": "ngày mai",
+        })),
+    )
+    assert r_hallucinated_attrs.priority is None
+    assert r_hallucinated_attrs.preferred_time_of_day is None
+    assert r_hallucinated_attrs.avoid_time_of_day is None
+
+    # Positive time-of-day without negation must not become avoid_time_of_day
+    r_no_neg = nlu.understand_prompt(
+        "học toán 2 tiếng buổi tối ngày mai",
+        NOW,
+        client=_client(lambda _: _llm_reply({
+            "intent": "schedule_task",
+            "title": "học toán",
+            "duration_minutes": 120,
+            "avoid_time_of_day": "evening",
+            "date_hint": "ngày mai",
+        })),
+    )
+    assert r_no_neg.avoid_time_of_day is None
+    assert r_no_neg.preferred_time_of_day == "evening"
+
+    # Explicit priority cue ('gấp') and 12h meridiem ('3pm') are preserved
+    r_valid_cues = nlu.understand_prompt(
+        "học toán gấp 2 tiếng lúc 3pm ngày mai",
+        NOW,
+        client=_client(lambda _: _llm_reply({
+            "intent": "schedule_task",
+            "title": "học toán",
+            "duration_minutes": 120,
+            "priority": 1,
+            "preferred_time_of_day": "afternoon",
+            "date_hint": "ngày mai",
+        })),
+    )
+    assert r_valid_cues.priority == 1 and r_valid_cues.preferred_time_of_day == "afternoon"
+
+    # 5. Title grounding guard drops invented title ('học bài') when user omitted activity
+    r_bad_title = nlu.understand_prompt(
+        "xếp lịch 2 tiếng ngày mai",
+        NOW,
+        client=_client(lambda _: _llm_reply({
+            "intent": "schedule_task",
+            "title": "học bài",
+            "duration_minutes": 120,
+            "date_hint": "ngày mai",
+        })),
+    )
+    assert r_bad_title.title is None and r_bad_title.needs_clarification is True
+
+    # Accented LLM title derived from unaccented user prompt stays grounded
+    r_good_title = nlu.understand_prompt(
+        "hoc toan 2 tieng ngay mai",
+        NOW,
+        client=_client(lambda _: _llm_reply({
+            "intent": "schedule_task",
+            "title": "học toán",
+            "duration_minutes": 120,
+            "date_hint": "ngày mai",
+        })),
+    )
+    assert r_good_title.title == "học toán"
+

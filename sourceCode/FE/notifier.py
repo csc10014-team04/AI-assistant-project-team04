@@ -310,12 +310,19 @@ class ReminderScheduler:
         # Trên Android: đăng ký thêm báo thức native qua AlarmManager để vẫn nhắc khi app bị đóng
         if delay > 0:
             android_alarm(event_id, int(when.timestamp() * 1000), title)
-        if report_scheduled and self.reporter:
+        if report_scheduled and self.reporter and self._is_valid_event_id(event_id):
             try:
-                self.reporter.report_reminder_scheduled(event_id)
+                self.reporter.report_reminder_scheduled(int(event_id))
             except Exception:
                 pass
         return True
+
+    @staticmethod
+    def _is_valid_event_id(event_id) -> bool:
+        try:
+            return not isinstance(event_id, bool) and int(event_id) > 0
+        except (TypeError, ValueError):
+            return False
 
     def schedule_snooze(self, event_id: int, title: str, room: str = "", start_time_str: str = "", snooze_minutes: int | None = None) -> None:
         """Lên lịch báo lại sau số phút cấu hình."""
@@ -407,7 +414,7 @@ class ReminderScheduler:
                     room=ev.get("room") or "",
                     start_time_str=self._format_start_time(ev.get("start_time")),
                     offset_minutes=r.get("offset_minutes", 30),
-                    report_scheduled=False,
+                    report_scheduled=(r.get("scheduled_on_device_at") is None),
                 )
 
         try:
@@ -427,10 +434,10 @@ class ReminderScheduler:
         self.notify("Upcoming Event", msg_text)
 
         # Báo cáo việc đã chuyển giao thông báo tới người dùng (delivery audit)
-        if self.reporter and event_id not in self._delivered_reported:
+        if self.reporter and event_id not in self._delivered_reported and self._is_valid_event_id(event_id):
             self._delivered_reported.add(event_id)
             try:
-                self.reporter.report_reminder_delivered(event_id)
+                self.reporter.report_reminder_delivered(int(event_id))
             except Exception:
                 pass
 
@@ -453,10 +460,10 @@ class ReminderScheduler:
 
     def _on_confirmed(self, event_id: int) -> None:
         """Người dùng bấm Xác nhận: báo về BE là đã delivered."""
-        if self.reporter and event_id not in self._delivered_reported:
+        if self.reporter and event_id not in self._delivered_reported and self._is_valid_event_id(event_id):
             self._delivered_reported.add(event_id)
             try:
-                self.reporter.report_reminder_delivered(event_id)
+                self.reporter.report_reminder_delivered(int(event_id))
             except Exception:
                 pass
 
