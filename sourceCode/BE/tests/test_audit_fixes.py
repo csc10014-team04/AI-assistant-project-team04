@@ -476,3 +476,47 @@ def test_b5_b6_c1_c2_normalizer_search_rag_and_nlu_budget(ctx, tmp_path):
             out = nlu.understand_prompt("xếp 2 tiếng học bài ngày mai", datetime.now(VN_TZ), client=hc)
     assert out.fallback_mode is True
     assert attempts == 1
+
+
+def test_request_proposal_slot_deterministic_past_guard(ctx):
+    client, SessionLocal, _ = ctx
+    u = _register(client, "slot_now_user")
+    ref_now = datetime(2026, 12, 10, 12, 0, tzinfo=VN_TZ)
+
+    with SessionLocal() as db:
+        task = Task(owner_id=u["id"], title="Study Slot", duration_minutes=60, priority=2, status=TaskStatus.PENDING)
+        db.add(task)
+        db.flush()
+        prop = Proposal(
+            owner_id=u["id"],
+            task_id=task.id,
+            start_time=datetime(2026, 12, 11, 7, 0),
+            end_time=datetime(2026, 12, 11, 8, 0),
+            status=ProposalStatus.PROPOSED,
+        )
+        db.add(prop)
+        db.commit()
+
+        # >15 minutes before `ref_now` (beyond PAST_TOLERANCE) must fail deterministically with 422
+        with pytest.raises(proposal_svc.ProposalError) as exc_info:
+            proposal_svc.request_proposal_slot(
+                db,
+                u["id"],
+                prop.id,
+                start_time=ref_now - timedelta(minutes=30),
+                end_time=ref_now + timedelta(minutes=30),
+                now=ref_now,
+            )
+        assert exc_info.value.status_code == 422
+
+        # slot starting in the future relative to `ref_now` emits a child proposal
+        child = proposal_svc.request_proposal_slot(
+            db,
+            u["id"],
+            prop.id,
+            start_time=ref_now + timedelta(hours=2),
+            end_time=ref_now + timedelta(hours=3),
+            now=ref_now,
+        )
+        assert child.parent_id == prop.id
+        assert child.status == ProposalStatus.PROPOSED
