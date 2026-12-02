@@ -55,6 +55,7 @@ from models import (
     ParsedCsvRow,
     Weekday,
 )
+from services.academic_profile import resolve_semester_dates
 
 MAX_PDF_PAGES = int(os.getenv("MAX_PDF_PAGES", "20"))
 OCR_TIMEOUT_SECONDS = int(os.getenv("OCR_TIMEOUT_SECONDS", "15"))
@@ -1068,6 +1069,11 @@ def _parse_timetable_table_rows(
 
         first_date = first_date or default_first_date
         last_date = last_date or default_last_date
+        if (not first_date or not last_date) and semester:
+            resolved_dates = resolve_semester_dates(semester)
+            if resolved_dates is not None:
+                first_date = first_date or resolved_dates[0]
+                last_date = last_date or resolved_dates[1]
 
         if not schedule_entries:
             invalid_rows.append(InvalidCsvRow(
