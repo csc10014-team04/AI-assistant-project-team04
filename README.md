@@ -123,8 +123,8 @@ The docker `backend` service runs with `APP_ENV=production` and **refuses to sta
 `python -c "import secrets; print(secrets.token_urlsafe(48))"` (see [section 5](#5-configuration-reference)).
 
 For local development, `docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d` switches the backend to
-`APP_ENV=development`, which accepts weak secrets. **Keep both secrets set:** with empty values the backend starts, but
-registration and login fail with `HMAC key must not be empty`.
+`APP_ENV=development`, which accepts weak secrets. Both may be left empty there: the backend then uses its built-in
+development keys and logs a warning. Those keys are public, so never use this mode for a server other people can reach.
 
 ### 3.3 Start MySQL and the AI engine
 
@@ -421,7 +421,7 @@ The always-current list is the Swagger page at `http://<host>:8080/docs`.
 | `sign-in is not configured on this server`          | the OAuth variables are empty, or the backend was not restarted                                                       |
 | `Unknown column 'study_program'` or a missing table | the database is older than the code: restart the rebuilt backend, or [upgrade by hand](#upgrading-an-existing-database) |
 | Another machine cannot reach MySQL or the model      | ports 3307 / 8000 are local by default: set `DB_BIND` / `LLM_BIND` and recreate those containers                     |
-| `HMAC key must not be empty`                         | `JWT_SECRET_KEY` is empty (also with `docker-compose.dev.yml`): set it in `assistant_deploy/.env`                     |
+| `HMAC key must not be empty`                         | the backend image is older than the code: rebuild it (add `--build` to your `docker compose ... up -d` command)      |
 | Need to see why the app's request failed             | start the app with `FE_DEBUG_HTTP=1`; it writes `sourceCode/FE/fe_http_debug.log` without secrets or chat text       |
 
 ---
