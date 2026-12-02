@@ -11,7 +11,7 @@ python -m pytest tests -v                              # from the repository roo
 python -m pytest tests -rx                             # also list every known defect / gap (xfail reasons)
 ```
 
-- **Default database: in-memory SQLite.** No Docker, fresh schema for every test; the full run takes about 18 minutes on a developer laptop.
+- **Default database: in-memory SQLite.** No Docker, fresh schema for every test; full runs have taken between 2 and 20 minutes on a developer laptop.
 - **Against real MySQL:** `set TEST_DATABASE_URL=mysql+pymysql://user:pw@127.0.0.1:3307/<scratch_schema>` first.
   Tables are dropped and recreated per test, so use a scratch schema, never `university_assistant` with real data.
 - The AI engine (vLLM) is always simulated: down by default, scripted per test. No GPU needed.
@@ -19,7 +19,7 @@ python -m pytest tests -rx                             # also list every known d
 
 ## Files and cases
 
-Last full run (2026-12-02, before `test_fe_oauth_flow.py` was added): 890 passed, 12 failed, 25 skipped. The failures are
+Last full run (2026-12-02): 896 passed, 12 failed, 25 skipped. The failures are
 in `test_parser_import.py` (7), `test_parser_formats.py` OCR (3), `test_scheduling_engine.py` ENG18 and
 `test_kb_crawler.py` KB10.
 

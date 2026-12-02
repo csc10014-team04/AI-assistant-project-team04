@@ -383,7 +383,7 @@ tables live in `sourceCode/Database/knowledgebase/search_engine_schema.sql`.
 ## 9. Testing
 
 ```powershell
-python -m pytest tests -rx                    # system suite: in-memory SQLite, simulated AI, ~18 min, no Docker
+python -m pytest tests -rx                    # system suite: in-memory SQLite, simulated AI, no Docker (2 to 20 min seen)
 cd sourceCode/BE; python -m pytest            # module tests: Docker MySQL if reachable, else SQLite (REQUIRE_MYSQL=1 forbids the fallback)
 python scripts/check_readmes.py               # empty READMEs, broken links, current team list
 python sourceCode/BE/tools/eval_nlu.py        # JSON adherence against the live model (target ≥ 98 %)
