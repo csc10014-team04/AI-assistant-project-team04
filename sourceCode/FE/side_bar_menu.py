@@ -667,6 +667,18 @@ class SchedulePreferencesDialog(ModalView):
         scroll = ScrollView(size_hint=(1, 1))
         content = MDBoxLayout(orientation='vertical', spacing=dp(20), adaptive_height=True)
 
+        # 0. Chương trình học (CLC / đại trà); cũng là nơi tài khoản Google/GitHub chọn chương trình
+        self.study_program = "CLC"
+        self.lbl_program = MDButtonText(text=PROGRAM_LABELS[self.study_program])
+        self.menu_list.add_widget(MDButton(
+            self.lbl_program,
+            style="outlined",
+            size_hint_x=1,
+            size_hint_y=None,
+            height=dp(42),
+            on_release=self.toggle_program,
+        ))
+
         # 1. Giờ đi ngủ & thức dậy (Grid 4 cột 15 phút)
         bedtime_box = MDBoxLayout(orientation='horizontal', size_hint_y=None, height=dp(50), spacing=dp(10))
         self.lbl_start_sleep = MDButtonText(text="Sleep: 23:30")
@@ -821,6 +833,9 @@ class SchedulePreferencesDialog(ModalView):
 # ==============================================================================
 # LỚP SIDEBAR CHÍNH
 # ==============================================================================
+PROGRAM_LABELS = {"CLC": "Program: CLC (High Quality)", "DAI_TRA": "Program: Regular"}
+
+
 class SideBarMenu(ModalView):
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
@@ -1130,6 +1145,15 @@ class SideBarMenu(ModalView):
         else:
             self.lbl_end_sleep.text = f"Wake: {time_str}"
 
+    def set_program(self, value):
+        if value in PROGRAM_LABELS and hasattr(self, "lbl_program"):
+            self.study_program = value
+            self.lbl_program.text = PROGRAM_LABELS[value]
+
+    def toggle_program(self, *args):
+        """switch between the two programs; stored on the server by SAVE PREFERENCES."""
+        self.set_program("DAI_TRA" if self.study_program == "CLC" else "CLC")
+
     def _open_tasks_queue(self, *args):
         """Dismiss sidebar and open the Priority Tasks Queue modal."""
         self.dismiss()
@@ -1186,6 +1210,7 @@ class SideBarMenu(ModalView):
             "sleep_end": s_end,
             "min_break_minutes": int(self.break_minutes),
             "max_block_minutes": int(self.max_continuous_minutes),
+            "study_program": self.study_program,
         }
         local_record = dict(payload)
         local_record["sleep_schedule"] = f"{start_txt} - {end_txt}"
@@ -1238,6 +1263,7 @@ class SideBarMenu(ModalView):
         try:
             if api.store.exists(pref_key):
                 data = api.store.get(pref_key)
+                self.set_program(data.get("study_program"))
                 if data.get("sleep_start") and hasattr(self, "lbl_start_sleep"):
                     self.lbl_start_sleep.text = f"Sleep: {data['sleep_start']}"
                 if data.get("sleep_end") and hasattr(self, "lbl_end_sleep"):
@@ -1265,6 +1291,7 @@ class SideBarMenu(ModalView):
         # Đồng bộ từ Backend Server nếu đã có token đăng nhập
         def on_server_pref(req, res):
             if isinstance(res, dict):
+                self.set_program(res.get("study_program"))
                 s_start = res.get("sleep_start", "23:30")
                 s_end = res.get("sleep_end", "06:30")
                 if hasattr(self, "lbl_start_sleep"):

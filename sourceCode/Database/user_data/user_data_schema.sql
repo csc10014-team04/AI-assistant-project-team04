@@ -37,6 +37,7 @@ CREATE TABLE IF NOT EXISTS user_preferences (
     min_break_minutes INT NOT NULL DEFAULT 15,
     max_block_minutes INT NOT NULL DEFAULT 180,
     slot_step_minutes INT NOT NULL DEFAULT 15,
+    study_program ENUM('CLC', 'DAI_TRA') NOT NULL DEFAULT 'CLC',
     updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     CONSTRAINT fk_pref_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

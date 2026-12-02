@@ -536,12 +536,13 @@ class APIClient:
             on_failure=on_failure,
             on_error=on_error,
         )
-    def register(self, username, display_name, password, on_success, on_failure, on_error):
+    def register(self, username, display_name, password, on_success, on_failure, on_error, study_program="CLC"):
         """Đăng ký tài khoản mới bằng username, display_name và password."""
         payload = {
             "username": username,
             "password": password,
             "display_name": display_name,
+            "study_program": study_program,
         }
         self._request("/api/v1/auth/register", method="POST", payload=payload,
                       on_success=on_success, on_failure=on_failure, on_error=on_error)

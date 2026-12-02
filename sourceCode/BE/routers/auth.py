@@ -20,6 +20,7 @@ from models import (
     PendingClarification,
     Proposal,
     Reminder,
+    StudyProgram,
     Task,
     User,
     UserPreference,
@@ -98,6 +99,7 @@ class RegisterRequest(BaseModel):
     username: str = Field(..., min_length=3, max_length=255)
     password: str = Field(..., min_length=8, max_length=128)
     display_name: str = Field(..., min_length=1, max_length=100)
+    study_program: StudyProgram = StudyProgram.CLC  # chosen on the registration screen
 
     @field_validator("password")
     @classmethod
@@ -211,7 +213,8 @@ def register_user(
         provider_user_id=payload.username,
         hashed_password=hash_password(payload.password),  # store bcrypt hash only
     )
-    preference = UserPreference(user_id=user.id)  # initialize 23:30-06:30 sleep & 15m grid defaults
+    # initialize 23:30-06:30 sleep & 15m grid defaults, plus the chosen study program
+    preference = UserPreference(user_id=user.id, study_program=payload.study_program)
     db.add_all([identity, preference])
     db.commit()
     db.refresh(user)

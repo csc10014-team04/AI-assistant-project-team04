@@ -75,6 +75,11 @@ class ProposalStatus(str, Enum):
     ABANDONED = "ABANDONED"        # auto-closed when user switched to a new conversation topic
 
 
+class StudyProgram(str, Enum):
+    CLC = "CLC"              # high-quality program: 3 semesters a year, at least 6 courses each
+    DAI_TRA = "DAI_TRA"      # regular program: 2 semesters a year, 4 courses each
+
+
 class TaskStatus(str, Enum):
     PENDING = "PENDING"      # created, not yet confirmed into events
     SCHEDULED = "SCHEDULED"  # proposal confirmed and events generated
@@ -312,6 +317,9 @@ class UserPreference(Base):
     min_break_minutes: Mapped[int] = mapped_column(Integer, nullable=False, default=15)
     max_block_minutes: Mapped[int] = mapped_column(Integer, nullable=False, default=180)
     slot_step_minutes: Mapped[int] = mapped_column(Integer, nullable=False, default=15)
+    study_program: Mapped[StudyProgram] = mapped_column(
+        SqlEnum(StudyProgram), nullable=False, default=StudyProgram.CLC, server_default=StudyProgram.CLC.value
+    )
     updated_at: Mapped[datetime] = mapped_column(
         DateTime, nullable=False, server_default=func.now(), onupdate=func.now()
     )

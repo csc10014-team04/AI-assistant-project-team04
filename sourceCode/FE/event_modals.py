@@ -2009,6 +2009,19 @@ def _normalize_input_date(raw_text):
     raise ValueError(f"Invalid date '{cleaned}'. Use YYYY-MM-DD or DD/MM/YYYY.")
 
 
+_REQUIRED_IMPORT_FIELDS = (
+    ("title", "title"), ("weekday", "weekday"), ("start_time", "start time"), ("end_time", "end time"),
+    ("first_date", "first date"), ("last_date", "last date"),
+)
+
+
+def missing_import_fields(row):
+    """names of the required fields a row still lacks; the weekday is only required for classes."""
+    is_class = str(row.get("kind") or "CLASS").upper() == "CLASS"
+    return [label for key, label in _REQUIRED_IMPORT_FIELDS
+            if (key != "weekday" or is_class) and not str(row.get(key) or "").strip()]
+
+
 def _default_row_fields(invalid_row):
     """build editable 9-column dict from server prefill with safe defaults."""
     pre = invalid_row.get("prefill") or {}
@@ -2055,6 +2068,19 @@ class EditImportRowModal(ModalView):
             )
         )
 
+        missing = missing_import_fields(self.initial_data)
+        if missing:
+            lbl_missing = MDLabel(
+                text=f"Missing: {', '.join(missing)}. Dates may be pre-filled with the whole semester; "
+                     "change them if this course runs on other dates.",
+                theme_text_color="Custom",
+                text_color=[0.8, 0.45, 0, 1],
+                adaptive_height=True,
+                size_hint_y=None,
+            )
+            lbl_missing.bind(width=lambda inst, val: setattr(inst, "text_size", (val, None)))
+            layout.add_widget(lbl_missing)
+
         scroll = ScrollView()
         form = MDBoxLayout(orientation="vertical", spacing=dp(8), adaptive_height=True, padding=[0, dp(4), 0, dp(4)])
         self.fields = {}
@@ -2062,7 +2088,7 @@ class EditImportRowModal(ModalView):
             ("course_code", "Course Code (optional)", self.initial_data.get("course_code", "")),
             ("title", "Course / Event Title *", self.initial_data.get("title", "")),
             ("kind", "Kind (CLASS / EXAM / DEADLINE / EVENT) *", self.initial_data.get("kind", "CLASS")),
-            ("weekday", "Weekday (MON..SUN, required for CLASS)", self.initial_data.get("weekday", "")),
+            ("weekday", "Weekday(s): MON,WED or MON-SAT", self.initial_data.get("weekday", "")),
             ("start_time", "Start Time (HH:MM) *", self.initial_data.get("start_time", "")),
             ("end_time", "End Time (HH:MM) *", self.initial_data.get("end_time", "")),
             ("room", "Room (optional)", self.initial_data.get("room", "")),
@@ -2141,8 +2167,9 @@ class EditImportRowModal(ModalView):
             if norm_first and not norm_last:
                 norm_last = norm_first
                 payload["last_date"] = norm_last
-        if not payload["title"] or not payload["start_time"] or not payload["end_time"] or not norm_first or not norm_last:
-            self.lbl_err.text = "Please fill title, start/end time, and first/last date."
+        missing = missing_import_fields(payload)
+        if missing:
+            self.lbl_err.text = f"Please fill: {', '.join(missing)}."
             return
         if self.on_save:
             self.on_save(payload)
@@ -2481,6 +2508,8 @@ class ImportStep2Modal(ModalView):
             f"Valid: {len(self.valid_rows)} | Edited: {len(self.corrected_rows)} | "
             f"Skipped: {len(self.skipped_lines)} | Remaining Errors: {unresolved}"
         )
+        for warning in self.preview_data.get("warnings") or []:  # study program checks; saving stays possible
+            self.lbl_summary.text += f"\nWarning: {warning}"
         replace_active = bool(getattr(getattr(self, "chk_replace", None), "active", False))
         self.btn_next.disabled = (unresolved > 0) or (len(self.valid_rows) + len(self.corrected_rows) == 0 and not replace_active)
 
