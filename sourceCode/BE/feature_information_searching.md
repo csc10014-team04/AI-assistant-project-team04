@@ -122,7 +122,7 @@ Sinh viên chọn chế độ trên thanh Search (Step 0) + Nhập câu truy v�
 2. **Giai đoạn 1 - Chuẩn hóa & Tách bộ lọc (`optimize_search_query`):** Khôi phục dấu tiếng Việt, dịch teencode, bung từ viết tắt học phần, tách `room_hint`, `kind`, dùng `_SEARCH_DATE_RE` (có ranh giới `\b` tránh khớp nhầm mã môn như `ctdl` với thứ trong tuần) và `resolve_date_hint(..., prefer_future=False)` để quy đổi ngày/buổi ra `[window_start, window_end]` (`+07:00`, cận trên `23:59:59`), giữ lại từ khóa chủ đề `keywords`.
 3. **Giai đoạn 2 - Lọc SQL cô lập người dùng (`execute_local_search` - Pha SQL):** Lọc `Event.owner_id == current_user.id`, `Event.deleted_at IS NULL`, giao cắt thời gian `[window_start, window_end]`, `kind` và `room`. Nếu `keywords` rỗng, trả thẳng kết quả SQL theo thứ tự thời gian.
 4. **Giai đoạn 3 - Xếp hạng Vector 2 tầng (`execute_local_search` - Pha Vector):**
-   * Chạy **Tầng 1 (Core)** tính `lex_score` (`>= 0.5`) và `vec_score` (ngưỡng `0.25`) trên văn bản sự kiện đã ghép mã môn `course_code`.
+   * Chạy **Tầng 1 (Core)** tính `lex_score` (`>= 0.5`) và `vec_score` (ngưỡng `0.25`) trên văn bản sự kiện đã ghép mã môn `course_code`. Khi truy vấn tên môn cụ thể hoặc mã học phần đã có kết quả khớp từ vựng mạnh (`lex_score >= 0.5`), hệ thống không trộn thêm các môn chỉ khớp vector cùng nhóm; các truy vấn nhóm rộng (như `"toán"`, `"môn toán"`) vẫn giữ cả kết quả vector để bao quát đủ các môn liên quan.
    * Nếu số sự kiện khớp của Tầng 1 nhỏ hơn `MIN_TIER1_RESULTS` (`1`), kích hoạt **Tầng 2 (Neural Fallback)** tính độ tương đồng ngữ nghĩa bằng mô hình đa ngữ (ngưỡng `0.42`).
    * Sắp xếp giảm dần theo điểm tương đồng, cắt `top_k` phần tử và dừng quy trình (không gọi LLM).
 5. **Giai đoạn 4 - Hậu kiểm & Định dạng (`verify_and_format_search_results`):** Kiểm tra lại biên thời gian, `kind`, `room_hint` và chuẩn hóa mốc thời gian sang ISO 8601 `+07:00`.
@@ -143,7 +143,7 @@ Sinh viên chọn chế độ trên thanh Search (Step 0) + Nhập câu truy v�
 
 ### 4.2. Đặc tả Input chặt chẽ
 * **Endpoint đặt câu hỏi học vụ:** [`POST /api/v1/search/academic/ask`](routers/search.py#L205-L225)
-* **Endpoint nạp tài liệu chuẩn (Admin/công cụ nội bộ có xác thực):** [`POST /api/v1/search/academic/documents`](routers/search.py#L172-L202)
+* **Endpoint nạp tài liệu chuẩn (Admin/công cụ nội bộ có xác thực):** [`POST /api/v1/search/academic/documents`](routers/search.py#L172-L202) (bắt buộc kèm header `X-Admin-Key` khớp `ACADEMIC_KB_ADMIN_KEY`, trả `HTTP 403` cho tài khoản thường, xử lý file qua `run_in_threadpool`).
 * **Xác thực bắt buộc:** Header `Authorization: Bearer <jwt_token>` (`HTTP 401` nếu thiếu).
 * **JSON Body (`AcademicRagRequest`):**
   * `query` (`str`, bắt buộc, độ dài `1..1000` ký tự).

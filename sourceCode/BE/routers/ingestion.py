@@ -13,6 +13,7 @@ from typing import Any, Optional
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
+from starlette.concurrency import run_in_threadpool
 
 # ensure be root directory is in sys.path so models, database, and services can be imported
 CURRENT_DIR = Path(__file__).resolve().parent
@@ -49,6 +50,9 @@ from services.validator import (  # noqa: E402
 
 _logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v1/ingestion", tags=["ingestion"])
+_HTTP_422_UNPROCESSABLE = getattr(status, "HTTP_422_UNPROCESSABLE_CONTENT", 422)
+MAX_PREVIEW_FILE_BYTES = 10 * 1024 * 1024
+MAX_PREVIEW_TEXT_BYTES = 2 * 1024 * 1024
 
 
 # ============================================================================
@@ -63,16 +67,16 @@ class ParsedCsvRowSchema(BaseModel):
     Mirrors ParsedCsvRow dataclass from models.py, but uses str for date/time
     so FastAPI can serialize and deserialize them easily.
     """
-    line_number: int
-    course_code: str
-    title: str
-    kind: str  # One of: CLASS, EXAM, DEADLINE, EVENT
-    start_time: str = Field(description="24-hour format HH:MM")
-    end_time: str = Field(description="24-hour format HH:MM")
-    first_date: str = Field(description="YYYY-MM-DD")
-    last_date: str = Field(description="YYYY-MM-DD")
-    weekday: Optional[str] = None  # MON, TUE, WED, THU, FRI, SAT, SUN — or empty
-    room: Optional[str] = None
+    line_number: int = Field(ge=1)
+    course_code: str = Field(default="", max_length=64)
+    title: str = Field(max_length=255)
+    kind: str = Field(max_length=32)  # One of: CLASS, EXAM, DEADLINE, EVENT
+    start_time: str = Field(max_length=32, description="24-hour format HH:MM")
+    end_time: str = Field(max_length=32, description="24-hour format HH:MM")
+    first_date: str = Field(max_length=32, description="YYYY-MM-DD")
+    last_date: str = Field(max_length=32, description="YYYY-MM-DD")
+    weekday: Optional[str] = Field(default=None, max_length=32)  # MON..SUN or empty
+    room: Optional[str] = Field(default=None, max_length=100)
 
 
 class InvalidCsvRowSchema(BaseModel):
@@ -115,16 +119,16 @@ class CorrectedRowPayload(BaseModel):
     All fields are plain strings so the router re-validates them through
     the same parser logic to guarantee correctness before accepting.
     """
-    line_number: int = Field(description="Must match the original line_number from the parse-preview response")
-    course_code: str
-    title: str
-    kind: str = Field(description="One of: CLASS, EXAM, DEADLINE, EVENT")
-    start_time: str = Field(description="24-hour format HH:MM")
-    end_time: str = Field(description="24-hour format HH:MM")
-    first_date: str = Field(description="YYYY-MM-DD")
-    last_date: str = Field(description="YYYY-MM-DD")
-    weekday: Optional[str] = None
-    room: Optional[str] = None
+    line_number: int = Field(ge=1, description="Must match the original line_number from the parse-preview response")
+    course_code: str = Field(default="", max_length=64)
+    title: str = Field(max_length=255)
+    kind: str = Field(max_length=32, description="One of: CLASS, EXAM, DEADLINE, EVENT")
+    start_time: str = Field(max_length=32, description="24-hour format HH:MM")
+    end_time: str = Field(max_length=32, description="24-hour format HH:MM")
+    first_date: str = Field(max_length=32, description="YYYY-MM-DD")
+    last_date: str = Field(max_length=32, description="YYYY-MM-DD")
+    weekday: Optional[str] = Field(default=None, max_length=32)
+    room: Optional[str] = Field(default=None, max_length=100)
 
 
 class ResolvePreviewRequest(BaseModel):
@@ -133,17 +137,20 @@ class ResolvePreviewRequest(BaseModel):
     The client sends back the original batch ID, the confirmed valid rows,
     any user-corrected rows, and the line numbers the user chose to skip.
     """
-    import_batch_id: str = Field(description="The batch ID returned by parse-preview")
+    import_batch_id: str = Field(min_length=1, max_length=64, description="The batch ID returned by parse-preview")
     valid_rows: list[ParsedCsvRowSchema] = Field(
-        description="The original valid rows from parse-preview that the user confirmed without changes"
+        max_length=500,
+        description="The original valid rows from parse-preview that the user confirmed without changes",
     )
     corrected_rows: list[CorrectedRowPayload] = Field(
         default_factory=list,
-        description="Rows the user edited on the preview screen — will be re-validated"
+        max_length=500,
+        description="Rows the user edited on the preview screen — will be re-validated",
     )
     skipped_line_numbers: list[int] = Field(
         default_factory=list,
-        description="Line numbers the user explicitly chose to discard (e.g. garbage comment rows)"
+        max_length=1000,
+        description="Line numbers the user explicitly chose to discard (e.g. garbage comment rows)",
     )
 
 
@@ -208,6 +215,7 @@ class CommitImportRequest(BaseModel):
     import_batch_id: str = Field(..., min_length=1, max_length=64)
     resolved_rows: list[CsvRowPayload]
     replace_previous_imports: bool = False
+    allow_conflicts: bool = False
 
 
 class EventResponseItem(BaseModel):
@@ -375,7 +383,7 @@ def _schema_to_domain(schema: ParsedCsvRowSchema) -> ParsedCsvRow:
         parsed_kind = CsvRowKind(schema.kind.upper())
     except (ValueError, KeyError) as err:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=_HTTP_422_UNPROCESSABLE,
             detail=f"Tampered or invalid field in valid_rows at line {schema.line_number}: {str(err)}",
         )
 
@@ -385,7 +393,7 @@ def _schema_to_domain(schema: ParsedCsvRowSchema) -> ParsedCsvRow:
             parsed_weekday = Weekday(schema.weekday.upper())
         except ValueError:
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=_HTTP_422_UNPROCESSABLE,
                 detail=f"Invalid weekday '{schema.weekday}' in valid_rows at line {schema.line_number}",
             )
 
@@ -457,28 +465,30 @@ async def parse_preview(
     raw_content: Optional[str] = Form(default=None, description="Alternative: paste raw timetable text"),
     default_first_date: Optional[str] = Form(default=None),
     default_last_date: Optional[str] = Form(default=None),
+    current_user: User = Depends(get_current_user),
 ) -> ParsePreviewResponse:
+    _ = current_user
     has_default_first = bool(default_first_date and default_first_date.strip())
     has_default_last = bool(default_last_date and default_last_date.strip())
     if has_default_first != has_default_last:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=_HTTP_422_UNPROCESSABLE,
             detail="Provide both default_first_date and default_last_date, or leave both empty.",
         )
     normalized_default_first = ""
     normalized_default_last = ""
     if has_default_first and has_default_last:
         try:
-            parsed_default_first = _parse_date_cell(default_first_date)
-            parsed_default_last = _parse_date_cell(default_last_date)
+            parsed_default_first = _parse_date_cell(default_first_date or "")
+            parsed_default_last = _parse_date_cell(default_last_date or "")
         except ValueError as error:
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=_HTTP_422_UNPROCESSABLE,
                 detail=f"Invalid batch date: {error}",
             ) from error
         if parsed_default_first > parsed_default_last:
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=_HTTP_422_UNPROCESSABLE,
                 detail="default_first_date must be on or before default_last_date.",
             )
         normalized_default_first = parsed_default_first.isoformat()
@@ -487,17 +497,17 @@ async def parse_preview(
     # 1. Resolve content source: file upload takes priority over raw_content form field
     if file is not None:
         filename = file.filename or ""  # must be set before extraction (it picks the parser by extension)
-        file_bytes = await file.read()
+        file_bytes = await file.read(MAX_PREVIEW_FILE_BYTES + 1)
 
-        MAX_FILE_BYTES = 10 * 1024 * 1024  # 10 MB
-        if len(file_bytes) > MAX_FILE_BYTES:
+        if len(file_bytes) > MAX_PREVIEW_FILE_BYTES:
             raise HTTPException(
                 status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
                 detail="File size exceeds the 10 MB limit. Please split the timetable into smaller files.",
             )
 
         try:
-            batch_result = parse_timetable_file(
+            batch_result = await run_in_threadpool(
+                parse_timetable_file,
                 file_bytes,
                 filename,
                 normalized_default_first,
@@ -515,7 +525,13 @@ async def parse_preview(
             )
 
     elif raw_content is not None and raw_content.strip():
-        batch_result = parse_timetable_content(
+        if len(raw_content.encode("utf-8")) > MAX_PREVIEW_TEXT_BYTES:
+            raise HTTPException(
+                status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                detail="Text payload exceeds the 2 MB limit.",
+            )
+        batch_result = await run_in_threadpool(
+            parse_timetable_content,
             raw_content,
             default_first_date=normalized_default_first,
             default_last_date=normalized_default_last,
@@ -523,7 +539,7 @@ async def parse_preview(
 
     else:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=_HTTP_422_UNPROCESSABLE,
             detail=(
                 "No timetable content provided. "
                 "Send either a file upload via 'file' or paste text via 'raw_content'."
@@ -536,7 +552,7 @@ async def parse_preview(
         and all(row.error_code == "NO_TIMETABLE_DETECTED" for row in batch_result.invalid_rows)
     ):
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=_HTTP_422_UNPROCESSABLE,
             detail={
                 "code": "NO_TIMETABLE_DETECTED",
                 "message": batch_result.invalid_rows[0].error_message,
@@ -567,7 +583,11 @@ async def parse_preview(
         "conflict detection (Step 3)."
     ),
 )
-async def resolve_preview(body: ResolvePreviewRequest) -> ResolvePreviewResponse:
+async def resolve_preview(
+    body: ResolvePreviewRequest,
+    current_user: User = Depends(get_current_user),
+) -> ResolvePreviewResponse:
+    _ = current_user
     skip_set: set[int] = set(body.skipped_line_numbers)
 
     corrected_non_skipped = [row for row in body.corrected_rows if row.line_number not in skip_set]
@@ -579,7 +599,7 @@ async def resolve_preview(body: ResolvePreviewRequest) -> ResolvePreviewResponse
             for err in still_invalid
         ]
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=_HTTP_422_UNPROCESSABLE,
             detail={
                 "message": (
                     "Some corrected rows are still invalid. "
@@ -673,6 +693,25 @@ def commit_import_endpoint(
     typical flow: convert payload to domain -> call commit_resolved_import -> map +07:00 items -> return.
     """
     resolved_domains = [row.to_domain() for row in payload.resolved_rows]
+    if not payload.allow_conflicts and resolved_domains:
+        db_events = list(db.scalars(active_events_stmt(current_user.id)).all())
+        existing_domains = filter_existing_for_conflict_check(
+            db=db,
+            owner_id=current_user.id,
+            incoming_rows=resolved_domains,
+            db_events=db_events,
+            replace_previous_imports=payload.replace_previous_imports,
+        )
+        conflict_result = detect_import_conflicts(resolved_domains, existing_domains)
+        if conflict_result["conflict_cards"]:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail={
+                    "message": "import contains unresolved schedule conflicts",
+                    "conflicts": [card["overlap_description"] for card in conflict_result["conflict_cards"]],
+                },
+            )
+
     created_domains = commit_resolved_import(
         db=db,
         owner_id=current_user.id,

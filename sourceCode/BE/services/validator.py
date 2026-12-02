@@ -206,6 +206,35 @@ def check_hard_conflict(
     return conflicts
 
 
+def find_conflicting_events(
+    db: Session,
+    owner_id: int,
+    slots: list[TimeSlot],
+    *,
+    exclude_event_ids: set[int] | None = None,
+) -> list[EventDomain]:
+    """return deduplicated active blocking events overlapping any slot in `slots`."""
+    if not slots:
+        return []
+    lo = min(s.start for s in slots) - timedelta(hours=1)
+    hi = max(s.end for s in slots) + timedelta(hours=1)
+    excluded = exclude_event_ids or set()
+    existing = [
+        ev.to_domain()
+        for ev in db.scalars(active_events_stmt(owner_id, lo, hi)).all()
+        if ev.id not in excluded
+    ]
+    seen_ids: set[int | None] = set()
+    conflicts: list[EventDomain] = []
+    for slot in slots:
+        for ev in existing:
+            if ev.blocks_availability and slot.overlaps(ev.to_slot()):
+                if ev.id is None or ev.id not in seen_ids:
+                    seen_ids.add(ev.id)
+                    conflicts.append(ev)
+    return conflicts
+
+
 def _bucket_slots_by_vn_date(
     slot_groups: list[list[TimeSlot]],
 ) -> dict[date, list[tuple[datetime, datetime, int]]]:

@@ -33,7 +33,7 @@ RESTORE_PHRASES: dict[str, str] = {
     "nop": "nộp", "hop": "họp",
 }
 
-PROFANITY = {"dm", "đm", "dmm", "đmm", "vcl", "vl", "cc", "clm", "đéo", "deo", "cút", "đụ", "lồn", "cặc", "shit", "fuck"}
+PROFANITY = {"dm", "đm", "dmm", "đmm", "vcl", "vl", "clm", "đéo", "deo", "cút", "đụ", "lồn", "cặc", "shit", "fuck"}
 
 _ALLOWED = re.compile(r"[^\w\s.,:;!?/()%+\-–'\[\]]", re.UNICODE)
 _EMOJI_SYMBOLS = re.compile("[\U0001F000-\U0001FAFF☀-➿️]")
@@ -76,7 +76,23 @@ def _word_sub(text: str, mapping: dict[str, str], changes: list[str], tag: str) 
         if key == value:
             continue
         pattern = re.compile(rf"(?<![\w]){re.escape(key)}(?![\w])", re.IGNORECASE)
-        new_text, n = pattern.subn(value, text)
+        if key == "k":
+            if not allow_ambiguous:
+                continue
+            replaced_count = 0
+
+            def _replace_k(match: re.Match[str]) -> str:
+                nonlocal replaced_count
+                prefix = text[: match.start()].rstrip()
+                if prefix and prefix[-1].isdigit():
+                    return match.group(0)
+                replaced_count += 1
+                return value
+
+            new_text = pattern.sub(_replace_k, text)
+            n = replaced_count
+        else:
+            new_text, n = pattern.subn(value, text)
         if n:
             changes.append(f"{tag}:{key}->{value}")
             text = new_text

@@ -4,14 +4,16 @@ from collections import deque
 from contextlib import asynccontextmanager
 from datetime import datetime
 import json
+import logging
 import os
 from pathlib import Path
+import secrets
 import threading
 import time
 import traceback
 import uuid
 
-from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy import Table, func, select, text
@@ -34,6 +36,7 @@ AI_ERROR_LOG_PATH = ai_logging.LOG_PATH
 
 _DEBUG_RING_BUFFER: deque[dict] = deque(maxlen=100)  # in-memory buffer for recent http errors
 _DEBUG_LOCK = threading.Lock()
+_logger = logging.getLogger(__name__)
 BE_HTTP_ERROR_LOG_PATH = Path(
     os.getenv(
         "BE_HTTP_ERROR_LOG_PATH",
@@ -222,14 +225,21 @@ async def diagnostic_error_middleware(request: Request, call_next):
             "duration_ms": duration_ms,
         }
         _record_be_error(entry)
+        _logger.error(
+            "Unhandled exception on %s %s [request_id=%s origin=%s]: %s: %s\n%s",
+            request.method,
+            request.url.path,
+            request_id,
+            origin,
+            type(exc).__name__,
+            exc,
+            tb_text,
+        )
         return JSONResponse(
             status_code=500,
             content={
-                "detail": f"Internal Server Error ({type(exc).__name__}: {exc})",
+                "detail": "Internal Server Error",
                 "request_id": request_id,
-                "error_source": error_source,
-                "debug_origin": origin,
-                "traceback": tb_text,
             },
             headers={
                 "X-Request-ID": request_id,
@@ -310,23 +320,46 @@ def health_db(db: Session = Depends(get_db)) -> dict[str, str]:
     return {"status": "ok", "database": "ok"}
 
 
+def _sanitize_debug_http_entry(entry: dict) -> dict:
+    clean = dict(entry)
+    clean.pop("traceback", None)
+    return clean
+
+
+def _sanitize_debug_ai_entry(entry: dict) -> dict:
+    clean = dict(entry)
+    if clean.get("user_id") is not None:
+        clean["user_id"] = "redacted"
+    for field in ("prompt", "raw_output", "retrieved_context", "raw_line"):
+        if clean.get(field):
+            clean[field] = "[redacted]"
+    return clean
+
+
 @app.get("/api/v1/debug/logs", tags=["system"])
 def get_diagnostic_logs(
     limit: int = Query(default=30, ge=1, le=100, description="maximum number of recent error records to return"),
+    x_debug_key: str | None = Header(default=None, alias="X-Debug-Key"),
 ) -> dict:
-    """self-service diagnostics endpoint for testers, fe, and be without asking the host operator."""
+    """self-service diagnostics endpoint gated by ENABLE_DEBUG_API=1 and X-Debug-Key with redacted prompts/user_id."""
+    if os.getenv("ENABLE_DEBUG_API", "0").strip() != "1":
+        raise HTTPException(status_code=404, detail="Not Found")
+    expected_key = os.getenv("DEBUG_API_KEY", "").strip()
+    if not expected_key or not x_debug_key or not secrets.compare_digest(x_debug_key, expected_key):
+        raise HTTPException(status_code=403, detail="Forbidden")
+
     with _DEBUG_LOCK:
-        recent_http = list(_DEBUG_RING_BUFFER)[-limit:]
+        recent_http = [_sanitize_debug_http_entry(e) for e in list(_DEBUG_RING_BUFFER)[-limit:]]
     recent_http.reverse()
-    recent_ai = _read_recent_ai_errors(limit)
-    recent_ai_calls = read_recent_ai_calls(limit)
+    recent_ai = [_sanitize_debug_ai_entry(e) for e in _read_recent_ai_errors(limit)]
+    recent_ai_calls = [_sanitize_debug_ai_entry(e) for e in read_recent_ai_calls(limit)]
     return {
         "summary": (
             "Quick legend: "
             "FASTAPI_ROUTER_URL_NOT_FOUND = wrong endpoint URL/method; "
             "PYDANTIC_VALIDATION_ERROR = missing/invalid request field; "
             "BE_BUSINESS_RULE_REJECTION = rejected by backend business rule; "
-            "BE_UNHANDLED_EXCEPTION = unhandled backend error (see origin and traceback)."
+            "BE_UNHANDLED_EXCEPTION = unhandled backend error (see server logs by request_id)."
         ),
         "ai_runtime_config": describe_runtime_ai_config(),
         "http_error_count": len(recent_http),

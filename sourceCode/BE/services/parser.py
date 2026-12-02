@@ -2,6 +2,7 @@
 # duty: pic reads, understands, maintains, and fixes any issues in this module.
 import csv
 import io
+import os
 import re
 import sys
 import unicodedata
@@ -20,9 +21,9 @@ except ImportError:
     _PDFPLUMBER_AVAILABLE = False
 
 try:
-    import os
     from PIL import Image
     import pytesseract
+    Image.MAX_IMAGE_PIXELS = 25_000_000
     _OCR_AVAILABLE = True
 
     # Check common Tesseract installation paths on Windows and Linux
@@ -54,6 +55,32 @@ from models import (
     ParsedCsvRow,
     Weekday,
 )
+
+MAX_PDF_PAGES = int(os.getenv("MAX_PDF_PAGES", "20"))
+OCR_TIMEOUT_SECONDS = int(os.getenv("OCR_TIMEOUT_SECONDS", "15"))
+
+
+def _validate_file_magic_bytes(file_bytes: bytes, extension: str) -> None:
+    """verify leading magic bytes match the declared PDF or raster image extension."""
+    ext = extension.lower()
+    if ext == ".pdf":
+        if not file_bytes.lstrip().startswith(b"%PDF-"):
+            raise ValueError("Failed to read PDF: invalid or mismatched PDF signature.")
+        return
+    if ext == ".png":
+        ok = file_bytes.startswith(b"\x89PNG\r\n\x1a\n")
+    elif ext in (".jpg", ".jpeg"):
+        ok = file_bytes.startswith(b"\xff\xd8\xff")
+    elif ext == ".bmp":
+        ok = file_bytes.startswith(b"BM")
+    elif ext == ".webp":
+        ok = len(file_bytes) >= 12 and file_bytes[:4] == b"RIFF" and file_bytes[8:12] == b"WEBP"
+    elif ext in (".tif", ".tiff"):
+        ok = len(file_bytes) >= 4 and file_bytes[:4] in (b"II*\x00", b"MM\x00*")
+    else:
+        return
+    if not ok:
+        raise ValueError(f"Cannot read image file: invalid or mismatched {ext} signature.")
 
 # Standard mapping to normalize weekday names across various input styles
 WEEKDAY_LOOKUP: dict[str, Weekday] = {
@@ -509,6 +536,8 @@ def _parse_and_validate_row(
             error_message=error_message,
             prefill=dict(prefill),
         )
+    if not title:
+        return _invalid("EMPTY_TITLE", "Event or course title cannot be empty")
     row_kind: Optional[CsvRowKind] = _normalize_kind_token(kind_raw) if kind_raw else None
     if kind_raw and row_kind is None:
         return None, InvalidCsvRow(
@@ -1382,9 +1411,14 @@ def _extract_text_from_pdf(file_bytes: bytes) -> str:
         )
 
     page_texts: list[str] = []
+    _validate_file_magic_bytes(file_bytes, ".pdf")
 
     try:
         with pdfplumber.open(io.BytesIO(file_bytes)) as pdf:
+            if len(pdf.pages) > MAX_PDF_PAGES:
+                raise ValueError(
+                    f"PDF exceeds the maximum supported limit of {MAX_PDF_PAGES} pages."
+                )
             for page in pdf.pages:
                 # Try structured table extraction first (handles bordered/ruled tables)
                 table = page.extract_table()
@@ -1428,6 +1462,7 @@ def _ocr_with_lang_fallback(ocr_fn: Any, image: Any, **kwargs: Any) -> Any:
     for lang in ("vie+eng", "eng", None):
         try:
             call_kwargs = dict(kwargs)
+            call_kwargs.setdefault("timeout", OCR_TIMEOUT_SECONDS)
             if lang is not None:
                 call_kwargs["lang"] = lang
             return ocr_fn(image, **call_kwargs)
@@ -1494,7 +1529,7 @@ def _sort_cell_words_by_line(words_in_cell: list[tuple[int, int, int, str]]) -> 
     return " ".join(ordered_words)
 
 
-def _extract_text_from_image(file_bytes: bytes) -> str:
+def _extract_text_from_image(file_bytes: bytes, extension: str = "") -> str:
     """
     Input:
         file_bytes (bytes): Raw bytes of an image file (PNG, JPEG, BMP, WEBP, TIFF).
@@ -1515,11 +1550,13 @@ def _extract_text_from_image(file_bytes: bytes) -> str:
             "Ask the administrator to run: pip install Pillow pytesseract"
         )
 
+    _validate_file_magic_bytes(file_bytes, extension)
     try:
-        image = _prepare_ocr_image(Image.open(io.BytesIO(file_bytes)))
+        with Image.open(io.BytesIO(file_bytes)) as opened:
+            image = _prepare_ocr_image(opened)
     except Exception as exc:
         raise ValueError(
-            f"Cannot open image file: {type(exc).__name__}: {exc}"
+            f"Cannot read image file: {type(exc).__name__}: {exc}"
         ) from exc
 
     try:
@@ -1715,7 +1752,7 @@ def extract_raw_text_from_file(file_bytes: bytes, filename: str) -> str:
 
     # --- Image (OCR) ---
     if ext in (".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tiff", ".tif"):
-        return _extract_text_from_image(file_bytes)
+        return _extract_text_from_image(file_bytes, ext)
 
     # --- Plain text formats: CSV, Markdown, plain text ---
     if ext in (".csv", ".txt", ".md", ""):
@@ -1877,9 +1914,14 @@ def _parse_pdf_timetable(
 
     import_batch_id = uuid.uuid4().hex[:16]
     page_results: list[ParseBatchResult] = []
+    _validate_file_magic_bytes(file_bytes, ".pdf")
 
     try:
         with pdfplumber.open(io.BytesIO(file_bytes)) as pdf:
+            if len(pdf.pages) > MAX_PDF_PAGES:
+                raise ValueError(
+                    f"PDF exceeds the maximum supported limit of {MAX_PDF_PAGES} pages."
+                )
             for page_number, page in enumerate(pdf.pages, start=1):
                 page_had_table = False
                 try:
@@ -1969,7 +2011,9 @@ def _parse_pdf_timetable(
                             page_results.append(table_result)
                             continue
 
-                    page_ocr_text = pytesseract.image_to_string(page_image, lang="vie+eng")
+                    page_ocr_text = str(
+                        _ocr_with_lang_fallback(pytesseract.image_to_string, page_image)
+                    )
                     page_results.append(parse_timetable_content(
                         page_ocr_text, filename, default_first_date, default_last_date
                     ))
@@ -2043,6 +2087,7 @@ def parse_timetable_file(
             raise ImportError(
                 "Pillow and pytesseract are required to read timetable images."
             )
+        _validate_file_magic_bytes(file_bytes, extension)
         image_table: Optional[tuple[list[list[str]], set[tuple[int, int]]]] = None
         try:
             with Image.open(io.BytesIO(file_bytes)) as image:
@@ -2076,7 +2121,7 @@ def parse_timetable_file(
             if _SCHEDULE_WEEKDAY_RE.search(table_text) or _TIME_RANGE_RE.search(table_text):
                 return table_result
 
-        extracted_text = _extract_text_from_image(file_bytes)
+        extracted_text = _extract_text_from_image(file_bytes, extension)
         result = parse_timetable_content(
             extracted_text, filename, default_first_date, default_last_date
         )

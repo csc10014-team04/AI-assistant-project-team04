@@ -3,8 +3,10 @@
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 import re
+from typing import Any, cast
 
-from sqlalchemy import select
+from sqlalchemy import select, update
+from sqlalchemy.engine import CursorResult
 from sqlalchemy.orm import Session
 
 from database import VN_TZ, active_events_stmt, from_db_to_vn, round_up_to_15m, to_db_utc
@@ -24,7 +26,7 @@ from models import (
 )
 from services.nlu import NluResult
 from services.search_engine import find_user_free_slots
-from services.validator import check_hard_conflict
+from services.validator import find_conflicting_events
 
 DEFAULT_REMINDER_OFFSET_MIN = 30
 DEFAULT_WINDOW_DAYS = 7  # when the user gave no date, search one week ahead
@@ -339,27 +341,10 @@ def create_proposal(
     # One calendar scan supplies gaps for both continuous placement and task splitting.
     gap_floor = min(duration, MIN_BLOCK_MIN)
     gaps = find_user_free_slots(db, owner_id, window_start, window_end, gap_floor)
-    print("[DEBUG WINDOW]", window_start.isoformat(), window_end.isoformat())
-    print("[DEBUG REQUEST]", {
-        "duration": duration,
-        "requested_start": nlu.requested_start,
-        "requested_end": nlu.requested_end,
-        "gap_floor": gap_floor,
-    })
-    print("[DEBUG GAPS]", [
-        (g.start.isoformat(), g.end.isoformat())
-        for g in gaps
-    ])
     pref = db.scalar(select(UserPreference).where(UserPreference.user_id == owner_id))
     cap = pref.max_block_minutes if pref else 180  # longest continuous work block the user accepts
     min_break = pref.min_break_minutes if pref else 0
     slot_step = pref.slot_step_minutes if pref else 15
-    print("[DEBUG PREFERENCES]", {
-        "sleep_start": pref.sleep_start if pref else None,
-        "sleep_end": pref.sleep_end if pref else None,
-        "min_break_minutes": min_break if pref else None,
-        "max_block_minutes": cap,
-    })
     usable_gaps = _subtract(gaps, excluded)
     pieces: list[TimeSlot] | None = None
     explicit_clock = (
@@ -444,15 +429,9 @@ def create_proposal(
 
 def _validate_slots_against_calendar(db: Session, owner_id: int, slots: list[TimeSlot]) -> None:
     """raise ProposalError(409) when any slot overlaps a hard or busy calendar event."""
-    lo = min(s.start for s in slots) - timedelta(hours=1)
-    hi = max(s.end for s in slots) + timedelta(hours=1)
-    existing = [e.to_domain() for e in db.scalars(active_events_stmt(owner_id, lo, hi)).all()]
-    for slot in slots:
-        hard = check_hard_conflict(slot, existing)
-        blocking = [e for e in existing if e.blocks_availability and slot.overlaps(e.to_slot())]
-        clash = hard or blocking
-        if clash:
-            raise ProposalError(409, f"time slot conflicts with: {', '.join(sorted({e.title for e in clash}))}")
+    clash = find_conflicting_events(db, owner_id, slots)
+    if clash:
+        raise ProposalError(409, f"time slot conflicts with: {', '.join(sorted({e.title for e in clash}))}")
 
 
 def update_proposal(
@@ -534,25 +513,49 @@ def _create_events(
 
 
 def confirm_proposal(db: Session, owner_id: int, proposal_id: int) -> ConfirmResult:
-    """PROPOSED -> CONFIRMED: re-run the conflict validator (the calendar may have changed), then create events."""
+    """PROPOSED -> CONFIRMED: atomically claim PROPOSED status, re-run conflict check, then create events."""
+    claimed = cast(
+        CursorResult[Any],
+        db.execute(
+            update(Proposal)
+            .where(
+                Proposal.id == proposal_id,
+                Proposal.owner_id == owner_id,
+                Proposal.status == ProposalStatus.PROPOSED,
+            )
+            .values(status=ProposalStatus.CONFIRMED)
+        ),
+    )
     proposal = get_proposal(db, owner_id, proposal_id)
-    if proposal.status != ProposalStatus.PROPOSED:
+    if claimed.rowcount != 1:
         raise ProposalError(409, f"proposal is already {proposal.status.value}")
+    db.refresh(proposal)
     events, reminders = _create_events(
         db, owner_id, proposal.task, _slots_of(proposal), EventSource.AI_CREATED, proposal.id
     )
-    proposal.status = ProposalStatus.CONFIRMED
     proposal.task.status = TaskStatus.SCHEDULED
     db.flush()
     return ConfirmResult(proposal, events, reminders)
 
 
 def reject_proposal(db: Session, owner_id: int, proposal_id: int) -> Proposal:
-    """PROPOSED -> REJECTED. Nothing is written to the calendar."""
+    """PROPOSED -> REJECTED atomically. Nothing is written to the calendar."""
+    claimed = cast(
+        CursorResult[Any],
+        db.execute(
+            update(Proposal)
+            .where(
+                Proposal.id == proposal_id,
+                Proposal.owner_id == owner_id,
+                Proposal.status == ProposalStatus.PROPOSED,
+            )
+            .values(status=ProposalStatus.REJECTED)
+        ),
+    )
     proposal = get_proposal(db, owner_id, proposal_id)
-    if proposal.status != ProposalStatus.PROPOSED:
+    if claimed.rowcount != 1:
         raise ProposalError(409, f"proposal is already {proposal.status.value}")
-    proposal.status = ProposalStatus.REJECTED
+    db.refresh(proposal)
     db.flush()
     return proposal
 

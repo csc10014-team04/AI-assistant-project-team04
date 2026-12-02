@@ -106,17 +106,19 @@ def _derive_fernet_key(secret: str) -> bytes:
 
 
 def _fernet() -> Fernet:
-    """derive a Fernet key from DATA_ENCRYPTION_KEY (reject default in production)."""
+    """derive a Fernet key from DATA_ENCRYPTION_KEY (enforce strong non-default key outside local dev/test)."""
     global _warned_default_enc_key
     secret = os.getenv("DATA_ENCRYPTION_KEY", _DEFAULT_ENCRYPTION_KEY)
-    app_env = os.getenv("APP_ENV", "development").strip().lower()
-    if app_env in {"production", "prod"} and (
-        not secret or secret == _DEFAULT_ENCRYPTION_KEY or len(secret) < 32
-    ):
-        raise RuntimeError("DATA_ENCRYPTION_KEY must be set to a non-default secret (>= 32 chars) in production")
-    if secret == _DEFAULT_ENCRYPTION_KEY and not _warned_default_enc_key:
+    app_env = os.getenv("APP_ENV", "").strip().lower()
+    in_dev_or_test = bool(os.getenv("PYTEST_CURRENT_TEST")) or app_env in {"development", "dev", "test", ""}
+    is_strict_env = app_env in {"production", "prod", "staging"} or not in_dev_or_test
+    if is_strict_env and (not secret or secret == _DEFAULT_ENCRYPTION_KEY or len(secret) < 32):
+        raise RuntimeError(
+            "DATA_ENCRYPTION_KEY must be set to a non-default secret (>= 32 chars) outside development/test"
+        )
+    if (secret == _DEFAULT_ENCRYPTION_KEY or len(secret) < 32) and not _warned_default_enc_key:
         _warned_default_enc_key = True
-        _logger.warning("Using development default DATA_ENCRYPTION_KEY; set DATA_ENCRYPTION_KEY in production.")
+        _logger.warning("Using weak or default DATA_ENCRYPTION_KEY; set a >= 32-char secret before deployment.")
     return Fernet(_derive_fernet_key(secret))
 
 
