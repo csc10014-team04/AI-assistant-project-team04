@@ -1,0 +1,95 @@
+TỔNG HỢP KẾT QUẢ RÀ SOÁT VÀ SỬA LỖI TỪ FILE ĐÁNH GIÁ NGÀY 01/12/2026
+Người rà soát và cập nhật: Khôi
+Người nhận: Lâm
+Phạm vi: Các lỗi được nêu trong tài liệu "Team 04 - Danh sách lỗi và hướng sửa"
+
+========================================================================
+1. CÁC VẤN ĐỀ THUỘC PHẦN LÂM PHỤ TRÁCH (# [pic: lam]) ĐÃ KIỂM TRA VÀ SỬA
+========================================================================
+
+1. [A1] Cổng xem log nội bộ mở tự do và làm lộ nội dung chat của người dùng
+   - Thực trạng lúc kiểm tra: Đúng là còn tồn tại. Bất kỳ ai cũng gọi được GET /api/v1/debug/logs mà không cần xác thực, đồng thời kết quả trả về có cả user_id và nguyên văn câu hỏi người dùng đã gửi cho AI.
+   - Đã sửa như sau: Mặc định tắt hoàn toàn endpoint này (trả lỗi 404). Chỉ khi cấu hình biến môi trường cho phép và gửi đúng khóa bí mật qua header X-Debug-Key thì mới truy cập được. Ngoài ra, kết quả trả về đã che user_id và thay nội dung câu hỏi / phản hồi thô bằng nhãn [redacted].
+
+2. [A2] Phản hồi lỗi 500 gửi nguyên dấu vết mã nguồn (traceback) ra cho client
+   - Thực trạng lúc kiểm tra: Đúng là còn tồn tại. Khi backend gặp lỗi bất ngờ, API trả thẳng traceback, tên hàm và thông điệp lỗi gốc trong JSON trả về.
+   - Đã sửa như sau: Giữ nguyên việc ghi nhận chi tiết lỗi ở phía server (file log và log hệ thống) để đội phát triển tra cứu, còn JSON trả về cho ứng dụng chỉ gồm thông báo chung "Internal Server Error" cùng mã request_id để đối chiếu khi cần.
+
+3. [A4] Endpoint kiểm tra lại dữ liệu import (resolve-preview) thiếu xác thực và giới hạn kích thước
+   - Thực trạng lúc kiểm tra: Đúng là còn tồn tại. Endpoint chưa yêu cầu đăng nhập và chưa giới hạn số lượng dòng hoặc độ dài chuỗi gửi lên.
+   - Đã sửa như sau: Bắt buộc phải có tài khoản đăng nhập hợp lệ giống các API khác (app FE hiện đã có sẵn bước gửi token ở luồng này), đồng thời đặt ngưỡng an toàn cho dữ liệu đầu vào (tối đa 500 dòng mỗi danh sách, giới hạn độ dài từng trường văn bản).
+
+4. [A5] Endpoint đọc file thời khóa biểu (parse-preview) thiếu xác thực và thiếu ngưỡng bảo vệ file
+   - Thực trạng lúc kiểm tra: Đúng là còn tồn tại. Chưa bắt buộc đăng nhập; đọc toàn bộ file tải lên vào bộ nhớ rồi mới kiểm tra dung lượng 10 MB; chưa kiểm tra chữ ký định dạng thật của file PDF/ảnh; chưa giới hạn số trang PDF, số điểm ảnh tối đa khi mở ảnh, thời gian chạy OCR; và chạy tác vụ đọc file nặng ngay trên luồng bất đồng bộ chính.
+   - Đã sửa như sau:
+     + Yêu cầu đăng nhập cho parse-preview.
+     + Chỉ đọc tối đa 10 MB + 1 byte cho file và chặn văn bản dán vào vượt quá 2 MB ngay trước khi xử lý.
+     + Kiểm tra phần byte đầu nhận diện định dạng thật của PDF và các định dạng ảnh trước khi đưa vào thư viện đọc file (ngăn đổi đuôi file giả mạo).
+     + Giới hạn tối đa 20 trang PDF, giới hạn kích thước ảnh tối đa 25 triệu điểm ảnh (tránh ảnh nén bất thường làm tràn RAM), và đặt thời gian chờ tối đa 15 giây cho mỗi lượt OCR.
+     + Chuyển việc đọc và phân tích file sang luồng xử lý nền để không làm đứng các yêu cầu khác trên server.
+
+5. [A10 - phần của Lâm] In dữ liệu lịch trình ra console và còn giữ ID người dùng trong log nhắc nhở khi xóa tài khoản
+   - Thực trạng lúc kiểm tra: Đúng là còn tồn tại. Hàm tạo đề xuất trong services/proposals.py có các dòng print in toàn bộ khoảng trống lịch rảnh và cấu hình giờ ngủ/nghỉ của người dùng ra màn hình chạy server; đồng thời file log reminder_audit.jsonl chưa được dọn khi người dùng xóa tài khoản.
+   - Đã sửa như sau: Gỡ toàn bộ các dòng print in thông tin cá nhân trong proposals.py; bổ sung hàm dọn toàn bộ bản ghi của user đó trong reminder_audit.jsonl theo cơ chế ghi file tạm an toàn khi tài khoản bị xóa.
+
+6. [B1 - phần quản lý sự kiện] Tạo hoặc đổi giờ sự kiện chưa kiểm tra trùng lịch
+   - Thực trạng lúc kiểm tra: Đúng là còn tồn tại. Khi tạo sự kiện thủ công (POST /api/v1/events) hoặc đổi giờ sự kiện (PATCH /api/v1/events/{id}), hệ thống chưa đối chiếu xem khung giờ đó có bị chồng lấn với các sự kiện hoặc lịch học đang có hay không.
+   - Đã sửa như sau: Bổ sung kiểm tra trùng lịch dùng chung cho cả hai API này (với trường hợp sửa giờ sẽ tự động loại trừ chính sự kiện đang sửa). Nếu phát hiện chồng giờ với lịch sẵn có (trừ các mốc Deadline chỉ là một thời điểm), server sẽ từ chối với mã 409 và nêu tên các sự kiện bị trùng. Vẫn giữ tùy chọn allow_conflict=true trong trường hợp ứng dụng thực sự muốn cho phép ghi đè có chủ đích.
+
+7. [B2] Bấm xác nhận đề xuất đồng thời có thể tạo trùng sự kiện
+   - Thực trạng lúc kiểm tra: Đúng là còn tồn tại. Hàm xác nhận đề xuất (confirm_proposal) đọc trạng thái rồi mới tạo sự kiện nên hai yêu cầu bấm sát nhau có thể cùng vượt qua bước kiểm tra và sinh ra hai sự kiện giống hệt nhau.
+   - Đã sửa như sau: Dùng câu lệnh cập nhật có điều kiện ngay trong cơ sở dữ liệu để chuyển trạng thái từ PROPOSED sang CONFIRMED trước khi tạo sự kiện. Chỉ yêu cầu nào cập nhật thành công đúng 1 dòng mới được đi tiếp; các yêu cầu đến sau nhận lỗi 409. Cách khóa trạng thái này cũng được áp dụng cho từ chối (reject).
+
+8. [B3] Nhận trường lặp lại (recurrence_rule) và mô tả (description) nhưng âm thầm bỏ qua
+   - Thực trạng lúc kiểm tra: Đúng là còn tồn tại. Khi người dùng gửi hai trường này trong yêu cầu tạo sự kiện, backend nhận vào rồi không lưu xuống cơ sở dữ liệu cũng không báo cho người dùng biết.
+   - Đã sửa như sau: Nếu hai trường này có giá trị gửi lên, API sẽ từ chối với mã 422 và thông báo rõ rằng sự kiện thủ công hiện chưa hỗ trợ quy tắc lặp lại và mô tả chi tiết, tránh việc người dùng tưởng đã lưu nhưng bị mất dữ liệu.
+
+9. [B4] Tùy chọn sở thích bằng câu tự nhiên (natural_language_preference) không có tác dụng
+   - Thực trạng lúc kiểm tra: Đúng là còn tồn tại. API lưu tùy chọn cá nhân nhận chuỗi mô tả tự nhiên nhưng không phân tích gì cả mà vẫn trả về thành công.
+   - Đã sửa như sau: Bổ sung bộ phân tích các ràng buộc thường gặp bằng tiếng Việt và tiếng Anh (ví dụ: "không học sau 22h", "ngủ lúc 23:00", "dậy lúc 6h30", "nghỉ giữa ca 20 phút", "tối đa 2 tiếng") để cập nhật thật vào giờ đi ngủ, giờ thức dậy, thời gian nghỉ tối thiểu và thời lượng học liên tục tối đa. Nếu câu nhập vào không nhận diện được quy tắc nào (và cũng không có trường cấu hình cụ thể đi kèm), API trả lỗi 422 hướng dẫn cách viết thay vì báo thành công giả.
+
+10. [C2 & D1 - phần liên quan tới Lâm] Bộ phân tích thời khóa biểu bỏ sót dòng trống tiêu đề
+    - Thực trạng lúc kiểm tra: Đúng là còn tồn tại trong bài kiểm thử parser. Một dòng CSV bị thiếu hoàn toàn tên môn học hoặc chỉ chứa khoảng trắng lại được nhận là dòng hợp lệ với tiêu đề rỗng.
+    - Đã sửa như sau: Bổ sung lại kiểm tra tên môn học không được rỗng trong parser để cô lập dòng đó sang danh sách dòng cần sửa (EMPTY_TITLE), giúp người dùng điền bổ sung trên màn hình xem trước. Đồng thời phần thời gian chờ hàng đợi ở C2 đã được gộp chung ngân sách thời gian với phần gọi AI của Khôi.
+
+
+========================================================================
+2. TÓM TẮT CÁC LỖI THUỘC PHẦN KHÔI PHỤ TRÁCH (# [pic: khoi]) ĐÃ SỬA ĐỒNG BỘ
+========================================================================
+
+- [A3]: Siết kiểm tra khóa JWT và khóa mã hóa dữ liệu; ở các môi trường ngoài máy phát triển/kiểm thử (như staging/production) bắt buộc phải cấu hình khóa riêng đủ mạnh (từ 32 ký tự trở lên).
+- [A5 & A7]: Đưa tác vụ lập chỉ mục file cá nhân và tài liệu học vụ sang luồng nền để không làm nghẽn server; đồng thời khóa API tải tài liệu vào kho tri thức học vụ chung (/api/v1/search/academic/documents) bằng khóa quản trị X-Admin-Key để người dùng thường không thể sửa dữ liệu dùng chung.
+- [A6]: Sửa lỗi dùng sai tên hằng số HTTP 422 trong router đăng ký/đổi mật khẩu (trước đó gây lỗi 500 trên phiên bản thư viện đang dùng khi người dùng nhập mật khẩu trùng tên đăng nhập hoặc đổi sang mật khẩu yếu).
+- [A10]: Gỡ các dòng print in kết quả hiểu câu hỏi và trạng thái làm rõ lịch cá nhân ra log; khi xóa tài khoản sẽ tự động xóa cả các dòng log của người dùng đó trong ai_errors.jsonl và ai_calls.jsonl.
+- [B1 - phần ingestion/commit]: Bổ sung kiểm tra trùng lịch trước khi lưu hàng loạt sự kiện từ bước import thời khóa biểu vào cơ sở dữ liệu (trả mã 409 kèm mô tả cặp trùng nếu còn xung đột chưa giải quyết).
+- [B5]: Sửa bộ chuẩn hóa chữ để không đổi "5 k" (ví dụ chạy bộ 5 km) thành "5 không" và bỏ chữ "cc" khỏi danh sách từ thô tục để không làm mất tên phòng học như "room cc".
+- [B6]: Sửa tìm kiếm lịch cá nhân để khi đã tìm thấy kết quả khớp chính xác từ khóa (như "xác suất thống kê") thì không trộn thêm các môn khác cùng nhóm toán học (như "toán tổ hợp"); các truy vấn theo nhóm rộng (như "môn toán") vẫn hoạt động bình thường.
+- [C1]: Sửa lớp lưu chỉ mục vector cá nhân để luôn khóa đồng bộ cả giữa các luồng và tiến trình, tải lại dữ liệu mới nhất trên đĩa trước khi cập nhật và ghi qua file tạm an toàn, tránh hai lượt ghi cùng lúc làm mất dữ liệu của nhau.
+- [C2]: Gộp thời gian chờ hàng đợi, thời gian gọi LLM và lần thử lại vào chung một mốc giới hạn thời gian duy nhất để tránh vượt quá tổng thời gian chờ khi AI phản hồi chậm hoặc sai định dạng.
+
+
+========================================================================
+3. CÁC MỤC KHÁC TRONG FILE PDF CHƯA SỬA Ở ĐỢT NÀY (HOẶC ĐÃ SỬA TỪ TRƯỚC)
+========================================================================
+
+- Đã được xử lý trước khi rà soát:
+  + [B7] Khả năng từ chối câu hỏi học vụ ngoài phạm vi và lọc nguồn tham khảo: đã được gia cố ở các bản cập nhật trước (PR #52).
+  + [C6] Xử lý ký tự BOM UTF-8 trong CSV và tách dòng lỗi múi giờ trong giờ học: đã hoạt động ổn định trong parser và đã có bài kiểm thử.
+
+- Thuộc phần khác (FE, Data, Hạ tầng, Báo cáo) hoặc cần thống nhất thiết kế chung của cả nhóm:
+  + [A8] Lưu danh sách token đã thu hồi và đếm số lần đăng nhập sai vào cơ sở dữ liệu thay vì bộ nhớ RAM: liên quan tới việc thay đổi cấu trúc bảng trong Database nên cần thống nhất trước khi áp dụng.
+  + [A9, B10, B11, B13, B14]: Thuộc giao diện di động Android/KivyMD và cấu hình triển khai (mã hóa token trên thiết bị, bật HTTPS, dịch vụ nhắc nhở nền và lỗi hiển thị chữ "At", giao diện quản lý task và sắp lịch hàng loạt, điều chỉnh luồng chọn giờ thủ công, màn hình OAuth).
+  + [B8]: Thiếu dữ liệu học vụ (học phí, quy chế, môn học chi tiết) đã được tách file giao sang nhánh thu thập dữ liệu.
+  + [B9]: Kết nối chỉ mục file cá nhân đã tải lên vào bước hiểu câu hỏi NLU (cần thống nhất về phạm vi tính năng trước khi mở rộng prompt).
+  + [B12, B15]: Tính năng sự kiện khẩn cấp đẩy lịch mềm và nâng cấp thuật toán tìm khoảng trống bằng cây khoảng (là cải tiến nâng cao ở mức ưu tiên thấp hơn; thuật toán hiện tại vẫn đáp ứng nhanh và chính xác).
+  + [C3, C4, C5]: Đo đạc chỉ số hiệu năng, chạy lại kiểm thử tải nặng sau khi đã ghi traceback phía server, và đo thời gian import thực tế.
+  + [D1..D6]: Đồng bộ lại các bài kiểm thử cũ còn dựa trên quy tắc trước đây (như cho phép preview không cần đăng nhập hay một số rule nới lỏng ở parser và schema bảng mới academic_profiles), thiết lập CI chạy tự động, và cập nhật số liệu cho tài liệu README / báo cáo.
+
+
+========================================================================
+4. LƯU Ý NHANH KHI LÂM KÉO CODE MỚI VỀ CHẠY
+========================================================================
+
+1. Khi gọi /api/v1/ingestion/parse-preview và /api/v1/ingestion/resolve-preview từ script test hoặc Postman, cần truyền kèm header Authorization: Bearer <token>.
+2. Endpoint /api/v1/debug/logs mặc định bị tắt. Nếu cần bật để kiểm tra khi debug trên máy cá nhân, đặt thêm 2 biến môi trường ENABLE_DEBUG_API=1 và DEBUG_API_KEY=<chuỗi bất kỳ>, rồi gửi header X-Debug-Key tương ứng.
+3. Endpoint /api/v1/search/academic/documents yêu cầu thêm biến môi trường ACADEMIC_KB_ADMIN_KEY và header X-Admin-Key tương ứng.

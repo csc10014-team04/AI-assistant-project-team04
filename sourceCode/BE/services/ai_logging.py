@@ -175,3 +175,50 @@ def read_recent_ai_calls(limit: int = 30) -> list[dict]:
             parsed.append({"raw_line": raw_line})
     parsed.reverse()
     return parsed
+
+
+def _scrub_jsonl_file(path: Path, user_id: int) -> int:
+    """rewrite one jsonl file atomically under _lock, dropping entries owned by user_id."""
+    if not path.is_file():
+        return 0
+    removed = 0
+    try:
+        raw_lines = path.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return 0
+    kept_lines: list[str] = []
+    for raw_line in raw_lines:
+        if not raw_line.strip():
+            continue
+        try:
+            obj = json.loads(raw_line)
+        except json.JSONDecodeError:
+            kept_lines.append(raw_line)
+            continue
+        if isinstance(obj, dict) and obj.get("user_id") == user_id:
+            removed += 1
+            continue
+        kept_lines.append(raw_line)
+    if not removed:
+        return 0
+    tmp_path = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+    payload = ("\n".join(kept_lines) + "\n") if kept_lines else ""
+    try:
+        with tmp_path.open("w", encoding="utf-8") as fh:
+            fh.write(payload)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp_path, path)
+    except OSError:
+        tmp_path.unlink(missing_ok=True)
+        _logger.warning("Could not scrub user logs at %s", path, exc_info=True)
+        return 0
+    return removed
+
+
+def scrub_user_ai_logs(user_id: int) -> int:
+    """remove all ai_errors.jsonl and ai_calls.jsonl records belonging to user_id."""
+    with _lock:
+        removed = _scrub_jsonl_file(LOG_PATH, user_id)
+        removed += _scrub_jsonl_file(get_call_log_path(), user_id)
+        return removed

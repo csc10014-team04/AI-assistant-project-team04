@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 from database import VN_TZ
 from models import AiErrorLog, AiErrorType
 from services.ai_logging import log_ai_call, log_ai_failure
-from services.inference_queue import QueueWaitTimeout, broker
+from services.inference_queue import QUEUE_MAX_WAIT_SECONDS, QueueWaitTimeout, broker
 from services.llm_config import (
     build_llm_headers,
     normalize_chat_completions_url,
@@ -889,6 +889,7 @@ def understand_prompt(
     }
 
     req_timeout = httpx.Timeout(timeout_sec, connect=min(3.0, timeout_sec))
+    deadline = started + timeout_sec + QUEUE_MAX_WAIT_SECONDS
     llm_headers = build_llm_headers()
     http = client or httpx.Client(timeout=req_timeout)
     raw_output: str | None = None
@@ -900,17 +901,27 @@ def understand_prompt(
     try:
         assert_private_endpoint(endpoint)
         while True:
-            try:
+            remaining_budget = deadline - time.monotonic()
+            if remaining_budget <= 0.1:
+                raise httpx.TimeoutException("NLU total timeout budget exhausted")
+            queue_wait_cap = min(QUEUE_MAX_WAIT_SECONDS, remaining_budget)
+
+            def _do_post():
+                call_remaining = max(0.1, deadline - time.monotonic())
+                attempt_timeout = httpx.Timeout(
+                    min(timeout_sec, call_remaining),
+                    connect=min(3.0, call_remaining),
+                )
                 if llm_headers:
-                    response = broker.run(
-                        lambda: http.post(endpoint, json=payload, headers=llm_headers, timeout=req_timeout),
-                        user_id=user_id,
-                    )
-                else:
-                    response = broker.run(
-                        lambda: http.post(endpoint, json=payload, timeout=req_timeout),
-                        user_id=user_id,
-                    )
+                    return http.post(endpoint, json=payload, headers=llm_headers, timeout=attempt_timeout)
+                return http.post(endpoint, json=payload, timeout=attempt_timeout)
+
+            try:
+                response = broker.run(
+                    _do_post,
+                    user_id=user_id,
+                    max_wait=queue_wait_cap,
+                )
                 last_http_status = getattr(response, "status_code", None)
                 response.raise_for_status()
                 resp_json = response.json()
@@ -920,8 +931,8 @@ def understand_prompt(
             except (ValueError, ValidationError, KeyError, IndexError) as exc:
                 category = "SCHEMA_VALIDATION" if isinstance(exc, ValidationError) else "JSON_PARSE"
                 reason = f"{type(exc).__name__}: {str(exc)[:200]}"
-                if retries < MAX_SCHEMA_RETRIES:
-                    retries += 1  # reject malformed output and retry once
+                if retries < MAX_SCHEMA_RETRIES and (deadline - time.monotonic()) > 0.25:
+                    retries += 1  # reject malformed output and retry once if budget permits
                     continue
                 break
             if (

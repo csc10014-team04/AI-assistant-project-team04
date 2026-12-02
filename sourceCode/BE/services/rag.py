@@ -8,11 +8,22 @@ import re
 import threading
 import unicodedata
 import zlib
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
 from services.ai_logging import log_ai_failure
 from services.privacy import decrypt_text, encrypt_text
+
+try:
+    import fcntl
+except ImportError:
+    fcntl = None  # type: ignore[assignment]
+
+try:
+    import msvcrt
+except ImportError:
+    msvcrt = None  # type: ignore[assignment]
 
 RAG_DIR = Path(os.getenv("RAG_DATA_DIR", str(Path(__file__).resolve().parent.parent / "data" / "rag")))
 EMBED_DIM = 512
@@ -193,6 +204,36 @@ class Hit:
     source: str
 
 
+@contextmanager
+def _file_lock(lock_path: Path):
+    """cross-process lockfile guard so concurrent VectorIndex writers serialize cleanly."""
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    with lock_path.open("a+b") as fh:
+        if os.name == "nt" and msvcrt is not None:
+            fh.seek(0)
+            if fh.tell() == 0 and lock_path.stat().st_size == 0:
+                fh.write(b"\x00")
+                fh.flush()
+            fh.seek(0)
+            msvcrt.locking(fh.fileno(), msvcrt.LK_LOCK, 1)
+            try:
+                yield
+            finally:
+                fh.seek(0)
+                msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
+        elif fcntl is not None:
+            flock_fn = getattr(fcntl, "flock")
+            lock_ex = getattr(fcntl, "LOCK_EX")
+            lock_un = getattr(fcntl, "LOCK_UN")
+            flock_fn(fh.fileno(), lock_ex)
+            try:
+                yield
+            finally:
+                flock_fn(fh.fileno(), lock_un)
+        else:
+            yield
+
+
 class VectorIndex:
     """per-owner vector store persisted as one Fernet-encrypted JSON file (local encryption, P1-2)."""
 
@@ -201,10 +242,12 @@ class VectorIndex:
     def __init__(self, owner_id: int, directory: Path | None = None) -> None:
         self.owner_id = owner_id
         self.path = (directory or RAG_DIR) / f"owner_{int(owner_id)}.idx"
+        self._lock_path = self.path.with_suffix(".idx.lock")
         self._decryption_failed: bool = False
         self._items: list[dict] = self._load()
 
     def _load(self) -> list[dict]:
+        self._decryption_failed = False
         if not self.path.is_file():
             return []
         plain = decrypt_text(self.path.read_text(encoding="ascii"))
@@ -233,7 +276,17 @@ class VectorIndex:
                 f"Refusing to overwrite unreadable encrypted index {self.path}; restore DATA_ENCRYPTION_KEY or call clear() explicitly."
             )
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        self.path.write_text(encrypt_text(json.dumps(self._items)), encoding="ascii")
+        payload = encrypt_text(json.dumps(self._items))
+        tmp_path = self.path.with_name(f"{self.path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+        try:
+            with tmp_path.open("w", encoding="ascii") as fh:
+                fh.write(payload)
+                fh.flush()
+                os.fsync(fh.fileno())
+            os.replace(tmp_path, self.path)
+        except Exception:
+            tmp_path.unlink(missing_ok=True)
+            raise
 
     def __len__(self) -> int:
         return len(self._items)
@@ -243,10 +296,11 @@ class VectorIndex:
         return self.replace_sources_batch([(source, chunks)])
 
     def replace_sources_batch(self, source_chunks: list[tuple[str, list[str]]]) -> int:
-        """batch replace chunks for multiple sources in memory and encrypt/save the index once."""
+        """batch replace chunks for multiple sources atomically after reloading disk state under lock."""
         target_sources = {src for src, _ in source_chunks}
         added = 0
-        with self._lock:
+        with self._lock, _file_lock(self._lock_path):
+            self._items = self._load()
             self._items = [i for i in self._items if i["source"] not in target_sources]
             for src, chunks in source_chunks:
                 for c in chunks:
@@ -264,8 +318,9 @@ class VectorIndex:
         return any(predicate(i["source"]) for i in self._items)
 
     def drop_sources_matching(self, predicate) -> int:
-        """remove every chunk whose source satisfies `predicate(source)`; returns how many were removed."""
-        with self._lock:
+        """remove every chunk whose source satisfies `predicate(source)` atomically under lock."""
+        with self._lock, _file_lock(self._lock_path):
+            self._items = self._load()
             kept = [i for i in self._items if not predicate(i["source"])]
             removed = len(self._items) - len(kept)
             if removed:
@@ -274,7 +329,7 @@ class VectorIndex:
         return removed
 
     def clear(self) -> None:
-        with self._lock:
+        with self._lock, _file_lock(self._lock_path):
             self._decryption_failed = False
             self._items = []
             self.path.unlink(missing_ok=True)

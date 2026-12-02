@@ -299,7 +299,9 @@ def test_feature2_tc01_to_tc11_and_edge_cases_invoke_llm_and_write_audit_log(cli
     calls = _read_jsonl(ai_logging.get_call_log_path())
     assert len(calls) == 14
     assert all(c["feature"] == "scheduling_nlu" and c["status"] == "OK" and c["http_status"] == 200 for c in calls)
-    dbg = client.get("/api/v1/debug/logs?limit=20").json()
+    monkeypatch.setenv("ENABLE_DEBUG_API", "1")
+    monkeypatch.setenv("DEBUG_API_KEY", "test-debug-secret-key")
+    dbg = client.get("/api/v1/debug/logs?limit=20", headers={"X-Debug-Key": "test-debug-secret-key"}).json()
     assert dbg["ai_call_count"] == 14 and len(dbg["recent_ai_calls"]) == 14
 
 
@@ -318,7 +320,9 @@ def test_feature2_tc12_llm_down_logs_fallback_and_returns_slots(client, db_sessi
     assert db_session.query(AiErrorLog).filter_by(user_id=u["id"]).count() == 1
     calls = _read_jsonl(ai_logging.get_call_log_path())
     assert len(calls) == 1 and calls[0]["status"] == "FALLBACK" and calls[0]["feature"] == "scheduling_nlu"
-    dbg = client.get("/api/v1/debug/logs?limit=10").json()
+    monkeypatch.setenv("ENABLE_DEBUG_API", "1")
+    monkeypatch.setenv("DEBUG_API_KEY", "test-debug-secret-key")
+    dbg = client.get("/api/v1/debug/logs?limit=10", headers={"X-Debug-Key": "test-debug-secret-key"}).json()
     assert dbg["ai_error_count"] == 1 and dbg["recent_ai_errors"][0]["category"] == "INFRA_CRASH"
 
 
@@ -376,6 +380,8 @@ def test_feature1_academic_rag_structured_vector_redirect_empty_and_fallback(cli
         lambda req: _openai_reply("Theo dữ liệu học vụ, chương trình yêu cầu 138 tín chỉ."),
     )
     u = _register_user(client, "f1_user")
+    monkeypatch.setenv("ACADEMIC_KB_ADMIN_KEY", "test-kb-admin-secret")
+    admin_headers = {**u["h"], "X-Admin-Key": "test-kb-admin-secret"}
 
     # 1) upload vector handbook document
     doc_bytes = (
@@ -385,7 +391,7 @@ def test_feature1_academic_rag_structured_vector_redirect_empty_and_fallback(cli
     ).encode("utf-8")
     up = client.post(
         "/api/v1/search/academic/documents",
-        headers=u["h"],
+        headers=admin_headers,
         files={"file": ("handbook.txt", doc_bytes, "text/plain")},
     )
     assert up.status_code == 200 and up.json()["chunks_indexed"] >= 1
@@ -411,7 +417,7 @@ def test_feature1_academic_rag_structured_vector_redirect_empty_and_fallback(cli
 
     # 4) context cap check when top_k=10 with long chunks
     big_doc = ("\n".join(f"Quy định học vụ mục {i}: " + ("chi tiết quy chế đào tạo đại học " * 14) for i in range(12))).encode("utf-8")
-    client.post("/api/v1/search/academic/documents", headers=u["h"], files={"file": ("long_reg.txt", big_doc, "text/plain")})
+    client.post("/api/v1/search/academic/documents", headers=admin_headers, files={"file": ("long_reg.txt", big_doc, "text/plain")})
     res_cap = client.post("/api/v1/search/academic/ask", headers=u["h"], json={"query": "chi tiết quy chế đào tạo đại học", "top_k": 10}).json()
     assert res_cap["fallback_mode"] is False
     packed_prompt = seen[-1]["body"]["messages"][-1]["content"]

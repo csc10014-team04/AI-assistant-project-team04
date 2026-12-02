@@ -66,7 +66,7 @@ def test_events_create_deadline_and_validation(client, alice):
     naive = client.post(
         "/api/v1/events",
         headers=alice.h,
-        json={"title": "Naive", "kind": "EVENT", "start_time": "2026-12-01T09:00:00", "end_time": "2026-12-01T10:00:00"},
+        json={"title": "Naive", "kind": "EVENT", "start_time": "2026-12-01T12:00:00", "end_time": "2026-12-01T13:00:00"},
     )
     assert naive.status_code == 201
 

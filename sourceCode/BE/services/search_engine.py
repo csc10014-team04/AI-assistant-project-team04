@@ -580,7 +580,8 @@ def execute_local_search(
     course_map: dict[int, Course] = {c.id: c for c in course_rows}
 
     query_vec = _build_semantic_vector(keywords)  # step 1 (tier 1): embed query into concept-enriched vector
-    scored_items: list[tuple[float, EventDomain]] = []
+    lexical_items: list[tuple[float, EventDomain]] = []
+    vector_only_items: list[tuple[float, EventDomain]] = []
     candidate_texts: list[str] = []
 
     # step 2 (tier 1 core): scan sql-filtered candidate events for lexical + concept-hashed vector similarity
@@ -594,13 +595,38 @@ def execute_local_search(
         doc_vec = _build_semantic_vector(ev.title, course_code)
         vec_score = _cosine_similarity(query_vec, doc_vec)
 
-        if lex_score >= 0.5 or vec_score >= VECTOR_SIMILARITY_THRESHOLD:
+        if lex_score >= 0.5:
+            hybrid_score = max(lex_score, 0.5 * lex_score + 0.5 * vec_score)
+            lexical_items.append((hybrid_score, ev))
+        elif vec_score >= VECTOR_SIMILARITY_THRESHOLD:
             hybrid_score = (
                 max(lex_score, 0.5 * lex_score + 0.5 * vec_score)
                 if lex_score > 0
                 else vec_score
             )
-            scored_items.append((hybrid_score, ev))
+            vector_only_items.append((hybrid_score, ev))
+
+    # Do not mix pure vector-only hits from the same broad domain when strong lexical hits exist for a specific query (B6)
+    kw_expanded_folded = rag.fold(_expand_course_abbreviations(keywords)).strip()
+    kw_tokens = [tok for tok in re.findall(r"\w+", kw_expanded_folded) if len(tok) >= 2]
+    is_broad_domain_query = (
+        len(kw_tokens) == 1 and not any(ch.isdigit() for ch in kw_expanded_folded)
+    ) or kw_expanded_folded in {
+        "lap trinh",
+        "tin hoc",
+        "ngoai ngu",
+        "tieng anh",
+        "vat ly",
+        "dai cuong",
+        "chinh tri",
+        "the thao",
+        "the duc",
+        "ky nang",
+    }
+    if lexical_items and not is_broad_domain_query:
+        scored_items: list[tuple[float, EventDomain]] = list(lexical_items)
+    else:
+        scored_items = list(lexical_items) + list(vector_only_items)
 
     # step 2b (tier 2 fallback): if tier 1 returned fewer than MIN_TIER1_RESULTS, invoke neural embedding fallback
     min_tier1 = int(structured_filters.get("min_tier1_results") or MIN_TIER1_RESULTS)

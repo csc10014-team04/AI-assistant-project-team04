@@ -6,6 +6,7 @@ from datetime import date, datetime, time, timedelta
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
+from starlette.concurrency import run_in_threadpool
 
 from database import UTC_TZ, VN_TZ, abandon_pending_proposals, from_db_to_vn, get_db
 from models import PendingClarification, ProposalStatus, User
@@ -374,7 +375,6 @@ def understand(
                 result.window_start, result.window_end = win.start, win.end
                 result.date_assumed = win.assumed
 
-    print("[DEBUG NLU]", result.model_dump())
     proposal = None
     if not is_cancel:
         message = None
@@ -427,11 +427,6 @@ def understand(
         result.intent == "schedule_task" or (parent is not None and result.intent == "reschedule")
     ):
         created = proposal_svc.create_proposal(db, current_user.id, result, body.prompt, now, parent)
-        print("[DEBUG PROPOSAL]", None if created is None else {
-            "start": from_db_to_vn(created.start_time).isoformat(),
-            "end": from_db_to_vn(created.end_time).isoformat(),
-            "title": created.task.title,
-        })
         if created is None:
             message = "No suitable free slot was found in this time range. Please try another date."
         else:
@@ -440,12 +435,6 @@ def understand(
             db.flush()
             proposal = proposal_out(created)
             message = "Here is a suggested time slot. Please confirm or adjust it."
-    print("[DEBUG CLARIFICATION]", {
-        "user_id": current_user.id,
-        "pending_exists": pending is not None,
-        "context": pending.context_json if pending is not None else None,
-        "new_or_dirty": pending in db.new or pending in db.dirty if pending is not None else False,
-    })
     db.commit()
 
     redirect_target: str | None = None
@@ -507,7 +496,7 @@ async def index_file(
     if len(data) > MAX_UPLOAD_BYTES:
         raise HTTPException(413, "file too large (max 10 MB)")
     try:
-        count = rag.ingest_file(current_user.id, data, file.filename or "upload")
+        count = await run_in_threadpool(rag.ingest_file, current_user.id, data, file.filename or "upload")
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
     return {"filename": file.filename or "upload", "chunks_indexed": count}

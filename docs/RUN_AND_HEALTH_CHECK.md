@@ -169,9 +169,10 @@ try { Invoke-RestMethod "http://${targetIp}:${targetPort}/health" | ConvertTo-Js
 Write-Host "`n2. Kiem tra MySQL DB qua BE:"
 try { Invoke-RestMethod "http://${targetIp}:${targetPort}/health/db" | ConvertTo-Json -Compress } catch { Write-Host "LOI DB: $($_.Exception.Message)" }
 
-Write-Host "`n3. Kiem tra cau hinh AI & luot goi AI gan nhat tren BE:"
+Write-Host "`n3. Kiem tra cau hinh AI & luot goi AI gan nhat tren BE (chi hoat dong khi BE bat ENABLE_DEBUG_API=1):"
 try {
-    $dbg = Invoke-RestMethod "http://${targetIp}:${targetPort}/api/v1/debug/logs?limit=5"
+    $debugHeaders = @{ "X-Debug-Key" = $env:DEBUG_API_KEY }
+    $dbg = Invoke-RestMethod "http://${targetIp}:${targetPort}/api/v1/debug/logs?limit=5" -Headers $debugHeaders
     $dbg.ai_runtime_config | ConvertTo-Json -Compress
     Write-Host "So luot goi AI gan day: $($dbg.ai_call_count)"
     $dbg.recent_ai_calls | Select-Object -First 3 feature, status, source, http_status, latency_ms, fallback_reason | Format-Table -AutoSize
@@ -185,6 +186,6 @@ try { Invoke-RestMethod "http://${aiIp}:8000/v1/models" | ConvertTo-Json -Depth 
 - **Bước 1 (`{"status":"ok"}`):** Server BE đang chạy và thông mạng.
 - **Bước 2 (`{"status":"ok","database":"ok"}`):** BE đã nối được MySQL và chạy thành công `SELECT 1`. Nếu HTTP `503` là DB chưa bật hoặc sai `DATABASE_URL`.
 - **Bước 3 (`/api/v1/debug/logs`):**
-  - Trả về JSON: `ai_runtime_config.endpoint_allowed` phải là `true`, `vllm_endpoint` trỏ đúng về vLLM; trong `recent_ai_calls`, `status: "OK"` và `source: "llm"` là AI chạy thật, `FALLBACK`/`rules` là đang rơi về dự phòng (xem `fallback_reason`).
-  - Trả về `(404) Not Found`: Server BE đang chạy phiên bản cũ trước khi có endpoint `/api/v1/debug/logs`; cần kiểm chứng AI bằng Bước 4 và gửi thử 1 câu xếp lịch trên app.
+  - Trả về JSON: `ai_runtime_config.endpoint_allowed` phải là `true`, `vllm_endpoint` trỏ đúng về vLLM; trong `recent_ai_calls`, `status: "OK"` và `source: "llm"` là AI chạy thật, `FALLBACK`/`rules` là đang rơi về dự phòng (xem `fallback_reason`). Lưu ý `prompt` và `user_id` được che để bảo mật.
+  - Trả về `(404) Not Found` hoặc `(403) Forbidden`: Endpoint `/api/v1/debug/logs` mặc định bị tắt (`ENABLE_DEBUG_API=0`) hoặc thiếu/sai header `X-Debug-Key` (`DEBUG_API_KEY`). Cần bật biến môi trường trên BE nếu muốn kiểm tra trực tiếp, hoặc kiểm chứng AI bằng Bước 4 và gửi thử 1 câu xếp lịch trên app.
 - **Bước 4 (cổng `8000`):** Trả về JSON có `"owned_by":"vllm"`, `"id":"hugging-quants/Meta-Llama-3.1-8B-Instruct-AWQ-INT4"` là vLLM đã bật và mở cổng `8000` qua Radmin VPN.

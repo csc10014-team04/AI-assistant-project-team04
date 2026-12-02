@@ -62,6 +62,46 @@ def _audit(action: str, reminder: Reminder, owner_id: int) -> None:
         _logger.warning("Could not append the reminder audit log at %s", AUDIT_LOG_PATH, exc_info=True)
 
 
+def scrub_user_reminder_audit(owner_id: int) -> int:
+    """remove all reminder_audit.jsonl records owned by owner_id when deleting an account."""
+    with _audit_lock:
+        if not AUDIT_LOG_PATH.is_file():
+            return 0
+        try:
+            raw_lines = AUDIT_LOG_PATH.read_text(encoding="utf-8").splitlines()
+        except OSError:
+            return 0
+        removed = 0
+        kept: list[str] = []
+        for raw_line in raw_lines:
+            if not raw_line.strip():
+                continue
+            try:
+                obj = json.loads(raw_line)
+            except json.JSONDecodeError:
+                kept.append(raw_line)
+                continue
+            if isinstance(obj, dict) and obj.get("owner_id") == owner_id:
+                removed += 1
+                continue
+            kept.append(raw_line)
+        if not removed:
+            return 0
+        tmp_path = AUDIT_LOG_PATH.with_name(f"{AUDIT_LOG_PATH.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+        payload = ("\n".join(kept) + "\n") if kept else ""
+        try:
+            with tmp_path.open("w", encoding="utf-8") as fh:
+                fh.write(payload)
+                fh.flush()
+                os.fsync(fh.fileno())
+            os.replace(tmp_path, AUDIT_LOG_PATH)
+        except OSError:
+            tmp_path.unlink(missing_ok=True)
+            _logger.warning("Could not scrub reminder audit log at %s", AUDIT_LOG_PATH, exc_info=True)
+            return 0
+        return removed
+
+
 def _get_event(db: Session, owner_id: int, event_id: int) -> Event:
     event = db.scalar(active_events_stmt(owner_id).where(Event.id == event_id))  # owner + soft-delete filtered
     if event is None:

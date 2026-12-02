@@ -83,6 +83,7 @@ sourceCode/BE/
     ├── test_events_and_search_coverage.py # Bộ kiểm thử hồi quy patch nguyên tử, reminder race, reset ngữ cảnh & ranh giới tìm kiếm
     ├── test_p2_ai.py                   # Bộ kiểm thử Phase 2 cho NLU, RAG, Telemetry, Inference Queue & Priority Queue
     ├── test_privacy_nlu.py             # Bộ kiểm thử riêng tư, khử PII, chuẩn hóa và rào chắn NLU
+    ├── test_audit_fixes.py             # (PIC: Khôi & Lâm) Bộ kiểm thử hồi quy cho các lỗi bảo mật, trùng lịch và độ tin cậy từ đợt rà soát 01/12
     ├── parser_test.py                  # (PIC: Lâm) Bộ kiểm thử Đọc thời khóa biểu, PDF/ảnh OCR và cách ly lỗi
     └── ingestion_test.py               # (PIC: Lâm) Bộ kiểm thử Xác thực sơ bộ các hàm xem trước và chuẩn hóa dữ liệu
 ```

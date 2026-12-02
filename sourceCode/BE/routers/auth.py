@@ -25,6 +25,8 @@ from models import (
     UserPreference,
 )
 from services import rag
+from services.ai_logging import scrub_user_ai_logs
+from routers.reminders import scrub_user_reminder_audit
 from services.security import (
     MAX_BCRYPT_PASSWORD_BYTES,
     create_access_token,
@@ -40,6 +42,7 @@ from services.security import (
 )
 
 router = APIRouter(prefix="/api/v1/auth", tags=["auth"])
+_HTTP_422_UNPROCESSABLE = getattr(status, "HTTP_422_UNPROCESSABLE_CONTENT", 422)
 
 _WEAK_PASSWORDS = {
     "password", "password1", "password123", "12345678", "123456789", "1234567890",
@@ -182,7 +185,7 @@ def register_user(
     """
     if payload.password.strip().lower() == payload.username.strip().lower():
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            status_code=_HTTP_422_UNPROCESSABLE,
             detail="Password must not be the same as the username.",
         )
 
@@ -374,7 +377,7 @@ def change_password(
     try:
         _validate_password_strength(payload.new_password, identity.provider_user_id)
     except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from exc
+        raise HTTPException(status_code=_HTTP_422_UNPROCESSABLE, detail=str(exc)) from exc
 
     identity.hashed_password = hash_password(payload.new_password)
     db.commit()
@@ -494,5 +497,7 @@ def delete_account(
         rag.VectorIndex(uid).clear()
     except OSError:
         pass
+    scrub_user_ai_logs(uid)
+    scrub_user_reminder_audit(uid)
 
     return DeleteAccountResponse(user_id=uid)

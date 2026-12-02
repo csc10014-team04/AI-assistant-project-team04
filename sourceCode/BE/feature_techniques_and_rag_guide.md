@@ -163,7 +163,7 @@ Nếu Bước 1 đã xác nhận Top-2 chứa đúng đoạn tài liệu trả l
    * Tổng dung lượng ngữ cảnh bị giới hạn bởi `MAX_RAG_CONTEXT_CHARS = 2400` ([services/search_engine.py](services/search_engine.py#L736-L791)). Nếu đoạn đứng đầu hoặc các dòng `kb_*` quá dài, đoạn chứa đáp án nằm ở vị trí sau có thể bị cắt bớt dấu `...` hoặc bị loại khỏi `context_block` trước khi gửi tới LLM.
    * Ngược lại, trong cửa sổ tối đa `2048` token của `vLLM`, nếu câu hỏi cộng ngữ cảnh cộng `300` token đầu ra vượt ngân sách token, `vLLM` sẽ từ chối hoặc cắt bớt phần đầu ngữ cảnh.
 2. **Cách tự kiểm tra trực tiếp trên máy chủ BE:**
-   * Gọi `GET /api/v1/debug/logs` (xem [`routers` / `main.py`](main.py#L250-L275)) hoặc mở `logs/ai_calls.jsonl` để kiểm tra bản ghi cuộc gọi `academic_rag`: xem `status` (`OK` hay `FALLBACK`), `raw_output`, `latency_ms` và `usage` (số prompt tokens thực sự đã đi qua LLM).
+   * Mở `logs/ai_calls.jsonl` (hoặc bật `ENABLE_DEBUG_API=1` cùng `DEBUG_API_KEY` để gọi `GET /api/v1/debug/logs` kèm header `X-Debug-Key`, xem [`main.py`](main.py); lưu ý endpoint này mặc định trả `404` và tự che `user_id`, `prompt`, `raw_output` khi trả về) để kiểm tra bản ghi cuộc gọi `academic_rag`: xem `status` (`OK` hay `FALLBACK`), `latency_ms` và `usage`.
    * Kiểm tra `logs/ai_errors.jsonl` nếu `fallback_mode = True`: xem AI bị ngắt vì `TIMEOUT` (vượt `8.0s`) hay `INFRA_CRASH` (sai endpoint/vLLM chưa bật/bị chặn allowlist `LLM_ALLOWED_HOSTS`).
 
 ---
@@ -175,7 +175,7 @@ Nếu Bước 1 đã xác nhận Top-2 chứa đúng đoạn tài liệu trả l
    * Mọi câu truy vấn dữ liệu cá nhân đều đi qua `active_events_stmt(owner_id)` / `active_courses_stmt(owner_id)` / `get_proposal(db, owner_id, id)` để chắc chắn một sinh viên không bao giờ đọc hoặc sửa được lịch, tác vụ, đề xuất hay nhắc hẹn của người khác.
 2. **Cô lập Quyền riêng tư & Mã hóa Kho Vector Cục bộ (`services/privacy.py`):**
    * Chặn gửi prompt chứa lịch cá nhân ra ngoài mạng riêng (`assert_private_endpoint` chỉ cho phép loopback, mạng nội bộ Docker/RFC1918/Tailscale hoặc IP trong `LLM_ALLOWED_HOSTS`).
-   * Dữ liệu kho vector (`owner_*.idx`) được mã hóa đối xứng bằng **Fernet** (kết hợp **AES-128-CBC** mã hóa nội dung và **HMAC-SHA256** xác thực toàn vẹn chống sửa đổi trái phép), khóa dẫn xuất từ `DATA_ENCRYPTION_KEY` qua **PBKDF2-HMAC-SHA256** (`310,000` vòng lặp). Nếu giải mã thất bại, hệ thống ném `IndexDecryptionError` thay vì âm thầm ghi đè làm mất chỉ mục cũ.
+   * Dữ liệu kho vector (`owner_*.idx`) được mã hóa đối xứng bằng **Fernet** (kết hợp **AES-128-CBC** mã hóa nội dung và **HMAC-SHA256** xác thực toàn vẹn chống sửa đổi trái phép), khóa dẫn xuất từ `DATA_ENCRYPTION_KEY` qua **PBKDF2-HMAC-SHA256** (`310,000` vòng lặp). Khi ghi, `VectorIndex` tải lại trạng thái đĩa dưới khóa luồng + khóa file liên tiến trình rồi ghi nguyên tử qua file tạm (`os.replace`); nếu giải mã thất bại, hệ thống ném `IndexDecryptionError`. Khi xóa tài khoản (`DELETE /api/v1/auth/me`), hệ thống cũng dọn toàn bộ bản ghi của người dùng trong `ai_errors.jsonl`, `ai_calls.jsonl` và `reminder_audit.jsonl`.
 3. **Toàn vẹn Giao dịch & Chống Race Condition (`Savepoint`):**
    * Khi cập nhật thời gian sự kiện ([routers/events.py](routers/events.py)), kiểm tra ràng buộc hợp lệ trên cặp biến tạm trước khi gán vào đối tượng ORM để lỗi nghiệp vụ không làm bẩn trạng thái session.
    * Khi tạo hoặc cập nhật bản ghi `Reminder` đồng thời từ nhiều luồng API, hệ thống dùng savepoint lồng nhau (`with db.begin_nested():`) để bắt `IntegrityError` an toàn mà không làm hỏng giao dịch chính.

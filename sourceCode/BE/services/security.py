@@ -35,20 +35,26 @@ oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/v1/auth/login")
 
 
 def validate_security_config() -> None:
-    """enforce non-default secrets in production while warning once in development/tests."""
+    """enforce strong non-default secrets outside dev/test and warn once in local development."""
     global _warned_default_jwt
-    app_env = os.getenv("APP_ENV", "development").strip().lower()
+    app_env = os.getenv("APP_ENV", "").strip().lower()
+    in_dev_or_test = bool(os.getenv("PYTEST_CURRENT_TEST")) or app_env in {"development", "dev", "test", ""}
+    is_strict_env = app_env in {"production", "prod", "staging"} or not in_dev_or_test
     jwt_secret = os.getenv("JWT_SECRET_KEY", JWT_SECRET_KEY)
     enc_secret = os.getenv("DATA_ENCRYPTION_KEY", _DEFAULT_ENCRYPTION_KEY)
 
-    if app_env in {"production", "prod"}:
-        if jwt_secret == _DEFAULT_JWT_SECRET or len(jwt_secret) < 32:
-            raise RuntimeError("JWT_SECRET_KEY must be set to a non-default secret (>= 32 chars) in production")
-        if enc_secret == _DEFAULT_ENCRYPTION_KEY or len(enc_secret) < 32:
-            raise RuntimeError("DATA_ENCRYPTION_KEY must be set to a non-default secret (>= 32 chars) in production")
-    elif jwt_secret == _DEFAULT_JWT_SECRET and not _warned_default_jwt:
+    if is_strict_env:
+        if not jwt_secret or jwt_secret == _DEFAULT_JWT_SECRET or len(jwt_secret) < 32:
+            raise RuntimeError(
+                "JWT_SECRET_KEY must be set to a non-default secret (>= 32 chars) outside development/test"
+            )
+        if not enc_secret or enc_secret == _DEFAULT_ENCRYPTION_KEY or len(enc_secret) < 32:
+            raise RuntimeError(
+                "DATA_ENCRYPTION_KEY must be set to a non-default secret (>= 32 chars) outside development/test"
+            )
+    elif (jwt_secret == _DEFAULT_JWT_SECRET or len(jwt_secret) < 32) and not _warned_default_jwt:
         _warned_default_jwt = True
-        _logger.warning("Using development default JWT_SECRET_KEY; set JWT_SECRET_KEY in production.")
+        _logger.warning("Using weak or default JWT_SECRET_KEY; set a >= 32-char secret before deployment.")
 
 
 def hash_password(plain_password: str) -> str:

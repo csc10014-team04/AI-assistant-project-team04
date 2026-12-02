@@ -10,12 +10,14 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from database import UTC_TZ, VN_TZ, active_events_stmt, from_db_to_vn, get_db, to_db_utc
-from models import Event, EventKind, EventSource, Reminder, User, UserPreference
+from models import Event, EventKind, EventSource, Reminder, TimeSlot, User, UserPreference
 from routers.reminders import _audit
 from services.security import get_current_user
+from services.validator import find_conflicting_events
 
 router = APIRouter(prefix="/api/v1/events", tags=["events"])
 user_router = APIRouter(prefix="/api/v1/user", tags=["user"])
+_HTTP_422_UNPROCESSABLE = getattr(status, "HTTP_422_UNPROCESSABLE_CONTENT", 422)
 
 
 class CreateEventRequest(BaseModel):
@@ -25,6 +27,7 @@ class CreateEventRequest(BaseModel):
     end_time: datetime
     room: str | None = Field(default=None, max_length=100)
     is_important: bool = False
+    allow_conflict: bool = False
     priority: int | None = Field(default=None, ge=1, le=3)
     is_hard: bool | None = None
     recurrence_rule: str | None = Field(default=None, max_length=255)
@@ -35,6 +38,7 @@ class EventPatchRequest(BaseModel):
     start_time: str | None = None  # ISO 8601
     end_time: str | None = None    # ISO 8601
     is_important: bool | None = None
+    allow_conflict: bool | None = None
     title: str | None = None
     room: str | None = None
     priority: int | None = Field(default=None, ge=1, le=3)
@@ -102,14 +106,26 @@ def create_event(
     """create a manual calendar event for any of the 5 event kinds."""
     clean_title = body.title.strip()
     if not clean_title:
-        raise HTTPException(422, "title must not be empty")
+        raise HTTPException(_HTTP_422_UNPROCESSABLE, "title must not be empty")
+    if (body.recurrence_rule and body.recurrence_rule.strip()) or (body.description and body.description.strip()):
+        raise HTTPException(
+            _HTTP_422_UNPROCESSABLE,
+            "recurrence_rule and description are not supported yet for manual events",
+        )
 
     start_aware = _parse_aware_dt(body.start_time)
     end_aware = _parse_aware_dt(body.end_time)
     if body.kind == EventKind.DEADLINE:
         end_aware = start_aware  # deadlines must be zero-duration point events
     elif end_aware <= start_aware:
-        raise HTTPException(422, "end_time must be strictly after start_time")
+        raise HTTPException(_HTTP_422_UNPROCESSABLE, "end_time must be strictly after start_time")
+    elif not body.allow_conflict:
+        conflicts = find_conflicting_events(db, current_user.id, [TimeSlot(start_aware, end_aware)])
+        if conflicts:
+            raise HTTPException(
+                status.HTTP_409_CONFLICT,
+                f"time slot conflicts with: {', '.join(sorted({ev.title for ev in conflicts}))}",
+            )
 
     default_priority = 1 if body.kind in (EventKind.EXAM, EventKind.DEADLINE) else (2 if body.kind == EventKind.CLASS else 3)
     resolved_priority = body.priority if body.priority is not None else default_priority
@@ -160,6 +176,18 @@ def patch_event(
                 cand_start = cand_end
         elif cand_end <= cand_start:
             raise HTTPException(status.HTTP_400_BAD_REQUEST, "end_time must be strictly after start_time")
+        elif not body.allow_conflict:
+            conflicts = find_conflicting_events(
+                db,
+                current_user.id,
+                [TimeSlot(from_db_to_vn(cand_start), from_db_to_vn(cand_end))],
+                exclude_event_ids={event.id},
+            )
+            if conflicts:
+                raise HTTPException(
+                    status.HTTP_409_CONFLICT,
+                    f"time slot conflicts with: {', '.join(sorted({ev.title for ev in conflicts}))}",
+                )
         start_changed = cand_start != event.start_time
         event.start_time = cand_start
         event.end_time = cand_end
@@ -282,8 +310,78 @@ def _parse_time_str(val: str) -> time | None:
     match = re.search(r"(\d{1,2}):(\d{2})", val)
     if match:
         h, m = int(match.group(1)), int(match.group(2))
-        return time(h, m)
+        if 0 <= h <= 23 and 0 <= m <= 59:
+            return time(h, m)
     return None
+
+
+_NL_BEDTIME_RE = re.compile(
+    r"(?:không\s+học\s+sau|khong\s+hoc\s+sau|ngừng\s+học\s+(?:lúc|sau)?|nghỉ\s+học\s+sau|"
+    r"(?:đi\s+|di\s+)?ngủ\s+(?:lúc|vào)?|ngu\s+(?:luc|vao)?|giờ\s+ngủ|bedtime|"
+    r"sleep\s+(?:at|from)?|no\s+study\s+after)\s*"
+    r"(\d{1,2})(?:\s*(?:h|giờ|gio|:)\s*(\d{1,2})?)?(?:\s*(am|pm))?",
+    re.IGNORECASE,
+)
+_NL_WAKEUP_RE = re.compile(
+    r"(?:thức\s+dậy\s*(?:lúc|vào)?|dậy\s*(?:lúc|vào)?|day\s*(?:luc|vao)?|giờ\s+dậy|"
+    r"không\s+học\s+trước|khong\s+hoc\s+truoc|wake\s*up\s*(?:at)?|wakeup|no\s+study\s+before)\s*"
+    r"(\d{1,2})(?:\s*(?:h|giờ|gio|:)\s*(\d{1,2})?)?(?:\s*(am|pm))?",
+    re.IGNORECASE,
+)
+_NL_BREAK_RE = re.compile(
+    r"(?:nghỉ\s+giữa\s+(?:các\s+)?(?:ca|buổi|phiên)|nghi\s+giua\s+(?:ca|buoi|phien)|"
+    r"nghỉ\s+giải\s+lao|nghỉ|nghi|break(?:\s+time)?)\s*"
+    r"(?:ít\s+nhất|tối\s+thiểu|it\s+nhat|toi\s+thieu)?\s*"
+    r"(\d{1,3})\s*(?:phút|phut|p|mins?|minutes?|m)\b",
+    re.IGNORECASE,
+)
+_NL_MAX_BLOCK_RE = re.compile(
+    r"(?:tối\s+đa|toi\s+da|học\s+tối\s+đa|không\s+học\s+quá|khong\s+hoc\s+qua|"
+    r"làm\s+(?:việc\s+)?tối\s+đa|max(?:\s+block)?(?:\s+time)?|at\s+most)\s*"
+    r"(\d{1,3}(?:[.,]\d+)?)\s*(tiếng|tieng|giờ|gio|h|hours?|hrs?|phút|phut|p|mins?|minutes?)\b",
+    re.IGNORECASE,
+)
+
+
+def _match_to_time(hour_raw: str, min_raw: str | None, meridiem: str | None) -> time | None:
+    hour = int(hour_raw)
+    minute = int(min_raw) if min_raw is not None else 0
+    if meridiem:
+        mer = meridiem.lower()
+        if mer == "pm" and hour < 12:
+            hour += 12
+        elif mer == "am" and hour == 12:
+            hour = 0
+    if hour == 24 and minute == 0:
+        return time(23, 59)
+    if 0 <= hour <= 23 and 0 <= minute <= 59:
+        return time(hour, minute)
+    return None
+
+
+def _parse_natural_language_preference(text: str, pref: UserPreference) -> list[str]:
+    """extract structured preference updates from Vietnamese/English constraints."""
+    applied: list[str] = []
+    if bed := _NL_BEDTIME_RE.search(text):
+        parsed = _match_to_time(bed.group(1), bed.group(2), bed.group(3))
+        if parsed is not None:
+            pref.sleep_start = parsed
+            applied.append("sleep_start")
+    if wake := _NL_WAKEUP_RE.search(text):
+        parsed = _match_to_time(wake.group(1), wake.group(2), wake.group(3))
+        if parsed is not None:
+            pref.sleep_end = parsed
+            applied.append("sleep_end")
+    if brk := _NL_BREAK_RE.search(text):
+        pref.min_break_minutes = max(0, min(int(brk.group(1)), 360))
+        applied.append("min_break_minutes")
+    if blk := _NL_MAX_BLOCK_RE.search(text):
+        amount = float(blk.group(1).replace(",", "."))
+        unit = blk.group(2).lower()
+        minutes = round(amount * 60) if unit in {"tiếng", "tieng", "giờ", "gio", "h", "hour", "hours", "hr", "hrs"} else round(amount)
+        pref.max_block_minutes = max(15, min(minutes, 720))
+        applied.append("max_block_minutes")
+    return applied
 
 
 @user_router.get("/preferences")
@@ -352,6 +450,28 @@ def save_user_preferences(
         except (ValueError, TypeError):
             pass
 
+    applied_nl: list[str] = []
+    if body.natural_language_preference and body.natural_language_preference.strip():
+        applied_nl = _parse_natural_language_preference(body.natural_language_preference.strip(), pref)
+        has_structured = any(
+            v is not None
+            for v in (
+                body.sleep_schedule,
+                body.sleep_start,
+                body.sleep_end,
+                body.min_break_minutes,
+                body.max_block_minutes,
+                body.max_continuous_minutes,
+            )
+        )
+        if not applied_nl and not has_structured:
+            raise HTTPException(
+                _HTTP_422_UNPROCESSABLE,
+                "Could not interpret natural_language_preference; specify sleep/wake time, "
+                "break minutes, or max study block (e.g. 'không học sau 22h', 'dậy lúc 6h30', "
+                "'nghỉ 15 phút', 'tối đa 2 tiếng').",
+            )
+
     db.commit()
     db.refresh(pref)
     return {
@@ -360,4 +480,5 @@ def save_user_preferences(
         "sleep_end": pref.sleep_end.strftime("%H:%M"),
         "min_break_minutes": pref.min_break_minutes,
         "max_block_minutes": pref.max_block_minutes,
+        "applied_natural_language_fields": applied_nl,
     }
