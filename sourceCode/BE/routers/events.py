@@ -13,7 +13,7 @@ from database import UTC_TZ, VN_TZ, active_events_stmt, from_db_to_vn, get_db, t
 from models import Event, EventKind, EventSource, Reminder, TimeSlot, User, UserPreference
 from routers.reminders import _audit
 from services.security import get_current_user
-from services.validator import find_conflicting_events
+from services.validator import find_conflicting_events, lock_user_calendar
 
 router = APIRouter(prefix="/api/v1/events", tags=["events"])
 user_router = APIRouter(prefix="/api/v1/user", tags=["user"])
@@ -115,6 +115,7 @@ def create_event(
 
     start_aware = _parse_aware_dt(body.start_time)
     end_aware = _parse_aware_dt(body.end_time)
+    lock_user_calendar(db, current_user.id)
     if body.kind == EventKind.DEADLINE:
         end_aware = start_aware  # deadlines must be zero-duration point events
     elif end_aware <= start_aware:
@@ -161,6 +162,7 @@ def patch_event(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> EventOut:
+    lock_user_calendar(db, current_user.id)
     event = _get_event(db, current_user.id, event_id)
     start_changed = False
     if body.start_time is not None or body.end_time is not None:

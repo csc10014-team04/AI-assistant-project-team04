@@ -6,18 +6,22 @@ Black-box / integration tests for **Backend, Database and Frontend**. They only 
 ## Run
 
 ```bash
-pip install -r sourceCode/BE/requirements.txt pytest   # fastapi, sqlalchemy, httpx, pyjwt, bcrypt, cryptography, python-multipart
+pip install -r requirements-fullStack.txt              # backend + UI + pytest + crawler
 python -m pytest tests -v                              # from the repository root
 python -m pytest tests -rx                             # also list every known defect / gap (xfail reasons)
 ```
 
-- **Default database: in-memory SQLite.** No Docker, fresh schema for every test, runs in ~15 s.
+- **Default database: in-memory SQLite.** No Docker, fresh schema for every test; the full run takes about 18 minutes on a developer laptop.
 - **Against real MySQL:** `set TEST_DATABASE_URL=mysql+pymysql://user:pw@127.0.0.1:3307/<scratch_schema>` first.
   Tables are dropped and recreated per test, so use a scratch schema, never `university_assistant` with real data.
 - The AI engine (vLLM) is always simulated: down by default, scripted per test. No GPU needed.
 - Runtime files (AI error log, reminder audit, RAG index) are redirected to pytest temp folders.
 
-## Files and cases (254 tests, 0 expected failures)
+## Files and cases
+
+Last full run (2026-12-02, before `test_fe_oauth_flow.py` was added): 890 passed, 12 failed, 25 skipped. The failures are
+in `test_parser_import.py` (7), `test_parser_formats.py` OCR (3), `test_scheduling_engine.py` ENG18 and
+`test_kb_crawler.py` KB10.
 
 | File | IDs | Covers |
 |---|---|---|
@@ -35,13 +39,15 @@ python -m pytest tests -rx                             # also list every known d
 | `test_kb_structured.py` | KS-01..14 | structured extraction (lecturers, departments, programmes, publications), loader into the `kb_*` tables (idempotent, PENDING / APPROVED), models versus the SQL file, and the real collected data answering the example questions |
 | `test_search_schema.py` | SS-01..07 | the search-engine SQL file is separate from the scheduling `init.sql`: `kb_` names, no shared table, no cross foreign key, no user data, idempotent, mounted by docker-compose |
 | `test_database_layer.py` | DB-01..20 | `init.sql` ↔ ORM parity (tables, columns, enums), CHECK/UNIQUE constraints, soft-delete helpers, proposal abandonment, docker-compose ports/secrets/volumes, `.env` hygiene |
+| `test_release_blockers.py` | RB-01..04 | `init.sql` creates each table once, docker backend requires real secrets, two parallel accepts book a slot once (RB-04 runs only with a MySQL `TEST_DATABASE_URL`) |
+| `test_fe_oauth_flow.py` | OF-01..06 | the app's loopback OAuth redirect (state check, refusal, time-out, port release), round trip with the backend, buttons and docker credentials (P2-8) |
 | `test_ai_layer.py` | AI-01..20 | NLU through the API (P1-7, P2-1), dirty input (P2-6), ambiguity (P2-3), AI failure fallback + taxonomy log (P1-9, P2-12), privacy (P1-2), RAG isolation (P2-2), proposal abandonment (P2-7), reminder audit (P2-13) |
 | `test_frontend.py` | FE-01..12 | existing Kivy status page (stubbed), missing Android calendar / chat buttons / manual-picker deliverables (P1-1, P1-8, P1-9), JSON contract the app consumes |
 
 ## Known defects and gaps
 
-None open: every earlier expected failure (DEFECT-01 file upload crash, DEFECT-02 vague dates, DEFECT-03 hard-coded IP,
-GAP-01..04 engine / chat UI / fallback / Android spec) was fixed and its `xfail` marker removed. New gaps should be added
+The 12 failures listed above are open. The earlier expected failures (DEFECT-01 file upload crash, DEFECT-02 vague dates,
+DEFECT-03 hard-coded IP, GAP-01..04 engine / chat UI / fallback / Android spec) were fixed and their `xfail` markers removed. New gaps should be added
 as `@pytest.mark.xfail(strict=True, reason="...")` tests so they stay visible and turn red when fixed.
 
 What is still NOT covered by automated tests: the live model (JSON adherence >= 98 %, latency < 4 s), real Android
