@@ -33,6 +33,14 @@ RESTORE_PHRASES: dict[str, str] = {
     "nop": "nộp", "hop": "họp",
 }
 
+# unaccented "cho toi" / "giup toi" mean "for me" unless a day or a clock time follows ("cho toi mai" = tomorrow evening)
+_TOI_AS_ME = re.compile(
+    r"\b(cho|giup|giúp)\s+toi\b"
+    r"(?!\s+(?:mai|nay|mốt|mot\b|thu\b|thứ|chu nhat|chủ nhật|cn\b|t[2-7]\b|ngay|ngày|hom|hôm|cuoi|cuối"
+    r"|\d{1,2}\s*(?:h|giờ|gio\b|:|/)))",
+    re.IGNORECASE,
+)
+
 PROFANITY = {"dm", "đm", "dmm", "đmm", "vcl", "vl", "clm", "đéo", "deo", "cút", "đụ", "lồn", "cặc", "shit", "fuck"}
 
 _ALLOWED = re.compile(r"[^\w\s.,:;!?/()%+\-–'\[\]]", re.UNICODE)
@@ -127,5 +135,8 @@ def normalize_text(raw: str) -> NormalizedText:
 
     text = _word_sub(text, RESTORE_PHRASES, changes, "diacritics")
     text = _word_sub(text, TEENCODE, changes, "teencode")
+    text, replaced = _TOI_AS_ME.subn(r"\1 tôi", text)
+    if replaced:
+        changes.append("diacritics:toi->tôi")
     text = re.sub(r"\s+", " ", text).strip()
     return NormalizedText(text=text, original=raw, profanity_found=profanity, changes=changes)
