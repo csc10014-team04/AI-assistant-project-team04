@@ -116,7 +116,7 @@ def _nth_weekday_of_month(year: int, month: int, target_weekday: int, nth: int) 
     return date(year, month, candidate_day)
 
 
-def _iter_row_dates(row: ParsedCsvRow) -> list[date]:
+def _iter_row_dates(row: ParsedCsvRow, profile_id: str | None = None) -> list[date]:
     """
     input: row (ParsedCsvRow) describing either a recurring CLASS or a single-occurrence item.
     core logic: step by k weeks (+7*k days) or k months from first matching weekday up to last_date.
@@ -133,7 +133,7 @@ def _iter_row_dates(row: ParsedCsvRow) -> list[date]:
             return []
 
         mode, step = _parse_recurrence_spec(row)
-        excluded_ranges = get_excluded_ranges_for_dates(row.first_date, row.last_date)
+        excluded_ranges = get_excluded_ranges_for_dates(row.first_date, row.last_date, profile_id=profile_id)
         dates: list[date] = []
 
         def _is_excluded(occ_date: date) -> bool:
@@ -166,7 +166,7 @@ def _iter_row_dates(row: ParsedCsvRow) -> list[date]:
     return [row.first_date]
 
 
-def _expand_row_slots(row: ParsedCsvRow) -> list[TimeSlot]:
+def _expand_row_slots(row: ParsedCsvRow, profile_id: str | None = None) -> list[TimeSlot]:
     """
     input: row (ParsedCsvRow) validated from timetable preview step.
     core logic: skip zero-duration deadlines and combine each occurrence date with VN_TZ times.
@@ -176,7 +176,7 @@ def _expand_row_slots(row: ParsedCsvRow) -> list[TimeSlot]:
     if row.kind == CsvRowKind.DEADLINE or row.start_time == row.end_time:
         return []  # deadlines have zero duration and never block availability
     slots: list[TimeSlot] = []
-    for occ_date in _iter_row_dates(row):
+    for occ_date in _iter_row_dates(row, profile_id=profile_id):
         start_dt = datetime.combine(occ_date, row.start_time, tzinfo=VN_TZ)
         end_dt = datetime.combine(occ_date, row.end_time, tzinfo=VN_TZ)
         if end_dt > start_dt:
@@ -279,7 +279,9 @@ def _bucket_slots_by_vn_date(
 
 
 def detect_import_conflicts(
-    incoming_rows: list[ParsedCsvRow], existing_events: list[EventDomain]
+    incoming_rows: list[ParsedCsvRow],
+    existing_events: list[EventDomain],
+    profile_id: str | None = None,
 ) -> dict[str, Any]:
     """
     input: incoming_rows (list[ParsedCsvRow]) from preview and existing_events (list[EventDomain]).
@@ -288,7 +290,7 @@ def detect_import_conflicts(
     typical flow: expand slots -> check incoming pairs & existing events -> group by series_key -> return.
     """
     expanded_incoming: list[list[TimeSlot]] = [
-        _expand_row_slots(row) for row in incoming_rows
+        _expand_row_slots(row, profile_id=profile_id) for row in incoming_rows
     ]
     conflicting_row_indices: set[int] = set()
     conflict_cards: list[dict[str, Any]] = []
@@ -616,6 +618,7 @@ def commit_resolved_import(
     import_batch_id: str,
     resolved_rows: list[ParsedCsvRow], # các dòng bị lỗi định dạng đã được sửa hoặc bỏ qua và các lịch được giữ lại trong các cặp bị trùng giờ
     replace_previous_imports: bool = False,
+    profile_id: str | None = None,
 ) -> list[EventDomain]:
     """
     input: db (Session), owner_id (int), import_batch_id (str), resolved_rows, replace_previous_imports.
@@ -714,7 +717,7 @@ def commit_resolved_import(
                 course.import_batch_id = import_batch_id
 
             # hàm này bung lịch học ra từng buổi cụ thể, từ occurrence rule vd như lặp thứ hai hàng tuần
-            for occ_date in _iter_row_dates(row):
+            for occ_date in _iter_row_dates(row, profile_id=profile_id):
                 start_vn = datetime.combine(occ_date, row.start_time, tzinfo=VN_TZ)
                 end_vn = datetime.combine(occ_date, row.end_time, tzinfo=VN_TZ)
                 start_utc = to_db_utc(start_vn)

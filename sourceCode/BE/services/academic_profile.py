@@ -15,6 +15,8 @@ except ImportError:
     _PDFPLUMBER_AVAILABLE = False
 
 DEFAULT_PROFILES_DIR = Path(__file__).resolve().parent.parent / "data" / "academic_profiles"
+DEFAULT_PROFILE_ID = "hcmus_fit_tcta"
+DAI_TRA_PROFILE_ID = "hcmus_dai_tra"
 _SEMESTER_CODE_RE = re.compile(r"^[1-3]/\d{2}-\d{2}$")
 _DATE_DDMMYYYY_RE = re.compile(r"^\d{2}/\d{2}/\d{4}$")
 _SEMESTER_SPACE_RE = re.compile(r"\s*([/-])\s*")
@@ -89,6 +91,21 @@ def load_calendars(profile_id: str | None = None) -> list[dict[str, Any]]:
     return [cal for cal in calendars if cal.get("profile_id") == profile_id]
 
 
+def profile_id_for_program(program: Any = None) -> str:
+    """map a user's study_program enum or string ('CLC' / 'DAI_TRA') to its academic profile_id."""
+    raw = getattr(program, "value", program)
+    if isinstance(raw, str) and raw.strip().upper() == "DAI_TRA":
+        return DAI_TRA_PROFILE_ID
+    return DEFAULT_PROFILE_ID
+
+
+def _ordered_calendars(profile_id: str | None) -> list[dict[str, Any]]:
+    if profile_id is not None:
+        return load_calendars(profile_id=profile_id)
+    primary = load_calendars(profile_id=DEFAULT_PROFILE_ID)
+    return primary if primary else load_calendars()
+
+
 def resolve_semester_dates(
     semester_code: str | None,
     profile_id: str | None = None,
@@ -98,7 +115,12 @@ def resolve_semester_dates(
     if not normalized:
         return None
 
-    for calendar in load_calendars(profile_id=profile_id):
+    candidates = (
+        load_calendars(profile_id=profile_id)
+        if profile_id is not None
+        else [*load_calendars(profile_id=DEFAULT_PROFILE_ID), *load_calendars()]
+    )
+    for calendar in candidates:
         semesters = calendar.get("semesters") or {}
         if not isinstance(semesters, dict):
             continue
@@ -109,6 +131,33 @@ def resolve_semester_dates(
             end = str(entry.get("teaching_end") or "").strip()
             if start and end:
                 return start, end
+    return None
+
+
+def infer_semester_end_for_start_date(
+    first_date: date,
+    profile_id: str | None = None,
+) -> date | None:
+    """infer a semester's teaching_end date when a portal row supplies only 'Tuần bắt đầu' (first_date)."""
+    candidates = _ordered_calendars(profile_id)
+    for calendar in candidates:
+        semesters = calendar.get("semesters") or {}
+        if not isinstance(semesters, dict):
+            continue
+        for entry in semesters.values():
+            if not isinstance(entry, dict):
+                continue
+            start_raw = entry.get("teaching_start")
+            end_raw = entry.get("teaching_end")
+            if not start_raw or not end_raw:
+                continue
+            try:
+                sem_start = date.fromisoformat(str(start_raw))
+                sem_end = date.fromisoformat(str(end_raw))
+            except ValueError:
+                continue
+            if sem_start - timedelta(days=7) <= first_date <= sem_end:
+                return sem_end
     return None
 
 
@@ -123,7 +172,7 @@ def get_excluded_ranges_for_dates(
         return []
 
     matched: list[tuple[date, date]] = []
-    for calendar in load_calendars(profile_id=profile_id):
+    for calendar in _ordered_calendars(profile_id):
         semesters = calendar.get("semesters") or {}
         if not isinstance(semesters, dict):
             continue
