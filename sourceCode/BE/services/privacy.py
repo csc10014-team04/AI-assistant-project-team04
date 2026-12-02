@@ -108,7 +108,7 @@ def _derive_fernet_key(secret: str) -> bytes:
 def _fernet() -> Fernet:
     """derive a Fernet key from DATA_ENCRYPTION_KEY (enforce strong non-default key outside local dev/test)."""
     global _warned_default_enc_key
-    secret = os.getenv("DATA_ENCRYPTION_KEY", _DEFAULT_ENCRYPTION_KEY)
+    secret = os.getenv("DATA_ENCRYPTION_KEY") or _DEFAULT_ENCRYPTION_KEY  # empty counts as unset
     app_env = os.getenv("APP_ENV", "").strip().lower()
     in_dev_or_test = bool(os.getenv("PYTEST_CURRENT_TEST")) or app_env in {"development", "dev", "test", ""}
     is_strict_env = app_env in {"production", "prod", "staging"} or not in_dev_or_test
@@ -140,7 +140,7 @@ def decrypt_text(token: str) -> str | None:
         return _fernet().decrypt(token_bytes).decode("utf-8")
     except (InvalidToken, ValueError, UnicodeEncodeError):
         if os.getenv("ALLOW_LEGACY_SHA256_DECRYPT", "0") == "1":
-            secret = os.getenv("DATA_ENCRYPTION_KEY", _DEFAULT_ENCRYPTION_KEY)
+            secret = os.getenv("DATA_ENCRYPTION_KEY") or _DEFAULT_ENCRYPTION_KEY
             legacy_key = base64.urlsafe_b64encode(hashlib.sha256(secret.encode("utf-8")).digest())
             try:
                 return Fernet(legacy_key).decrypt(token.encode("ascii")).decode("utf-8")
