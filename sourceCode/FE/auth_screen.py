@@ -25,6 +25,7 @@ from oauth_flow import LoopbackReceiver
 
 FE_DIR = Path(__file__).resolve().parent
 OAUTH_NAMES = {"google": "Google", "github": "GitHub"}
+STUDY_PROGRAMS = (("CLC", "CLC (High Quality)"), ("DAI_TRA", "Regular"))
 
 """
 FILE: auth_screen.py
@@ -311,6 +312,8 @@ class AuthScreen(MDScreen):
 
     def _reset_inputs(self):
         """clear previous credentials and re-mask password fields."""
+        if getattr(self, "_program_buttons", None):
+            self.select_program("CLC")
         for attr in ("login_username", "login_password", "reg_username", "reg_displayname", "reg_password", "oauth_username"):
             field = getattr(self, attr, None)
             if field is not None:
@@ -360,6 +363,18 @@ class AuthScreen(MDScreen):
         self.reg_displayname = CustomTextField(hint="Display Name")
         self.reg_password = CustomTextField(hint="Password", is_password=True)
         
+        lbl_program = MDLabel(text="Study program", theme_text_color="Custom", text_color=BLACK_COLOR,
+                              size_hint=(None, None), height=dp(22))
+        program_box = BoxLayout(orientation='horizontal', size_hint=(None, None), height=dp(42), spacing=dp(8))
+        self._program_buttons = {}
+        for value, label in STUDY_PROGRAMS:
+            option = CustomButton(text=label)
+            option.size_hint_x = 1
+            option.bind(on_release=lambda x, v=value: self.select_program(v))
+            self._program_buttons[value] = option
+            program_box.add_widget(option)
+        self.select_program("CLC")
+
         btn_register = CustomButton(text="CREATE ACCOUNT", bg_color=GRAY_COLOR, txt_color=BLACK_COLOR)
         btn_register.bind(on_release=lambda x: self.do_register(self.reg_username.text, self.reg_displayname.text, self.reg_password.text))
         
@@ -372,13 +387,22 @@ class AuthScreen(MDScreen):
         btn_switch = CustomButton(text="SWITCH TO LOGIN", txt_color=BLACK_COLOR, is_outlined=True)
         btn_switch.bind(on_release=lambda x: self.switch_tab("login_tab", "right"))
         
-        widgets = [self.reg_username, self.reg_displayname, self.reg_password, btn_register, btn_google, btn_github, btn_switch]
+        widgets = [self.reg_username, self.reg_displayname, self.reg_password, lbl_program, program_box,
+                   btn_register, btn_google, btn_github, btn_switch]
         for w in widgets:
             self.register_container.bind(width=w.setter('width'))
             self.register_container.add_widget(w)
             
         reg_screen.add_widget(self.register_container)
         self.sm.add_widget(reg_screen)
+
+    def select_program(self, value):
+        """highlight the chosen study program; it is sent with the registration."""
+        self.study_program = value
+        for key, button in self._program_buttons.items():
+            chosen = key == value
+            button.background_color = BLUE_COLOR if chosen else LIGHT_GRAY
+            button.color = WHITE_COLOR if chosen else BLACK_COLOR
 
     def setup_oauth_tab(self):
         oauth_screen = MDScreen(name="oauth_tab")
@@ -549,7 +573,8 @@ class AuthScreen(MDScreen):
 
         api.register(
             username, display_name, password,
-            on_success=self.on_register_success, on_failure=self.on_register_failure, on_error=self.on_network_error
+            on_success=self.on_register_success, on_failure=self.on_register_failure, on_error=self.on_network_error,
+            study_program=getattr(self, "study_program", "CLC"),
         )
 
     def on_register_success(self, req, result):

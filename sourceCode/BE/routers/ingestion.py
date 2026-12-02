@@ -4,6 +4,7 @@
 import csv
 import io
 import logging
+import re
 import sys
 from dataclasses import asdict
 from datetime import date, datetime, time
@@ -32,7 +33,9 @@ from models import (  # noqa: E402
     ParsedCsvRow,
     Event,
     Reminder,
+    StudyProgram,
     User,
+    UserPreference,
     Weekday,
 )
 from routers.reminders import ReminderChange, fire_time  # noqa: E402
@@ -40,12 +43,14 @@ from services import rag  # noqa: E402
 from services.parser import (  # noqa: E402
     _parse_date_cell,
     _parse_and_validate_row,
+    _parse_weekday_token,
     _split_line_into_cells,
     export_valid_rows_to_csv,
     parse_timetable_content,
     parse_timetable_file,
 )
 from services.security import get_current_user  # noqa: E402
+from services.study_program import import_warnings  # noqa: E402
 from services.validator import (  # noqa: E402
     commit_resolved_import,
     detect_import_conflicts,
@@ -118,6 +123,7 @@ class ParsePreviewResponse(BaseModel):
     invalid_count: int
     valid_rows: list[ParsedCsvRowSchema]
     invalid_rows: list[InvalidCsvRowSchema]
+    warnings: list[str] = Field(default_factory=list)  # study program checks; they never block saving
 
 
 class CorrectedRowPayload(BaseModel):
@@ -134,7 +140,8 @@ class CorrectedRowPayload(BaseModel):
     end_time: str = Field(max_length=32, description="24-hour format HH:MM")
     first_date: str = Field(max_length=32, description="YYYY-MM-DD")
     last_date: str = Field(max_length=32, description="YYYY-MM-DD")
-    weekday: Optional[str] = Field(default=None, max_length=32)
+    # a CLASS may meet on several days: "MON,WED" or "MON-SAT" (e.g. a block course such as military training)
+    weekday: Optional[str] = Field(default=None, max_length=64)
     room: Optional[str] = Field(default=None, max_length=100)
 
 
@@ -334,6 +341,31 @@ def _corrected_payload_to_csv_line(payload: CorrectedRowPayload) -> str:
     return buffer.getvalue().strip()
 
 
+def _expand_weekdays(row: CorrectedRowPayload) -> list[CorrectedRowPayload]:
+    """
+    Input:
+        row (CorrectedRowPayload): A user-edited row whose weekday may be a list or a range.
+    Output:
+        list[CorrectedRowPayload]: One row per day. The row is returned unchanged when it names a single day
+        or anything unreadable, so the normal validation reports the problem.
+    """
+    if row.kind.strip().upper() != "CLASS":
+        return [row]
+    order = list(Weekday)
+    days: list[Weekday] = []
+    for part in re.split(r"\s*[,;/+]\s*", (row.weekday or "").strip()):
+        bounds = [_parse_weekday_token(token) for token in part.split("-")]
+        if len(bounds) > 2 or any(day is None for day in bounds):
+            return [row]
+        first, last = order.index(bounds[0]), order.index(bounds[-1])
+        if last < first:
+            return [row]
+        days.extend(day for day in order[first:last + 1] if day not in days)
+    if len(days) < 2:
+        return [row]
+    return [row.model_copy(update={"weekday": day.value}) for day in days]
+
+
 def _revalidate_corrected_rows(
     corrected_rows: list[CorrectedRowPayload],
 ) -> tuple[list[ParsedCsvRow], list[InvalidCsvRowSchema]]:
@@ -349,7 +381,7 @@ def _revalidate_corrected_rows(
     accepted: list[ParsedCsvRow] = []
     still_invalid: list[InvalidCsvRowSchema] = []
 
-    for corrected in corrected_rows:
+    for corrected in (day_row for row in corrected_rows for day_row in _expand_weekdays(row)):
         csv_line = _corrected_payload_to_csv_line(corrected)
         try:
             cells = _split_line_into_cells(csv_line)
@@ -484,8 +516,11 @@ async def parse_preview(
     default_first_date: Optional[str] = Form(default=None),
     default_last_date: Optional[str] = Form(default=None),
     current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
 ) -> ParsePreviewResponse:
-    _ = current_user
+    program = db.scalar(
+        select(UserPreference.study_program).where(UserPreference.user_id == current_user.id)
+    ) or StudyProgram.CLC
     has_default_first = bool(default_first_date and default_first_date.strip())
     has_default_last = bool(default_last_date and default_last_date.strip())
     if has_default_first != has_default_last:
@@ -587,6 +622,7 @@ async def parse_preview(
         invalid_count=len(invalid_schemas),
         valid_rows=valid_schemas,
         invalid_rows=invalid_schemas,
+        warnings=import_warnings(program, batch_result.valid_rows, batch_result.invalid_rows),
     )
 
 

@@ -257,6 +257,7 @@ Key rules, enforced in code (see [AGENTS.md](AGENTS.md)):
 | P1-6        | Zero-overlap validator                                                                         | ✅ re-checked at Accept; calendar writes run one at a time per user                                                           |
 | P1-7        | Natural-language understanding                                                                 | ✅ the student's indexed timetable is added to the prompt; accuracy on the live model not yet measured |
 | P1-8 / P1-9 | Chat buttons · manual fallback                                                                | ✅ server and app code                                                                                                         |
+| extra       | Study program at registration (CLC / regular); portal registered-courses table read from a screenshot or pasted text; courses without a schedule filled in by hand | 🟡 regular-program rules and calendar are placeholders |
 | P2-1…3, 6  | Few-shot JSON pipeline, PDF/image RAG, date ambiguity, input normalizer                        | ✅                                                                                                                             |
 | P2-4        | Task splitting across free gaps; low-priority tasks reported as dropped                        | ✅ an urgent task cannot displace a confirmed event                                                                            |
 | P2-5        | Priority queue (`/api/v1/tasks`, `/tasks/schedule`)                                        | ✅                                                                                                                             |
@@ -269,6 +270,26 @@ Key rules, enforced in code (see [AGENTS.md](AGENTS.md)):
 ---
 
 ## 5. Configuration reference
+
+> **Upgrading an existing database:** run `sourceCode/Database/assistant_deploy/migrations/001_add_study_program.sql`
+> once **before** starting the new backend. Without it registration, login-time preferences and scheduling fail with
+> `Unknown column 'study_program'`.
+>
+> ```powershell
+> Get-Content sourceCode/Database/assistant_deploy/migrations/001_add_study_program.sql | docker exec -i schedule_db sh -c 'mysql -uroot -p"$MYSQL_ROOT_PASSWORD" "$MYSQL_DATABASE"'
+> ```
+
+### Study programs
+
+| Program | Semesters a year | Courses per semester |
+|---|---|---|
+| CLC (high quality) | 3 | at least 6 |
+| Regular | 2 | 4 |
+
+The student picks one on the registration screen (Google / GitHub accounts start as CLC) and can change it in the side
+menu. A timetable preview that does not fit shows a **warning**; saving is never blocked. The regular rules are
+placeholders until a regular-program timetable is available.
+
 
 | Variable                                                             | Default                                                                   | Purpose                                                                   |
 | -------------------------------------------------------------------- | ------------------------------------------------------------------------- | ------------------------------------------------------------------------- |

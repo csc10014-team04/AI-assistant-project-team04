@@ -705,6 +705,17 @@ def _parse_and_validate_row(
     return valid_row, None
 
 
+# the portal's title bar ("<student id> - <name>") sits on the header row and OCR can merge it into a column label
+_HEADER_STUDENT_ID_RE = re.compile(r"^\s*\d{7,10}\s*[-–—]?\s*")
+# HCMUS rooms start with a building letter; OCR reads building "I" as the digit 1 ("I.23" -> "1.23")
+_OCR_ROOM_I_RE = re.compile(r"\(\s*[1l|]\.(\d{2}[A-Z]?)\b")
+
+
+def _repair_ocr_rooms(table_rows: list[list[str]]) -> list[list[str]]:
+    """Input: OCR table rows. Output: rows with '(1.23)' read back as '(I.23)'. Edge Cases: other rooms untouched."""
+    return [[_OCR_ROOM_I_RE.sub(r"(I.\1", cell) for cell in row] for row in table_rows]
+
+
 def _normalize_header_label(label: str) -> str:
     """Normalize a table heading before matching known timetable aliases.
 
@@ -712,12 +723,16 @@ def _normalize_header_label(label: str) -> str:
     Output: lowercase ASCII words with accents and punctuation removed.
     Edge Cases Handled: Vietnamese accents, the letter đ, extra spaces, and punctuation.
     """
+    label = _HEADER_STUDENT_ID_RE.sub("", label)
     normalized = unicodedata.normalize("NFKD", label.lower().replace("đ", "d"))
     without_accents = "".join(
         character for character in normalized if not unicodedata.combining(character)
     )
-    words = re.sub(r"[^a-z0-9]+", " ", without_accents)
-    return " ".join(words.split())
+    words = " ".join(re.sub(r"[^a-z0-9]+", " ", without_accents).split())
+    for schedule_label in ("lich lt", "lich th"):  # title-bar words merged in front of a schedule column
+        if words.endswith(" " + schedule_label):
+            return schedule_label
+    return words
 
 
 def _map_table_headers(header_cells: list[str]) -> dict[str, int]:
@@ -1084,7 +1099,7 @@ def _parse_timetable_table_rows(
                     else "NO_SCHEDULE_DETECTED"
                 ),
                 error_message=(
-                    "This course has no published schedule. It can be skipped during import."
+                    "This course has no published schedule. Edit it to enter the days, times and dates, or skip it."
                     if title or course_code
                     else "No recognizable schedule data was found in this row."
                 ),
@@ -2111,6 +2126,7 @@ def parse_timetable_file(
 
         if image_table is not None:
             table_rows, low_confidence_cells = image_table
+            table_rows = _repair_ocr_rooms(table_rows)
             structured_result = _parse_timetable_table_rows(
                 table_rows,
                 import_batch_id,

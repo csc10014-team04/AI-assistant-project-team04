@@ -46,6 +46,12 @@ If the app says it cannot connect, the address is wrong or the backend is not ru
    - a clarification question -> shown as a chat message.
 4. **After Accept / manual pick** -> `notifier` arms the reminders returned by the server and the calendar refreshes.
 
+## Timetable import
+- The student portal table "registered courses" can be uploaded as a screenshot or pasted as text.
+- A course without a published schedule (e.g. military training) appears as a yellow card: **Edit** it and enter the
+  weekdays (`MON`, `MON,WED` or `MON-SAT`), times and dates, or **Skip** it. One edit takes one time range per day.
+- The registration screen and the side menu choose the study program (CLC / Regular).
+
 ## Settings
 | Setting | Where | Meaning |
 |---|---|---|

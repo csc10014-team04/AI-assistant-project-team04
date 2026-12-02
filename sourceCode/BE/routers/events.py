@@ -10,7 +10,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from database import UTC_TZ, VN_TZ, active_events_stmt, from_db_to_vn, get_db, to_db_utc
-from models import Event, EventKind, EventSource, Reminder, TimeSlot, User, UserPreference
+from models import Event, EventKind, EventSource, Reminder, StudyProgram, TimeSlot, User, UserPreference
 from routers.reminders import ReminderChange, _audit, fire_time
 from services.security import get_current_user
 from services.validator import find_conflicting_events, lock_user_calendar
@@ -337,6 +337,7 @@ class UserPreferencesPayload(BaseModel):
     max_continuous_minutes: int | str | None = None
     max_block_minutes: int | str | None = None
     natural_language_preference: str | None = None
+    study_program: StudyProgram | None = None
 
 
 def _parse_time_str(val: str) -> time | None:
@@ -437,6 +438,7 @@ def get_user_preferences(
         "min_break_minutes": pref.min_break_minutes,
         "max_block_minutes": pref.max_block_minutes,
         "slot_step_minutes": pref.slot_step_minutes,
+        "study_program": pref.study_program.value,
     }
 
 
@@ -450,6 +452,9 @@ def save_user_preferences(
     if pref is None:
         pref = UserPreference(user_id=current_user.id)
         db.add(pref)
+
+    if body.study_program is not None:
+        pref.study_program = body.study_program
 
     if body.sleep_schedule:
         # Format might be "Ngủ: 23:30 - Dậy: 06:30" or "23:30 - 06:30"
@@ -497,6 +502,7 @@ def save_user_preferences(
                 body.min_break_minutes,
                 body.max_block_minutes,
                 body.max_continuous_minutes,
+                body.study_program,
             )
         )
         if not applied_nl and not has_structured:
@@ -515,5 +521,6 @@ def save_user_preferences(
         "sleep_end": pref.sleep_end.strftime("%H:%M"),
         "min_break_minutes": pref.min_break_minutes,
         "max_block_minutes": pref.max_block_minutes,
+        "study_program": pref.study_program.value,
         "applied_natural_language_fields": applied_nl,
     }
