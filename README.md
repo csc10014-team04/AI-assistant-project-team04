@@ -72,8 +72,11 @@ For students who only want the app. You need a backend someone else already host
    $env:ASSISTANT_API_URL = "http://<HOST_IP>:8080"   # default: http://127.0.0.1:8080
    python sourceCode/FE/main.py
    ```
-4. On the first screen register an account and log in, or use **Google Account** / **GitHub Account** if the host has
-   [enabled them](#37-optional-google--github-sign-in). Import your timetable, then ask the assistant in chat.
+4. On the first screen register an account (choose your [study program](#study-programs)) and log in, or use
+   **Google Account** / **GitHub Account** if the host has [enabled them](#37-optional-google--github-sign-in). The app
+   resumes your session the next time it starts.
+5. Import your timetable (a file, a screenshot of the portal's registered courses, or pasted text), check the preview,
+   then ask the assistant in chat. A course without a published schedule can be filled in by hand or skipped.
 
 If the app cannot connect, check `http://<HOST_IP>:8080/health` in a browser. More detail: [sourceCode/FE/README.md](sourceCode/FE/README.md).
 
@@ -119,6 +122,10 @@ DATA_ENCRYPTION_KEY=another_random_value_of_at_least_32_characters
 The docker `backend` service runs with `APP_ENV=production` and **refuses to start** without both secrets. Generate each one with
 `python -c "import secrets; print(secrets.token_urlsafe(48))"` (see [section 5](#5-configuration-reference)).
 
+For local development, `docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d` switches the backend to
+`APP_ENV=development`, which accepts weak secrets. **Keep both secrets set:** with empty values the backend starts, but
+registration and login fail with `HMAC key must not be empty`.
+
 ### 3.3 Start MySQL and the AI engine
 
 ```powershell
@@ -129,15 +136,14 @@ docker compose logs -f llama_engine     # wait for "Application startup complete
 
 | Service        | Container                 | Host port      | Notes                                                                     |
 | -------------- | ------------------------- | -------------- | ------------------------------------------------------------------------- |
-| MySQL 8.0      | `schedule_db`           | **3307** | schema `university_assistant`, created from `init.sql` on first start |
-| vLLM           | `local_llama_inference` | **8000** | OpenAI-compatible API, context limited to 2048 tokens                     |
+| MySQL 8.0      | `schedule_db`           | **3307** | schema `university_assistant`, created from `init.sql` on first start; this computer only |
+| vLLM           | `local_llama_inference` | **8000** | OpenAI-compatible API, context limited to 2048 tokens; this computer only |
 | Backend        | `schedule_backend`      | 8080           | the FastAPI backend from `sourceCode/BE` (needs the two secrets above)    |
-| Probe frontend | `schedule_frontend`     | 80             | Kivy status page                                                          |
+| Probe frontend | `schedule_frontend`     | 80             | Kivy status page; this computer only                                      |
 
-> `init.sql` runs only on the **first** start of an empty volume. After changing it or the DB credentials run
+> `init.sql` runs only on the **first** start of an empty volume. An existing database is
+> [brought up to date when the backend starts](#upgrading-an-existing-database). After changing the DB credentials run
 > `docker compose down -v` (this **deletes all data**) and start again.
-> A volume created while `init.sql` declared `pending_clarifications` twice lacks `ai_error_logs`,
-> `inference_queue_logs`, `telemetry_metric_logs` and the `kb_*` tables: recreate it or add them by hand.
 
 ### 3.4 Run the backend (FastAPI)
 
@@ -161,7 +167,9 @@ uvicorn main:app --host 0.0.0.0 --port 8080
 ```
 
 MySQL (3307) and the model (8000) listen **on the host computer only**. A machine that serves them to others must set
-`DB_BIND=0.0.0.0` / `LLM_BIND=0.0.0.0` in `assistant_deploy/.env`, and should limit the ports with its firewall.
+`DB_BIND=0.0.0.0` / `LLM_BIND=0.0.0.0` in `assistant_deploy/.env`, recreate those containers
+(`docker compose up -d db llama_engine`) and limit the ports with its firewall. The API on 8080 is reachable from the
+network, so that phones can connect.
 
 The backend finds the database from `assistant_deploy/.env` (host `localhost`, port `3307`). To use a shared host instead,
 create `sourceCode/BE/.env` or set the variables:
@@ -213,8 +221,9 @@ or against the real providers.
 ### 3.8 Verify
 
 ```powershell
-curl http://localhost:8080/health          # {"status":"ok"}
-curl http://localhost:8000/v1/models       # lists the Llama model
+curl.exe http://localhost:8080/health      # {"status":"ok"}
+curl.exe http://localhost:8080/health/db   # {"status":"ok","database":"ok"}
+curl.exe http://localhost:8000/v1/models   # lists the Llama model (AI host only)
 python -m pytest tests -q                  # system tests, no Docker needed
 ```
 
@@ -254,8 +263,8 @@ Key rules, enforced in code (see [AGENTS.md](AGENTS.md)):
 | Duty        | Feature                                                                                        | State                                                                                                                          |
 | ----------- | ---------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
 | P1-1        | Calendar UI (Kivy; Android build file)                                                         | 🟡 month/week calendar shows real events and pending suggested slots; APK built by GitHub Actions |
-| P1-2        | Privacy isolation (auth-only API, PII redaction, private-host-only LLM calls, encrypted index) | ✅ MySQL data at rest and the phone's token file are not encrypted yet                                                         |
-| P1-3        | Username/password auth, bcrypt, JWT                                                            | ✅                                                                                                                             |
+| P1-2        | Privacy isolation (auth-only API, PII redaction, private-host-only LLM calls, encrypted index) | ✅ tokens and chat history on the phone and retrieval indexes are encrypted; MySQL data at rest is not, and the API is plain HTTP |
+| P1-3        | Username/password auth, bcrypt, JWT                                                            | ✅ logout and password change stay in force after a restart; the app resumes a saved session |
 | P1-4        | Timetable ingestion: preview, error isolation, conflict cards, safe re-import, search index    | ✅                                                                                                                             |
 | P1-5        | Availability engine ≤ 200 ms                                                                  | ✅ sort-and-sweep, tested                                                                                                      |
 | P1-6        | Zero-overlap validator                                                                         | ✅ re-checked at Accept; calendar writes run one at a time per user                                                           |
@@ -269,37 +278,7 @@ Key rules, enforced in code (see [AGENTS.md](AGENTS.md)):
 | P2-8        | Google / GitHub OAuth                                                                          | 🟡 server and app buttons done, tested with a fake provider; needs real client ids                                             |
 | P2-9        | Local notifications                                                                            | 🟡 in-app timer plus a foreground service (not AlarmManager / WorkManager); not tried on a device |
 | P2-10…13   | FIFO inference queue, telemetry, AI error log, reminder audit                                  | ✅ telemetry on by default in docker; no GPU load test, no dashboard |
-| extra       | University knowledge base (`kb_*` schema, extractor, loader)                                 | 🟡 lecturers, departments, programmes, publications loaded from FIT / Math; courses and Chemistry empty; chat lookup not built |
-
----
-
-## 5. Configuration reference
-
-> **Existing databases:** also run `migrations/002_add_token_revocation.sql` once **before** starting the new backend.
-> It only adds two tables; without them every authenticated request fails.
->
-> ```powershell
-> Get-Content sourceCode/Database/assistant_deploy/migrations/002_add_token_revocation.sql | docker exec -i schedule_db sh -c 'mysql -uroot -p"$MYSQL_ROOT_PASSWORD" "$MYSQL_DATABASE"'
-> ```
-
-### Security notes
-
-- **Keys:** every server needs its own `JWT_SECRET_KEY` and `DATA_ENCRYPTION_KEY`. Session tokens committed long ago
-  are still readable in the git history of this public repository; they are harmless only on servers whose keys differ.
-  To close this for good the team can enable GitHub secret scanning and push protection, make the repository private,
-  or rewrite history with `git filter-repo` (needs a force push, everyone clones again, copies already taken remain).
-- **Data at rest:** retrieval indexes, and on the phone the tokens and chat history, are encrypted. MySQL is not:
-  use disk encryption on the database host (BitLocker, LUKS).
-- **Transport:** the API is plain HTTP. Put it behind an HTTPS reverse proxy before using it outside a trusted network.
-
-
-> **Upgrading an existing database:** run `sourceCode/Database/assistant_deploy/migrations/001_add_study_program.sql`
-> once **before** starting the new backend. Without it registration, login-time preferences and scheduling fail with
-> `Unknown column 'study_program'`.
->
-> ```powershell
-> Get-Content sourceCode/Database/assistant_deploy/migrations/001_add_study_program.sql | docker exec -i schedule_db sh -c 'mysql -uroot -p"$MYSQL_ROOT_PASSWORD" "$MYSQL_DATABASE"'
-> ```
+| extra       | University knowledge base (`kb_*` schema, extractor, loader)                                 | 🟡 lecturers, departments, programmes, publications loaded from FIT / Math (docker loads them on first start); courses and Chemistry empty |
 
 ### Study programs
 
@@ -312,6 +291,9 @@ The student picks one on the registration screen (Google / GitHub accounts start
 menu. A timetable preview that does not fit shows a **warning**; saving is never blocked. The regular rules are
 placeholders until a regular-program timetable is available.
 
+---
+
+## 5. Configuration reference
 
 | Variable                                                             | Default                                                                   | Purpose                                                                   |
 | -------------------------------------------------------------------- | ------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
@@ -334,6 +316,38 @@ placeholders until a regular-program timetable is available.
 | `AI_ERROR_LOG_PATH`, `REMINDER_AUDIT_LOG_PATH`, `RAG_DATA_DIR` | `sourceCode/BE/logs/…`, `data/rag`                                   | runtime files (git-ignored)                                               |
 | `ASSISTANT_API_URL` (app)                                          | `http://127.0.0.1:8080`                                                 | backend address used by the app                                           |
 | `ASSISTANT_AI_TIMEOUT` (app)                                       | `9`                                                                     | seconds the app waits for the AI before opening the manual picker         |
+
+### Upgrading an existing database
+
+Starting the new backend is enough: it creates missing tables and adds the `user_preferences.study_program` column
+(`ensure_schema_compatibility` in `database.py`). Back up first if the data matters.
+
+The same changes exist as SQL in `sourceCode/Database/assistant_deploy/migrations/` for a database user that is not
+allowed to change the schema. Run each file **once**, in order; `001` reports `Duplicate column name` when the column is
+already there:
+
+```powershell
+Get-Content sourceCode/Database/assistant_deploy/migrations/001_add_study_program.sql | docker exec -i schedule_db sh -c 'mysql -uroot -p"$MYSQL_ROOT_PASSWORD" "$MYSQL_DATABASE"'
+```
+
+```powershell
+Get-Content sourceCode/Database/assistant_deploy/migrations/002_add_token_revocation.sql | docker exec -i schedule_db sh -c 'mysql -uroot -p"$MYSQL_ROOT_PASSWORD" "$MYSQL_DATABASE"'
+```
+
+A volume created while `init.sql` declared `pending_clarifications` twice also lacks the `kb_*` tables of the knowledge
+base; the backend creates them when it loads that data.
+
+### Security notes
+
+- **Keys:** every server needs its own `JWT_SECRET_KEY` and `DATA_ENCRYPTION_KEY`. Session tokens committed long ago
+  are still readable in the git history of this public repository; they are harmless only on servers whose keys differ.
+  To close this for good the team can enable GitHub secret scanning and push protection, make the repository private,
+  or rewrite history with `git filter-repo` (needs a force push, everyone clones again, copies already taken remain).
+- **Data at rest:** retrieval indexes, and on the phone the tokens and chat history, are encrypted. MySQL is not:
+  use disk encryption on the database host (BitLocker, LUKS).
+- **Transport:** the API is plain HTTP. Put it behind an HTTPS reverse proxy before using it outside a trusted network.
+- **Images:** a backend image built before `data/rag/` was added to `.dockerignore` contains the retrieval indexes of
+  the machine that built it. Do not share such images.
 
 ---
 
@@ -365,12 +379,14 @@ curl -X POST $B/api/v1/assistant/understand -H "Authorization: Bearer $TOKEN" -H
 ```
 
 Timetable CSV columns: `course_code,title,weekday,start_time,end_time,room,first_date,last_date,kind`
-(`kind` = `CLASS` | `EXAM` | `DEADLINE` | `EVENT`; times `HH:MM`, dates `YYYY-MM-DD`, UTF-8). A sample is in
+(`kind` = `CLASS` | `EXAM` | `DEADLINE` | `EVENT`; times `HH:MM`, dates `YYYY-MM-DD`, UTF-8). The parser is lenient:
+`2026/09/07` and `8:00` are accepted, an unknown or empty `kind` counts as `CLASS`, and a class without a weekday takes
+it from `first_date`. When correcting a preview row, `weekday` may list several days (`MON,WED`, `MON-SAT`). A sample is in
 [sourceCode/Database/user_data/samples/timetable_sample.csv](sourceCode/Database/user_data/samples/timetable_sample.csv).
 
 | Area      | Endpoints (under `/api/v1`, JWT required except register/login)                                                                       |
 | --------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| Auth      | `POST /auth/register`, `/login`, `/refresh`, `/logout`, `GET /auth/oauth/{google\|github}/start`, `POST /auth/oauth/{provider}/exchange` |
+| Auth      | `POST /auth/register` (optional `study_program`: `CLC` or `DAI_TRA`), `/login`, `/refresh`, `/logout`, `/change-password`, `PATCH /auth/username`, `DELETE /auth/me`, `GET /auth/oauth/{google\|github}/start`, `POST /auth/oauth/{provider}/exchange` |
 | Chat      | `POST /assistant/understand` (returns `nlu`, optional `proposal`), `POST /assistant/index-file`                                 |
 | Proposals | `GET /proposals` (pending), `POST /proposals/{id}/confirm`, `/reject`, `POST /proposals/manual` (reschedule = `understand` with `reschedule_proposal_id`) |
 | Tasks     | `POST/GET /tasks`, `PATCH/DELETE /tasks/{id}`, `POST /tasks/schedule`                                                             |
@@ -378,6 +394,7 @@ Timetable CSV columns: `course_code,title,weekday,start_time,end_time,room,first
 | Import    | `POST /ingestion/parse-preview`, `/resolve-preview`, `/check-conflicts`, `/commit`                                              |
 | Reminders | `PUT /reminders/{event_id}`, `POST /reminders/{event_id}/scheduled`, `/delivered`, `GET /reminders/audit`                       |
 | Events    | `POST /events`, `PATCH /events/{id}` (answer carries `reminder` when the alarm changes), `DELETE /events/{id}` (`204`, reminder in `X-Reminder-*` headers) |
+| Settings  | `GET` / `POST /user/preferences` (sleep, breaks, block length, `study_program`)                                                      |
 | Health    | `GET /health` (process), `GET /health/db` (database)                                                                                |
 
 The always-current list is the Swagger page at `http://<host>:8080/docs`.
@@ -402,6 +419,10 @@ The always-current list is the Swagger page at `http://<host>:8080/docs`.
 | Backend log: `must be set to a non-default secret`  | set `JWT_SECRET_KEY` and `DATA_ENCRYPTION_KEY` (≥ 32 characters) in `assistant_deploy/.env`                       |
 | `redirect_uri_mismatch` / `Access blocked`          | the registered redirect URI differs from the one in 3.7, or the Google account is not a *Test user*                  |
 | `sign-in is not configured on this server`          | the OAuth variables are empty, or the backend was not restarted                                                       |
+| `Unknown column 'study_program'` or a missing table | the database is older than the code: restart the rebuilt backend, or [upgrade by hand](#upgrading-an-existing-database) |
+| Another machine cannot reach MySQL or the model      | ports 3307 / 8000 are local by default: set `DB_BIND` / `LLM_BIND` and recreate those containers                     |
+| `HMAC key must not be empty`                         | `JWT_SECRET_KEY` is empty (also with `docker-compose.dev.yml`): set it in `assistant_deploy/.env`                     |
+| Need to see why the app's request failed             | start the app with `FE_DEBUG_HTTP=1`; it writes `sourceCode/FE/fe_http_debug.log` without secrets or chat text       |
 
 ---
 
@@ -417,7 +438,8 @@ database/UniInfo/              collected university information (pages + structu
 sourceCode/                                                                                  -> sourceCode/README.md
   BE/                          FastAPI backend: routers/, services/, models.py, database.py, tests/, tools/
   FE/                          the Kivy app (login, calendar, search, AI chat)                -> sourceCode/FE/README.md
-  Database/                    assistant_deploy/ (docker-compose.yml, init.sql), user_data/, knowledgebase/
+  Database/                    assistant_deploy/ (docker-compose.yml, docker-compose.dev.yml, init.sql, migrations/),
+                               user_data/, knowledgebase/
   AI-host/                     notes on the AI/server layer (NLU, RAG, queue, telemetry)
 tests/                         system test suite (BE + DB + AI + FE + knowledge base)        -> tests/README.md
 ```
@@ -431,10 +453,19 @@ tables live in `sourceCode/Database/knowledgebase/search_engine_schema.sql`.
 
 ```powershell
 python -m pytest tests -rx                    # system suite: in-memory SQLite, simulated AI, no Docker (2 to 20 min seen)
-cd sourceCode/BE; python -m pytest            # module tests: Docker MySQL if reachable, else SQLite (REQUIRE_MYSQL=1 forbids the fallback)
+python -m pytest sourceCode/BE/tests          # module tests: Docker MySQL if reachable, else SQLite (REQUIRE_MYSQL=1 forbids the fallback)
 python scripts/check_readmes.py               # empty READMEs, broken links, current team list
 python sourceCode/BE/tools/eval_nlu.py        # JSON adherence against the live model (target ≥ 98 %)
 ```
+
+Run the two suites separately (each has its own `conftest.py`). Last full run (2026-12-02, Windows): `tests/` 987 passed,
+25 skipped; `sourceCode/BE/tests` 127 passed on SQLite.
+
+> **Data safety:** the module tests use the MySQL on port 3307 when it is running (each test is rolled back); set
+> `TEST_DATABASE_URL=mysql+pymysql://x:x@127.0.0.1:1/x` to force SQLite. For the system suite `TEST_DATABASE_URL`
+> **drops and recreates tables**: point it only at a scratch schema.
+
+GitHub Actions only builds the Android APK; no workflow runs the tests yet, so run them before merging.
 
 [tests/README.md](tests/README.md) lists every test and what is not covered. Kivy screens cannot run in automatic tests; try them by hand.
 
@@ -452,4 +483,6 @@ python sourceCode/BE/tools/eval_nlu.py        # JSON adherence against the live 
 
 Follow [AGENTS.md](AGENTS.md): timezone-aware datetimes only, import enums/models from `models.py`, filter every query by
 `owner_id` and `deleted_at`, never let the LLM write to `events`, and keep the `# [pic: …]` ownership comments. Run the test
-suite before opening a pull request, and never commit `.env` files.
+suites before opening a pull request, and never commit `.env` files. Changes made with an AI assistant also follow the
+guardrails in section 10 of [AGENTS.md](AGENTS.md) (schema compatibility, active UI classes, security defaults, staging
+files by explicit path).
