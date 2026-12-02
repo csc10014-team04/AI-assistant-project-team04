@@ -249,21 +249,21 @@ Key rules, enforced in code (see [AGENTS.md](AGENTS.md)):
 
 | Duty        | Feature                                                                                        | State                                                                                                                          |
 | ----------- | ---------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| P1-1        | Calendar UI (Kivy; Android build file)                                                         | 🟡 month/week calendar and search show real events; APK built by GitHub Actions; no suggested slots drawn on the calendar     |
+| P1-1        | Calendar UI (Kivy; Android build file)                                                         | 🟡 month/week calendar shows real events and pending suggested slots; APK built by GitHub Actions |
 | P1-2        | Privacy isolation (auth-only API, PII redaction, private-host-only LLM calls, encrypted index) | ✅ MySQL data at rest and the phone's token file are not encrypted yet                                                         |
 | P1-3        | Username/password auth, bcrypt, JWT                                                            | ✅                                                                                                                             |
 | P1-4        | Timetable ingestion: preview, error isolation, conflict cards, safe re-import, search index    | ✅                                                                                                                             |
 | P1-5        | Availability engine ≤ 200 ms                                                                  | ✅ sort-and-sweep, tested                                                                                                      |
 | P1-6        | Zero-overlap validator                                                                         | ✅ re-checked at Accept; calendar writes run one at a time per user                                                           |
-| P1-7        | Natural-language understanding                                                                 | ✅ accuracy on the live model not yet measured                                                                                 |
+| P1-7        | Natural-language understanding                                                                 | ✅ the student's indexed timetable is added to the prompt; accuracy on the live model not yet measured |
 | P1-8 / P1-9 | Chat buttons · manual fallback                                                                | ✅ server and app code                                                                                                         |
 | P2-1…3, 6  | Few-shot JSON pipeline, PDF/image RAG, date ambiguity, input normalizer                        | ✅                                                                                                                             |
 | P2-4        | Task splitting across free gaps; low-priority tasks reported as dropped                        | ✅ an urgent task cannot displace a confirmed event                                                                            |
 | P2-5        | Priority queue (`/api/v1/tasks`, `/tasks/schedule`)                                        | ✅                                                                                                                             |
 | P2-7        | Abandon pending proposals on a new request                                                     | ✅                                                                                                                             |
 | P2-8        | Google / GitHub OAuth                                                                          | 🟡 server and app buttons done, tested with a fake provider; needs real client ids                                             |
-| P2-9        | Local notifications                                                                            | 🟡 scheduler done; AlarmManager route untested on a device                                                                     |
-| P2-10…13   | FIFO inference queue, telemetry, AI error log, reminder audit                                  | ✅ no GPU load test, no dashboard                                                                                              |
+| P2-9        | Local notifications                                                                            | 🟡 in-app timer plus a foreground service (not AlarmManager / WorkManager); not tried on a device |
+| P2-10…13   | FIFO inference queue, telemetry, AI error log, reminder audit                                  | ✅ telemetry on by default in docker; no GPU load test, no dashboard |
 | extra       | University knowledge base (`kb_*` schema, extractor, loader)                                 | 🟡 lecturers, departments, programmes, publications loaded from FIT / Math; courses and Chemistry empty; chat lookup not built |
 
 ---
@@ -282,8 +282,8 @@ Key rules, enforced in code (see [AGENTS.md](AGENTS.md)):
 | `DATA_ENCRYPTION_KEY`                                              | dev key                                                                   | encrypts each user's RAG index on disk; changing it makes old indexes unreadable |
 | `GOOGLE_CLIENT_ID` / `_SECRET`, `GITHUB_CLIENT_ID` / `_SECRET` | empty                                                                     | Google / GitHub sign-in ([3.7](#37-optional-google--github-sign-in))      |
 | `OAUTH_REDIRECT_PORT` (app)                                        | `8765`                                                                  | port of the OAuth redirect URI                                            |
-| `INFERENCE_QUEUE_LOGGING`                                          | `0`                                                                     | `1` writes queue timings to `inference_queue_logs`                    |
-| `TELEMETRY_INTERVAL_SECONDS`                                       | `0` (off)                                                               | sample RAM/VRAM/queue depth into `telemetry_metric_logs`                |
+| `INFERENCE_QUEUE_LOGGING`                                          | `0`; `1` in docker                                                      | `1` writes queue timings to `inference_queue_logs`                    |
+| `TELEMETRY_INTERVAL_SECONDS`                                       | `0` (off); `60` in docker                                               | sample RAM/VRAM/queue depth into `telemetry_metric_logs`                |
 | `CORS_ORIGINS`                                                     | empty                                                                     | comma-separated browser origins (the native app needs none)               |
 | `AI_ERROR_LOG_PATH`, `REMINDER_AUDIT_LOG_PATH`, `RAG_DATA_DIR` | `sourceCode/BE/logs/…`, `data/rag`                                   | runtime files (git-ignored)                                               |
 | `ASSISTANT_API_URL` (app)                                          | `http://127.0.0.1:8080`                                                 | backend address used by the app                                           |
@@ -326,11 +326,12 @@ Timetable CSV columns: `course_code,title,weekday,start_time,end_time,room,first
 | --------- | --------------------------------------------------------------------------------------------------------------------------------------- |
 | Auth      | `POST /auth/register`, `/login`, `/refresh`, `/logout`, `GET /auth/oauth/{google\|github}/start`, `POST /auth/oauth/{provider}/exchange` |
 | Chat      | `POST /assistant/understand` (returns `nlu`, optional `proposal`), `POST /assistant/index-file`                                 |
-| Proposals | `POST /proposals/{id}/confirm`, `/reject`, `POST /proposals/manual` (reschedule = `understand` with `reschedule_proposal_id`) |
+| Proposals | `GET /proposals` (pending), `POST /proposals/{id}/confirm`, `/reject`, `POST /proposals/manual` (reschedule = `understand` with `reschedule_proposal_id`) |
 | Tasks     | `POST/GET /tasks`, `PATCH/DELETE /tasks/{id}`, `POST /tasks/schedule`                                                             |
 | Calendar  | `GET /search/events`, `POST /search/free-slots`, `POST /search/academic/ask`, `POST /search/academic/documents`                 |
 | Import    | `POST /ingestion/parse-preview`, `/resolve-preview`, `/check-conflicts`, `/commit`                                              |
 | Reminders | `PUT /reminders/{event_id}`, `POST /reminders/{event_id}/scheduled`, `/delivered`, `GET /reminders/audit`                       |
+| Events    | `POST /events`, `PATCH /events/{id}` (answer carries `reminder` when the alarm changes), `DELETE /events/{id}` (`204`, reminder in `X-Reminder-*` headers) |
 | Health    | `GET /health` (process), `GET /health/db` (database)                                                                                |
 
 The always-current list is the Swagger page at `http://<host>:8080/docs`.

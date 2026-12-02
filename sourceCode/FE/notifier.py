@@ -16,6 +16,8 @@ import os
 import json
 from datetime import datetime, timedelta, timezone
 
+import alarm_queue
+
 try:
     from kivy.uix.modalview import ModalView
     from kivy.metrics import dp
@@ -285,6 +287,7 @@ class ReminderScheduler:
         self.timer = timer
         self.now = now or (lambda: datetime.now(VN_TZ))
         self._armed: dict[int, object] = {}
+        self._fire_epochs: dict[int, float] = {}
         self._delivered_reported: set[int] = set()
 
     def schedule(
@@ -306,6 +309,7 @@ class ReminderScheduler:
         delay = (when - self.now()).total_seconds()
         if delay < -LATE_GRACE.total_seconds():
             return False  # long gone; do not wake the user for the past
+        self._fire_epochs[event_id] = when.timestamp()
         self._armed[event_id] = self.timer(max(delay, 0), lambda: self._fire(event_id, title, room, start_time_str, offset_minutes))
         # Trên Android: đăng ký thêm báo thức native qua AlarmManager để vẫn nhắc khi app bị đóng
         if delay > 0:
@@ -330,6 +334,7 @@ class ReminderScheduler:
         delay_seconds = mins * 60
         self.cancel(event_id)
         self._delivered_reported.discard(event_id)
+        self._fire_epochs[event_id] = int((self.now().timestamp() + delay_seconds) * 1000) / 1000.0
         self._armed[event_id] = self.timer(delay_seconds, lambda: self._fire(event_id, title, room, start_time_str, offset_minutes=mins))
         # Trên Android: đăng ký thêm báo thức snooze với AlarmManager
         fire_epoch_ms = int((self.now().timestamp() + delay_seconds) * 1000)
@@ -387,6 +392,7 @@ class ReminderScheduler:
         if not api_client or not getattr(api_client, "access_token", None):
             return
         events_snapshot = list(store_events) if store_events is not None else None
+        already_shown = set(self.report_service_deliveries())
 
         def _on_ok(req, res):
             rows = res if isinstance(res, list) else []
@@ -405,6 +411,9 @@ class ReminderScheduler:
                 eid = r.get("event_id")
                 fire_at = r.get("fire_at")
                 if eid is None or not fire_at:
+                    continue
+                if any(eid == shown_id and abs(datetime.fromisoformat(fire_at).timestamp() - shown) < 1
+                       for shown_id, shown in already_shown):
                     continue
                 ev = ev_map.get(eid, {})
                 self.schedule(
@@ -430,11 +439,14 @@ class ReminderScheduler:
         mins = offset_minutes if offset_minutes is not None else 30
         msg_text = f"{title} starts in {mins} mins"
 
+        shown_by_service = self._take_over_from_service(event_id)
         # Báo thông báo hệ thống qua plyer bằng tiếng Anh đồng bộ với giao diện
-        self.notify("Upcoming Event", msg_text)
+        if not shown_by_service:
+            self.notify("Upcoming Event", msg_text)
 
         # Báo cáo việc đã chuyển giao thông báo tới người dùng (delivery audit)
-        if self.reporter and event_id not in self._delivered_reported and self._is_valid_event_id(event_id):
+        # (an alarm the service showed is reported with its real time by report_service_deliveries)
+        if not shown_by_service and self.reporter and event_id not in self._delivered_reported and self._is_valid_event_id(event_id):
             self._delivered_reported.add(event_id)
             try:
                 self.reporter.report_reminder_delivered(int(event_id))
@@ -457,6 +469,53 @@ class ReminderScheduler:
                     ).open(), 0)
             except Exception:
                 pass
+
+    def _take_over_from_service(self, event_id: int) -> bool:
+        """
+        the app is firing: take the alarm off the service's queue so it is not shown twice.
+        True when the service has already shown it.
+        """
+        queue = _device_queue()
+        fire_epoch = self._fire_epochs.get(event_id)
+        if queue is None or fire_epoch is None:
+            return False
+        try:
+            alarm_queue.remove(queue, event_id)
+            return alarm_queue.was_delivered(queue, event_id, fire_epoch)
+        except Exception as exc:
+            print(f"[REMINDER] cannot read the alarm queue: {exc}")
+            return False
+
+    def report_service_deliveries(self) -> list[tuple[int, float]]:
+        """
+        tell the backend about reminders the background service showed while the app was closed. A record is kept
+        until the server answers. Returns the (event_id, fire_at_epoch) pairs found.
+        """
+        queue = _device_queue()
+        if queue is None or self.reporter is None:
+            return []
+        found = []
+        for item in alarm_queue.delivered(queue):
+            event_id, fire_epoch = item.get("event_id"), item.get("fire_at_epoch")
+            if not self._is_valid_event_id(event_id) or fire_epoch is None:
+                continue
+            found.append((event_id, float(fire_epoch)))
+            shown_at = datetime.fromtimestamp(float(item.get("delivered_epoch", fire_epoch)), VN_TZ).isoformat()
+            try:
+                self.reporter.report_reminder_delivered(
+                    int(event_id), at=shown_at,
+                    on_done=lambda e=event_id, f=float(fire_epoch): alarm_queue.forget_delivered(queue, e, f),
+                )
+            except Exception as exc:
+                print(f"[REMINDER] cannot report a delivered reminder: {exc}")
+        return found
+
+    def apply_cancellations(self, response: dict | None) -> int:
+        """cancel the alarms named by a server response (e.g. a timetable re-import); returns how many."""
+        changes = (response or {}).get("cancelled_reminders") or []
+        for change in changes:
+            self.cancel(change["event_id"])
+        return len(changes)
 
     def _on_confirmed(self, event_id: int) -> None:
         """Người dùng bấm Xác nhận: báo về BE là đã delivered."""
@@ -525,23 +584,15 @@ def _get_alarm_queue_path() -> str:
     return os.path.join(os.path.dirname(os.getcwd()), "alarm_queue.json")
 
 
-def _load_alarm_queue() -> list[dict]:
-    path = _get_alarm_queue_path()
+def _device_queue() -> str | None:
+    """path of the queue shared with the reminder service; None when not running on Android."""
     try:
-        with open(path, "r", encoding="utf-8") as f:
-            data = json.load(f)
-            return data if isinstance(data, list) else []
+        from kivy.utils import platform  # type: ignore
+        if platform != "android":
+            return None
     except Exception:
-        return []
-
-
-def _save_alarm_queue(alarms: list[dict]) -> None:
-    path = _get_alarm_queue_path()
-    try:
-        with open(path, "w", encoding="utf-8") as f:
-            json.dump(alarms, f)
-    except Exception as exc:
-        print(f"[REMINDER] _save_alarm_queue failed: {exc}")
+        return None
+    return _get_alarm_queue_path()
 
 
 def android_alarm(event_id: int, fire_epoch_ms: int, title: str) -> bool:
@@ -550,21 +601,17 @@ def android_alarm(event_id: int, fire_epoch_ms: int, title: str) -> bool:
     để notification fire kể cả khi app bị đóng. Trả về False khi chạy trên PC.
     """
     try:
-        from kivy.utils import platform  # type: ignore
-        if platform != "android":
+        queue = _device_queue()
+        if queue is None:
             return False
 
-        # 1. Ghi alarm vào queue
-        queue = _load_alarm_queue()
-        # Xóa entry cũ của cùng event_id nếu có
-        queue = [a for a in queue if a.get("event_id") != event_id]
-        queue.append({
+        # 1. Ghi alarm vào queue (thay entry cũ của cùng event_id nếu có)
+        alarm_queue.put(queue, {
             "event_id": event_id,
             "fire_at_epoch": fire_epoch_ms / 1000.0,
             "title": str(title),
             "message": f"{title} - upcoming event reminder",
         })
-        _save_alarm_queue(queue)
 
         # 2. Khởi động background service (nếu chưa chạy, p4a sẽ start mới; nếu đang chạy thì no-op)
         try:
@@ -586,16 +633,8 @@ def cancel_android_alarm(event_id: int) -> bool:
     Trả về False khi chạy trên PC hoặc khi event_id không có trong queue.
     """
     try:
-        from kivy.utils import platform  # type: ignore
-        if platform != "android":
-            return False
-
-        queue = _load_alarm_queue()
-        new_queue = [a for a in queue if a.get("event_id") != event_id]
-        if len(new_queue) == len(queue):
-            return False  # không có gì để hủy
-        _save_alarm_queue(new_queue)
-        return True
+        queue = _device_queue()
+        return False if queue is None else alarm_queue.remove(queue, event_id)
     except Exception as exc:
         print(f"[REMINDER] cancel_android_alarm failed: {exc}")
         return False

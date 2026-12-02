@@ -12,6 +12,7 @@ from typing import Any, Optional
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
 from pydantic import BaseModel, Field, model_validator
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
@@ -29,9 +30,12 @@ from models import (  # noqa: E402
     EventSource,
     InvalidCsvRow,
     ParsedCsvRow,
+    Event,
+    Reminder,
     User,
     Weekday,
 )
+from routers.reminders import ReminderChange, fire_time  # noqa: E402
 from services import rag  # noqa: E402
 from services.parser import (  # noqa: E402
     _parse_date_cell,
@@ -254,6 +258,7 @@ class CommitImportResponse(BaseModel):
     created_count: int
     courses_created: int = 0
     events: list[EventResponseItem]
+    cancelled_reminders: list[ReminderChange] = Field(default_factory=list)  # alarms of events this import removed
 
 
 # ============================================================================
@@ -726,6 +731,12 @@ def commit_import_endpoint(
                 },
             )
 
+    alarms = db.execute(
+        select(Reminder.event_id, Reminder.offset_minutes, Event.start_time)
+        .join(Event, Event.id == Reminder.event_id)
+        .where(Reminder.owner_id == current_user.id, Event.owner_id == current_user.id, Event.deleted_at.is_(None))
+    ).all()
+
     created_domains = commit_resolved_import(
         db=db,
         owner_id=current_user.id,
@@ -742,6 +753,15 @@ def commit_import_endpoint(
         )
     except Exception:
         _logger.warning("Failed to index timetable batch %s for RAG", payload.import_batch_id, exc_info=True)
+    still_active = set(db.scalars(
+        select(Event.id).where(Event.owner_id == current_user.id, Event.deleted_at.is_(None),
+                               Event.id.in_([row.event_id for row in alarms]))
+    ).all())
+    cancelled = [
+        ReminderChange(event_id=row.event_id, action="cancelled", offset_minutes=row.offset_minutes,
+                       fire_at=None, previous_fire_at=fire_time(row.start_time, row.offset_minutes))
+        for row in alarms if row.event_id not in still_active
+    ]
     courses_created = len({ev.course_id for ev in created_domains if ev.course_id is not None})
     items = [
         EventResponseItem(
@@ -768,4 +788,5 @@ def commit_import_endpoint(
         created_count=len(items),
         courses_created=courses_created,
         events=items,
+        cancelled_reminders=cancelled,
     )

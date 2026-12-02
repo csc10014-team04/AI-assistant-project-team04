@@ -58,13 +58,15 @@ EV_EXAM     = [204/255, 0/255, 0/255, 1]       # Thi cử
 EV_EVENT    = [0/255, 153/255, 51/255, 1]      # Sự kiện chung
 EV_TASK     = [153/255, 51/255, 255/255, 1]    # Bài tập/Công việc
 EV_DEADLINE = [255/255, 153/255, 0/255, 1]     # Hạn chót
+EV_SUGGESTED = [120/255, 130/255, 150/255, 1]  # Slot AI gợi ý, chưa được Accept
 # TỪ ĐIỂN MAP MÀU VÀ THỨ TỰ ƯU TIÊN SỰ KIỆN TRONG Ô LỊCH
 KIND_COLORS = {
     "CLASS": EV_CLASS,
     "EXAM": EV_EXAM,
     "EVENT": EV_EVENT,
     "TASK": EV_TASK,
-    "DEADLINE": EV_DEADLINE
+    "DEADLINE": EV_DEADLINE,
+    "SUGGESTED": EV_SUGGESTED
 }
 
 # Thứ tự vẽ vạch màu từ trên xuống dưới
@@ -73,7 +75,8 @@ KIND_ORDER = {
     "EXAM": 2,
     "EVENT": 3,
     "TASK": 4,
-    "DEADLINE": 5
+    "DEADLINE": 5,
+    "SUGGESTED": 6
 }
 # ==============================================================================
 # 2. CÁC WIDGET TÙY CHỈNH (COMPONENTS)
@@ -527,6 +530,8 @@ class EventBlock(ButtonBehavior, FloatLayout):
         
         # Đổi cách hiển thị: "({Địa điểm})\n{tên sự kiện}" nếu có địa điểm/phòng
         raw_title = event_data.get("title", "Event")
+        if self.kind == "SUGGESTED":
+            raw_title = f"? {raw_title}"
         room = event_data.get("room")
         if room and str(room).strip() and str(room).lower() not in ("none", "null"):
             self.title = f"({str(room).strip()})\n{raw_title}"
@@ -540,9 +545,11 @@ class EventBlock(ButtonBehavior, FloatLayout):
         if self.kind == "CLASS": base_color = EV_CLASS
         elif self.kind == "EXAM": base_color = EV_EXAM
         elif self.kind == "EVENT": base_color = EV_EVENT
+        elif self.kind == "SUGGESTED": base_color = EV_SUGGESTED
         else: base_color = EV_TASK
 
-        bg_color = [base_color[0], base_color[1], base_color[2], 0.85]
+        # a suggestion is see-through so it never looks like a booked event
+        bg_color = [base_color[0], base_color[1], base_color[2], 0.45 if self.kind == "SUGGESTED" else 0.85]
         
         with self.canvas.before:
             # 1. Đổ bóng giả
@@ -633,6 +640,12 @@ class EventBlock(ButtonBehavior, FloatLayout):
             self.lbl_title.text_size = (max(dp(10), self.width - dp(3)), max(dp(10), self.lbl_title.height - dp(2)))
 
     def on_release(self):
+        if self.kind == "SUGGESTED":  # not an event yet: it is accepted or rejected in the chat
+            app = MDApp.get_running_app()
+            root = getattr(app, "root", None)
+            if root is not None and root.has_screen("chat_home"):
+                root.current = "chat_home"
+            return
         from event_modals import EventDetailModal
         EventDetailModal(event=self.event_data).open()
 
@@ -1073,7 +1086,7 @@ class CalendarHomeScreen(MDScreen):
 
         # [TÍNH TOÁN DỮ LIỆU] Nhóm toàn bộ mốc thời gian sự kiện theo ngày
         events_by_date = {}
-        for ev in store.events:
+        for ev in [*store.events, *store.suggestions]:
             ev_date = datetime.fromisoformat(ev["start_time"]).date()
             if ev_date not in events_by_date:
                 events_by_date[ev_date] = []
@@ -1116,7 +1129,8 @@ class CalendarHomeScreen(MDScreen):
         deadlines_by_col = {c: [] for c in range(7)}
 
         # --- LỌC & XỬ LÝ CHUYỂN ĐỔI DỮ LIỆU ---
-        for raw_ev in store.events:
+        # suggestions first, so real events are drawn on top of them
+        for raw_ev in [*store.suggestions, *store.events]:
             start_dt = datetime.fromisoformat(raw_ev["start_time"])
             end_dt = datetime.fromisoformat(raw_ev["end_time"])
 

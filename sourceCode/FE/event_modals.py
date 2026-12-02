@@ -2678,6 +2678,7 @@ class ImportStep2Modal(ModalView):
             ).open()
 
     def on_commit_success(self, req, res):
+        reminder_scheduler.apply_cancellations(res)
         store.refresh(api)
         self.dismiss()
 
@@ -2860,6 +2861,7 @@ class ImportStep3Modal(ModalView):
         )
 
     def on_commit_success(self, req, res):
+        reminder_scheduler.apply_cancellations(res)
         store.refresh(api)
         self.dismiss()
 

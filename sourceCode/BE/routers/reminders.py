@@ -6,6 +6,7 @@ import os
 import threading
 from datetime import datetime, timedelta
 from pathlib import Path
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field, field_validator
@@ -47,6 +48,20 @@ class ReminderOut(BaseModel):
     fire_at: str  # ISO 8601 +07:00; the phone schedules its local alarm here
     scheduled_on_device_at: str | None
     delivered_at: str | None
+
+
+class ReminderChange(BaseModel):
+    """what the phone must do with its local alarm after an event was moved or removed (AGENTS.md section 8)."""
+    event_id: int
+    action: Literal["updated", "cancelled"]
+    offset_minutes: int
+    fire_at: str | None  # new local alarm time; null when cancelled
+    previous_fire_at: str | None  # the alarm that is now obsolete; null for a new reminder
+
+
+def fire_time(start_utc: datetime, offset_minutes: int) -> str:
+    """ISO 8601 +07:00 alarm time of an event starting at the stored (naive utc) `start_utc`."""
+    return (from_db_to_vn(start_utc) - timedelta(minutes=offset_minutes)).isoformat()
 
 
 def _audit(action: str, reminder: Reminder, owner_id: int) -> None:

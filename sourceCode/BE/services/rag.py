@@ -391,13 +391,14 @@ def index_timetable_rows(owner_id: int, batch_id: str, rows: list, replace_previ
     return index.replace_source(f"{TIMETABLE_SOURCE_PREFIX}{batch_id}", chunks) if chunks else 0
 
 
-def retrieve(owner_id: int, query: str, k: int = 3, directory: Path | None = None) -> list[Hit]:
+def retrieve(owner_id: int, query: str, k: int = 3, directory: Path | None = None,
+             log_misses: bool = True) -> list[Hit]:
     """top-k chunks for `query`; logs RAG_EMPTY_RETRIEVAL / RAG_LOW_SCORE so prompts can be tuned later."""
     index = VectorIndex(owner_id, directory)
     if len(index) == 0:
         return []  # user has not indexed anything; not a failure
     hits = [h for h in index.search(query, k) if h.score >= MIN_SCORE]
-    if not hits:
+    if not hits and log_misses:
         best = index.search(query, 1)
         log_ai_failure("RAG_LOW_SCORE" if best else "RAG_EMPTY_RETRIEVAL", query,
                        f"best score {best[0].score:.3f} < {MIN_SCORE}" if best else "empty index", user_id=owner_id,

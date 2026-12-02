@@ -22,10 +22,13 @@ Queue file format (alarm_queue.json):
 """
 
 import os
-import json
+import sys
 import time
-import threading
 from datetime import datetime, timezone, timedelta
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # alarm_queue.py is one level up
+
+import alarm_queue  # noqa: E402
 
 VN_TZ = timezone(timedelta(hours=7))
 CHECK_INTERVAL = 10          # giây giữa 2 lần đọc queue
@@ -54,30 +57,11 @@ def _get_queue_path() -> str:
     return os.path.join(os.path.dirname(os.getcwd()), "alarm_queue.json")
 
 
-def _load_queue() -> list[dict]:
-    path = _get_queue_path()
-    try:
-        with open(path, "r", encoding="utf-8") as f:
-            data = json.load(f)
-            return data if isinstance(data, list) else []
-    except Exception:
-        return []
-
-
-def _save_queue(alarms: list[dict]) -> None:
-    path = _get_queue_path()
-    try:
-        with open(path, "w", encoding="utf-8") as f:
-            json.dump(alarms, f)
-    except Exception as exc:
-        print(f"[SERVICE] _save_queue failed: {exc}")
-
-
 # ---------------------------------------------------------------------------
 # Gửi system notification qua Android NotificationManager
 # ---------------------------------------------------------------------------
 
-def _send_notification(title: str, message: str, notif_id: int) -> None:
+def _send_notification(title: str, message: str, notif_id: int) -> bool:
     try:
         from jnius import autoclass  # type: ignore
 
@@ -85,7 +69,7 @@ def _send_notification(title: str, message: str, notif_id: int) -> None:
         service_ctx = PythonService.mService
         if service_ctx is None:
             print("[SERVICE] PythonService.mService is None — cannot send notification")
-            return
+            return False
 
         Context = autoclass("android.content.Context")
         NotificationManager = autoclass("android.app.NotificationManager")
@@ -128,26 +112,25 @@ def _send_notification(title: str, message: str, notif_id: int) -> None:
 
         nm.notify(notif_id, builder.build())
         print(f"[SERVICE] Notification sent — id={notif_id} title={title!r}")
+        return True
     except Exception as exc:
         print(f"[SERVICE] _send_notification failed: {exc}")
+        return False
 
 
 # ---------------------------------------------------------------------------
-# Fire một alarm cụ thể và xóa khỏi queue
+# Fire một alarm đã được lấy khỏi queue
 # ---------------------------------------------------------------------------
 
-def _fire_alarm(alarm: dict) -> None:
+def _fire_alarm(queue_path: str, alarm: dict) -> None:
     event_id = alarm.get("event_id", 0)
     title = alarm.get("title", "Event Reminder")
     message = alarm.get("message", "Upcoming event")
     notif_id = int(event_id) & 0x7FFF  # giữ trong phạm vi int Android
 
-    _send_notification(title, message, notif_id)
-
-    # Xóa alarm đã fire khỏi queue
-    queue = _load_queue()
-    queue = [a for a in queue if a.get("event_id") != event_id]
-    _save_queue(queue)
+    if not _send_notification(title, message, notif_id):
+        # not shown, so it must not be reported as delivered
+        alarm_queue.forget_delivered(queue_path, event_id, alarm["fire_at_epoch"])
 
 
 # ---------------------------------------------------------------------------
@@ -161,15 +144,9 @@ def _run_loop() -> None:
 
     while True:
         try:
-            now_epoch = datetime.now(VN_TZ).timestamp()
-            queue = _load_queue()
-            for alarm in list(queue):
-                fire_at = alarm.get("fire_at_epoch")
-                if isinstance(fire_at, (int, float)) and fire_at <= now_epoch:
-                    # Fire trong thread riêng để không block loop
-                    threading.Thread(
-                        target=_fire_alarm, args=(alarm,), daemon=True
-                    ).start()
+            queue_path = _get_queue_path()
+            for alarm in alarm_queue.claim_due(queue_path, datetime.now(VN_TZ).timestamp()):
+                _fire_alarm(queue_path, alarm)
         except Exception as exc:
             print(f"[SERVICE] Loop error: {exc}")
 

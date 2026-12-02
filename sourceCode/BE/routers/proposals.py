@@ -114,6 +114,12 @@ def _run(db: Session, fn, *args):
         raise HTTPException(exc.status_code, exc.detail) from exc
 
 
+@router.get("", response_model=list[ProposalOut])
+def list_pending(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    """suggested slots not yet accepted or rejected; the calendar draws them apart from real events."""
+    return [proposal_out(p) for p in svc.list_pending_proposals(db, user.id)]
+
+
 @router.get("/{proposal_id}", response_model=ProposalOut)
 def read_proposal(proposal_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     return proposal_out(_run(db, svc.get_proposal, user.id, proposal_id))

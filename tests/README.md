@@ -19,7 +19,7 @@ python -m pytest tests -rx                             # also list every known d
 
 ## Files and cases
 
-Last full run (2026-12-02): 921 passed, 12 failed, 25 skipped. The failures are
+Last full run (2026-12-02): 932 passed, 12 failed, 25 skipped. The failures are
 in `test_parser_import.py` (7), `test_parser_formats.py` OCR (3), `test_scheduling_engine.py` ENG18 and
 `test_kb_crawler.py` KB10.
 
@@ -41,6 +41,7 @@ in `test_parser_import.py` (7), `test_parser_formats.py` OCR (3), `test_scheduli
 | `test_database_layer.py` | DB-01..20 | `init.sql` ↔ ORM parity (tables, columns, enums), CHECK/UNIQUE constraints, soft-delete helpers, proposal abandonment, docker-compose ports/secrets/volumes, `.env` hygiene |
 | `test_release_blockers.py` | RB-01..04 | `init.sql` creates each table once, docker backend requires real secrets, two parallel accepts book a slot once (RB-04 runs only with a MySQL `TEST_DATABASE_URL`) |
 | `test_priority1_fixes.py` | P1F-01..09 | rejected / deleted tasks, bookings in the past, class clashes named in chat, delete / move requests, unaccented "cho toi", absurd import dates, calendars with more than 200 events |
+| `test_priority2_fixes.py` | P2F-01..11 | reminder times after edit / delete / re-import, own timetable in the NLU prompt, suggested slots, reminders shared with the Android service, telemetry in docker |
 | `test_fe_oauth_flow.py` | OF-01..06 | the app's loopback OAuth redirect (state check, refusal, time-out, port release), round trip with the backend, buttons and docker credentials (P2-8) |
 | `test_ai_layer.py` | AI-01..20 | NLU through the API (P1-7, P2-1), dirty input (P2-6), ambiguity (P2-3), AI failure fallback + taxonomy log (P1-9, P2-12), privacy (P1-2), RAG isolation (P2-2), proposal abandonment (P2-7), reminder audit (P2-13) |
 | `test_frontend.py` | FE-01..12 | existing Kivy status page (stubbed), missing Android calendar / chat buttons / manual-picker deliverables (P1-1, P1-8, P1-9), JSON contract the app consumes |
