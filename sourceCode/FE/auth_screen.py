@@ -1,4 +1,5 @@
 import os
+import webbrowser
 from pathlib import Path
 from kivy.uix.button import Button
 from kivy.metrics import dp
@@ -20,8 +21,10 @@ from kivymd.uix.label import MDLabel
 from api_client import api, format_api_error
 from event_store import store
 from notifier import reminder_scheduler
+from oauth_flow import LoopbackReceiver
 
 FE_DIR = Path(__file__).resolve().parent
+OAUTH_NAMES = {"google": "Google", "github": "GitHub"}
 
 """
 FILE: auth_screen.py
@@ -331,10 +334,10 @@ class AuthScreen(MDScreen):
         btn_login.bind(on_release=lambda x: self.do_login(self.login_username.text, self.login_password.text))
         
         btn_google = CustomButton(text="Google Account", bg_color=BLUE_COLOR, txt_color=WHITE_COLOR)
-        btn_google.bind(on_release=lambda x: self.simulate_oauth_login("Google"))
-        
+        btn_google.bind(on_release=lambda x: self.start_oauth_login("google"))
+
         btn_github = CustomButton(text="GitHub Account", bg_color=BLUE_COLOR, txt_color=WHITE_COLOR)
-        btn_github.bind(on_release=lambda x: self.simulate_oauth_login("Github"))
+        btn_github.bind(on_release=lambda x: self.start_oauth_login("github"))
         
         btn_switch = CustomButton(text="SWITCH TO REGISTER", txt_color=BLACK_COLOR, is_outlined=True)
         btn_switch.bind(on_release=lambda x: self.switch_tab("register_tab", "left"))
@@ -361,10 +364,10 @@ class AuthScreen(MDScreen):
         btn_register.bind(on_release=lambda x: self.do_register(self.reg_username.text, self.reg_displayname.text, self.reg_password.text))
         
         btn_google = CustomButton(text="Google Account", bg_color=BLUE_COLOR, txt_color=WHITE_COLOR)
-        btn_google.bind(on_release=lambda x: self.simulate_oauth_login("Google"))
-        
+        btn_google.bind(on_release=lambda x: self.start_oauth_login("google"))
+
         btn_github = CustomButton(text="GitHub Account", bg_color=BLUE_COLOR, txt_color=WHITE_COLOR)
-        btn_github.bind(on_release=lambda x: self.simulate_oauth_login("Github"))
+        btn_github.bind(on_release=lambda x: self.start_oauth_login("github"))
         
         btn_switch = CustomButton(text="SWITCH TO LOGIN", txt_color=BLACK_COLOR, is_outlined=True)
         btn_switch.bind(on_release=lambda x: self.switch_tab("login_tab", "right"))
@@ -433,10 +436,88 @@ class AuthScreen(MDScreen):
         self.error_label.height = 0
         self.error_label.opacity = 0
 
-    def simulate_oauth_login(self, provider):
-        """block unconfigured OAuth sign-in from entering app screens without a valid JWT."""
+    # --- Google / GitHub sign-in (P2-8): consent in the system browser, answer on a loopback address ---
+    def start_oauth_login(self, provider):
+        """provider = "google" | "github". Only a token returned by the backend lets the user into the app."""
         self.clear_error()
-        self.show_error("OAuth sign-in is not configured on this server. Please log in with Username and Password.")
+        self._cancel_oauth()
+        try:
+            receiver = LoopbackReceiver()
+        except OSError:
+            self.show_error("Cannot start sign-in: the callback port is in use. Close the other sign-in and retry.")
+            return
+        self._oauth_receiver = receiver
+        api.oauth_start(
+            provider, receiver.redirect_uri,
+            on_success=lambda req, res: self._on_oauth_started(provider, receiver, res),
+            on_failure=lambda req, res: self._on_oauth_failure(provider, receiver, req, res),
+            on_error=lambda req, err: self._on_oauth_network_error(receiver, req, err),
+        )
+
+    def _on_oauth_started(self, provider, receiver, result):
+        if receiver is not self._oauth_receiver:
+            return  # the user already started another attempt or logged in differently
+        result = result if isinstance(result, dict) else {}
+        url, state = str(result.get("authorize_url") or ""), str(result.get("state") or "")
+        if not url.startswith("https://") or not state:
+            self._cancel_oauth()
+            self.show_error("The server returned an invalid sign-in address.")
+            return
+        receiver.wait(
+            state,
+            lambda answer: Clock.schedule_once(
+                lambda dt: self._on_oauth_callback(provider, receiver, state, answer), 0
+            ),
+        )
+        if not webbrowser.open(url):
+            self._cancel_oauth()
+            self.show_error("Cannot open the web browser on this device.")
+            return
+        self.show_error(f"Finish signing in with {OAUTH_NAMES[provider]} in your browser, then return here.")
+
+    def _on_oauth_callback(self, provider, receiver, state, answer):
+        if receiver is not self._oauth_receiver:
+            return
+        self._oauth_receiver = None
+        if not answer.code:
+            self.show_error(f"{OAUTH_NAMES[provider]} sign-in failed: {answer.error}")
+            return
+        self.show_error("Signing in...")
+        api.oauth_exchange(
+            provider, answer.code, receiver.redirect_uri, state,
+            on_success=self._on_oauth_success,
+            on_failure=lambda req, res: self._on_oauth_failure(provider, None, req, res),
+            on_error=self.on_network_error,
+        )
+
+    def _on_oauth_success(self, req, result):
+        self._login_username = None  # an earlier password attempt must not name this account
+        self.clear_error()
+        self.on_login_success(req, result)
+
+    def _on_oauth_failure(self, provider, receiver, req, result):
+        if receiver is not None:
+            if receiver is not self._oauth_receiver:
+                return
+            self._cancel_oauth()
+        if getattr(req, "resp_status", None) == 503:
+            self.show_error(f"{OAUTH_NAMES[provider]} sign-in is not configured on this server.")
+        else:
+            self.show_error(format_api_error(result, f"{OAUTH_NAMES[provider]} sign-in failed."))
+
+    def _on_oauth_network_error(self, receiver, req, error):
+        if receiver is not self._oauth_receiver:
+            return
+        self._cancel_oauth()
+        self.on_network_error(req, error)
+
+    def _cancel_oauth(self):
+        receiver, self._oauth_receiver = getattr(self, "_oauth_receiver", None), None
+        if receiver is not None:
+            receiver.cancel()
+
+    def on_leave(self, *args):
+        self._cancel_oauth()
 
     def confirm_oauth_username(self, instance):
         if not getattr(api, "access_token", None):
@@ -452,6 +533,7 @@ class AuthScreen(MDScreen):
 
     def do_register(self, username, display_name, password):
         self.clear_error()
+        self._cancel_oauth()
         username = (username or "").strip()
         display_name = (display_name or "").strip()
         password = password or ""
@@ -488,6 +570,7 @@ class AuthScreen(MDScreen):
 
     def do_login(self, username, password):
         self.clear_error()
+        self._cancel_oauth()
         username = (username or "").strip()
         password = password or ""
         if not username or not password:

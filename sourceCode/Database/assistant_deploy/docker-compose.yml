@@ -56,6 +56,16 @@ services:
     environment:
       DATABASE_URL: mysql+aiomysql://${DB_USER}:${DB_PASSWORD}@db:3306/university_assistant
       LLAMA_API_URL: http://llama_engine:8000
+      # production refuses to start without strong secrets (>= 32 chars each, set them in .env);
+      # an empty fallback keeps `docker compose up -d db llama_engine` working without them
+      APP_ENV: ${APP_ENV:-production}
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:-}
+      DATA_ENCRYPTION_KEY: ${DATA_ENCRYPTION_KEY:-}
+      # google / github sign-in; empty values make those endpoints answer 503 "not configured"
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      GITHUB_CLIENT_ID: ${GITHUB_CLIENT_ID:-}
+      GITHUB_CLIENT_SECRET: ${GITHUB_CLIENT_SECRET:-}
     ports:
       - "8080:8080"
     depends_on:

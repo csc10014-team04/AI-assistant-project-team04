@@ -7,6 +7,13 @@ conflict-free calendar. The student confirms every change.
 Group 04 · CSC10014 Computational Thinking · Team: Ngô Vũ Khôi Nguyên, Huỳnh Nhật Duy, Nguyễn Tường Lâm,
 Đinh Quang Thịnh, Trương Anh Khôi.
 
+| App identity         | Value                                                                                  |
+| -------------------- | -------------------------------------------------------------------------------------- |
+| **App name**         | **University Life Assistant** (use it in the Google and GitHub OAuth consoles too)     |
+| Android package      | `org.team04.universityassistant`                                                       |
+| Version              | `1.0.0` ([buildozer.spec](sourceCode/FE/buildozer.spec))                               |
+| OAuth redirect URI   | `http://127.0.0.1:8765/oauth/callback`                                                 |
+
 **Where do I start?**
 
 | I want to…                                          | Go to                                                                                     |
@@ -65,7 +72,8 @@ For students who only want the app. You need a backend someone else already host
    $env:ASSISTANT_API_URL = "http://<HOST_IP>:8080"   # default: http://127.0.0.1:8080
    python sourceCode/FE/main.py
    ```
-4. On the first screen register an account, then log in. Import your timetable, then ask the assistant in chat.
+4. On the first screen register an account and log in, or use **Google Account** / **GitHub Account** if the host has
+   [enabled them](#37-optional-google--github-sign-in). Import your timetable, then ask the assistant in chat.
 
 If the app cannot connect, check `http://<HOST_IP>:8080/health` in a browser. More detail: [sourceCode/FE/README.md](sourceCode/FE/README.md).
 
@@ -104,9 +112,12 @@ DB_ROOT_PASSWORD=choose_a_strong_root_password
 DB_USER=schedule_admin
 DB_PASSWORD=choose_a_strong_app_password
 HF_TOKEN=hf_xxxxxxxxxxxxxxxxxxxx
+JWT_SECRET_KEY=a_random_value_of_at_least_32_characters
+DATA_ENCRYPTION_KEY=another_random_value_of_at_least_32_characters
 ```
 
-For anything beyond local development also set strong `JWT_SECRET_KEY` and `DATA_ENCRYPTION_KEY` (see [section 5](#5-configuration-reference)).
+The docker `backend` service runs with `APP_ENV=production` and **refuses to start** without both secrets. Generate each one with
+`python -c "import secrets; print(secrets.token_urlsafe(48))"` (see [section 5](#5-configuration-reference)).
 
 ### 3.3 Start MySQL and the AI engine
 
@@ -120,15 +131,25 @@ docker compose logs -f llama_engine     # wait for "Application startup complete
 | -------------- | ------------------------- | -------------- | ------------------------------------------------------------------------- |
 | MySQL 8.0      | `schedule_db`           | **3307** | schema `university_assistant`, created from `init.sql` on first start |
 | vLLM           | `local_llama_inference` | **8000** | OpenAI-compatible API, context limited to 2048 tokens                     |
-| Probe backend  | `schedule_backend`      | 8080           | small diagnostics stub (`/health`, `/db_test`, `/ai_test`)          |
+| Backend        | `schedule_backend`      | 8080           | the FastAPI backend from `sourceCode/BE` (needs the two secrets above)    |
 | Probe frontend | `schedule_frontend`     | 80             | Kivy status page                                                          |
 
 > `init.sql` runs only on the **first** start of an empty volume. After changing it or the DB credentials run
 > `docker compose down -v` (this **deletes all data**) and start again.
+> A volume created while `init.sql` declared `pending_clarifications` twice lacks `ai_error_logs`,
+> `inference_queue_logs`, `telemetry_metric_logs` and the `kb_*` tables: recreate it or add them by hand.
 
-### 3.4 Run the real backend (FastAPI)
+### 3.4 Run the backend (FastAPI)
 
-The probe container above is only a stub. Stop it (`docker compose stop backend`) to free port 8080, then, from the repository root:
+**In Docker** (from `assistant_deploy`; add `--no-deps` on a machine without a GPU to skip the model):
+
+```powershell
+docker compose up -d --build backend
+```
+
+The container does not auto-load the academic knowledge base, and its RAG indexes and logs are lost when it is recreated.
+
+**Or from source** (stop the container first with `docker compose stop backend` to free port 8080), from the repository root:
 
 ```powershell
 py -3.12 -m venv .venv
@@ -160,7 +181,32 @@ python sourceCode/FE/main.py
 Install Tesseract with Vietnamese data and put `tesseract` on `PATH` (Windows: UB-Mannheim installer, tick *Vietnamese*).
 Without it, text-layer PDFs and text/CSV/markdown files still work; images are rejected with a clear message.
 
-### 3.7 Verify
+### 3.7 Optional: Google / GitHub sign-in
+
+Both providers use the app name **University Life Assistant** and the redirect URI
+**`http://127.0.0.1:8765/oauth/callback`** (exactly: `127.0.0.1`, not `localhost`, no trailing slash).
+
+1. **Google** ([console.cloud.google.com](https://console.cloud.google.com)): create a project, configure the consent
+   screen (app name, support email, audience *External*), add every tester under *Test users*, then create an OAuth
+   client of type **Web application** with the redirect URI above.
+2. **GitHub** ([github.com/settings/developers](https://github.com/settings/developers)): *OAuth Apps* -> *New OAuth App*;
+   *Application name* as above, the repository address as *Homepage URL*, the redirect URI as *Authorization callback URL*.
+3. Add the credentials to `assistant_deploy/.env` (never commit or share them):
+
+   ```env
+   GOOGLE_CLIENT_ID=
+   GOOGLE_CLIENT_SECRET=
+   GITHUB_CLIENT_ID=
+   GITHUB_CLIENT_SECRET=
+   ```
+4. Restart the backend (`docker compose up -d --build --no-deps backend`, or restart `uvicorn`). This address must now
+   return an `authorize_url` instead of "not configured":
+   `http://localhost:8080/api/v1/auth/oauth/google/start?redirect_uri=http://127.0.0.1:8765/oauth/callback`
+
+An OAuth sign-in creates its own account; it is not merged with a username/password account. Not yet tried on Android
+or against the real providers.
+
+### 3.8 Verify
 
 ```powershell
 curl http://localhost:8080/health          # {"status":"ok"}
@@ -203,19 +249,19 @@ Key rules, enforced in code (see [AGENTS.md](AGENTS.md)):
 
 | Duty        | Feature                                                                                        | State                                                                                                                          |
 | ----------- | ---------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| P1-1        | Calendar UI (Kivy; Android build file)                                                         | 🟡 month/week calendar and search show real events; Android build not yet run on a phone                                       |
+| P1-1        | Calendar UI (Kivy; Android build file)                                                         | 🟡 month/week calendar and search show real events; APK built by GitHub Actions; no suggested slots drawn on the calendar     |
 | P1-2        | Privacy isolation (auth-only API, PII redaction, private-host-only LLM calls, encrypted index) | ✅ MySQL data at rest and the phone's token file are not encrypted yet                                                         |
 | P1-3        | Username/password auth, bcrypt, JWT                                                            | ✅                                                                                                                             |
 | P1-4        | Timetable ingestion: preview, error isolation, conflict cards, safe re-import, search index    | ✅                                                                                                                             |
 | P1-5        | Availability engine ≤ 200 ms                                                                  | ✅ sort-and-sweep, tested                                                                                                      |
-| P1-6        | Zero-overlap validator                                                                         | ✅ re-checked at Accept                                                                                                        |
+| P1-6        | Zero-overlap validator                                                                         | ✅ re-checked at Accept; calendar writes run one at a time per user                                                           |
 | P1-7        | Natural-language understanding                                                                 | ✅ accuracy on the live model not yet measured                                                                                 |
 | P1-8 / P1-9 | Chat buttons · manual fallback                                                                | ✅ server and app code                                                                                                         |
 | P2-1…3, 6  | Few-shot JSON pipeline, PDF/image RAG, date ambiguity, input normalizer                        | ✅                                                                                                                             |
 | P2-4        | Task splitting across free gaps; low-priority tasks reported as dropped                        | ✅ an urgent task cannot displace a confirmed event                                                                            |
 | P2-5        | Priority queue (`/api/v1/tasks`, `/tasks/schedule`)                                        | ✅                                                                                                                             |
 | P2-7        | Abandon pending proposals on a new request                                                     | ✅                                                                                                                             |
-| P2-8        | Google / GitHub OAuth                                                                          | 🟡 server done and tested with a fake provider; needs real client ids and app buttons                                          |
+| P2-8        | Google / GitHub OAuth                                                                          | 🟡 server and app buttons done, tested with a fake provider; needs real client ids                                             |
 | P2-9        | Local notifications                                                                            | 🟡 scheduler done; AlarmManager route untested on a device                                                                     |
 | P2-10…13   | FIFO inference queue, telemetry, AI error log, reminder audit                                  | ✅ no GPU load test, no dashboard                                                                                              |
 | extra       | University knowledge base (`kb_*` schema, extractor, loader)                                 | 🟡 lecturers, departments, programmes, publications loaded from FIT / Math; courses and Chemistry empty; chat lookup not built |
@@ -230,14 +276,18 @@ Key rules, enforced in code (see [AGENTS.md](AGENTS.md)):
 | `VLLM_ENDPOINT`                                                    | `http://127.0.0.1:8000/v1/chat/completions`                             | AI engine; **must be a private address** or the call is refused     |
 | `LLM_ALLOWED_HOSTS`                                                | empty                                                                     | extra allowed AI hosts/CIDRs (e.g. a VPN range)                           |
 | `LLM_TIMEOUT_SECONDS`                                              | `3.0`                                                                   | model timeout before falling back (1 s queue wait + 3 s = 4 s worst case) |
-| `JWT_SECRET_KEY`, `ACCESS_TOKEN_EXPIRE_MINUTES`                  | dev key, `1440`                                                         | token signing; **change the secret outside development**            |
-| `DATA_ENCRYPTION_KEY`                                              | dev key                                                                   | encrypts each user's RAG index on disk                                    |
+| `APP_ENV`                                                          | empty (development); `production` in docker                             | `production` refuses to start with missing or default secrets           |
+| `JWT_SECRET_KEY`                                                   | dev key                                                                   | token signing, ≥ 32 characters; **required outside development**       |
+| `ACCESS_TOKEN_EXPIRE_MINUTES`, `REFRESH_TOKEN_EXPIRE_MINUTES`    | `30`, `10080`                                                         | lifetime of access and refresh tokens                                     |
+| `DATA_ENCRYPTION_KEY`                                              | dev key                                                                   | encrypts each user's RAG index on disk; changing it makes old indexes unreadable |
+| `GOOGLE_CLIENT_ID` / `_SECRET`, `GITHUB_CLIENT_ID` / `_SECRET` | empty                                                                     | Google / GitHub sign-in ([3.7](#37-optional-google--github-sign-in))      |
+| `OAUTH_REDIRECT_PORT` (app)                                        | `8765`                                                                  | port of the OAuth redirect URI                                            |
 | `INFERENCE_QUEUE_LOGGING`                                          | `0`                                                                     | `1` writes queue timings to `inference_queue_logs`                    |
 | `TELEMETRY_INTERVAL_SECONDS`                                       | `0` (off)                                                               | sample RAM/VRAM/queue depth into `telemetry_metric_logs`                |
 | `CORS_ORIGINS`                                                     | empty                                                                     | comma-separated browser origins (the native app needs none)               |
 | `AI_ERROR_LOG_PATH`, `REMINDER_AUDIT_LOG_PATH`, `RAG_DATA_DIR` | `sourceCode/BE/logs/…`, `data/rag`                                   | runtime files (git-ignored)                                               |
 | `ASSISTANT_API_URL` (app)                                          | `http://127.0.0.1:8080`                                                 | backend address used by the app                                           |
-| `ASSISTANT_AI_TIMEOUT` (app)                                       | `5`                                                                     | seconds the app waits for the AI before opening the manual picker         |
+| `ASSISTANT_AI_TIMEOUT` (app)                                       | `9`                                                                     | seconds the app waits for the AI before opening the manual picker         |
 
 ---
 
@@ -254,7 +304,7 @@ curl -X POST $B/api/v1/auth/register -H "Content-Type: application/json" \
 TOKEN=<access_token from the response>
 
 # 2. Preview a timetable (invalid rows are listed, never dropped silently)
-curl -X POST $B/api/v1/ingestion/parse-preview -F "raw_content=@timetable.csv;type=text/plain"
+curl -X POST $B/api/v1/ingestion/parse-preview -H "Authorization: Bearer $TOKEN" -F "file=@timetable.csv"
 
 # 3. Check clashes with your calendar, then save
 curl -X POST $B/api/v1/ingestion/check-conflicts -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d @rows.json
@@ -274,7 +324,7 @@ Timetable CSV columns: `course_code,title,weekday,start_time,end_time,room,first
 
 | Area      | Endpoints (under `/api/v1`, JWT required except register/login)                                                                       |
 | --------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| Auth      | `POST /auth/register`, `POST /auth/login`, `GET /auth/oauth/{google\|github}/start`, `POST /auth/oauth/{provider}/exchange`      |
+| Auth      | `POST /auth/register`, `/login`, `/refresh`, `/logout`, `GET /auth/oauth/{google\|github}/start`, `POST /auth/oauth/{provider}/exchange` |
 | Chat      | `POST /assistant/understand` (returns `nlu`, optional `proposal`), `POST /assistant/index-file`                                 |
 | Proposals | `POST /proposals/{id}/confirm`, `/reject`, `POST /proposals/manual` (reschedule = `understand` with `reschedule_proposal_id`) |
 | Tasks     | `POST/GET /tasks`, `PATCH/DELETE /tasks/{id}`, `POST /tasks/schedule`                                                             |
@@ -302,6 +352,9 @@ The always-current list is the Swagger page at `http://<host>:8080/docs`.
 | Image upload rejected                                 | install Tesseract + Vietnamese data, or upload a text-layer PDF / CSV                                                 |
 | App says it cannot connect                            | wrong `ASSISTANT_API_URL`, or the backend is not running                                                            |
 | `401 Unauthorized`                                  | missing/expired token; log in again                                                                                   |
+| Backend log: `must be set to a non-default secret`  | set `JWT_SECRET_KEY` and `DATA_ENCRYPTION_KEY` (≥ 32 characters) in `assistant_deploy/.env`                       |
+| `redirect_uri_mismatch` / `Access blocked`          | the registered redirect URI differs from the one in 3.7, or the Google account is not a *Test user*                  |
+| `sign-in is not configured on this server`          | the OAuth variables are empty, or the backend was not restarted                                                       |
 
 ---
 
@@ -330,7 +383,7 @@ tables live in `sourceCode/Database/knowledgebase/search_engine_schema.sql`.
 ## 9. Testing
 
 ```powershell
-python -m pytest tests -rx                    # system suite: in-memory SQLite, simulated AI, ~20 s, no Docker
+python -m pytest tests -rx                    # system suite: in-memory SQLite, simulated AI, no Docker (2 to 20 min seen)
 cd sourceCode/BE; python -m pytest            # module tests: Docker MySQL if reachable, else SQLite (REQUIRE_MYSQL=1 forbids the fallback)
 python scripts/check_readmes.py               # empty READMEs, broken links, current team list
 python sourceCode/BE/tools/eval_nlu.py        # JSON adherence against the live model (target ≥ 98 %)

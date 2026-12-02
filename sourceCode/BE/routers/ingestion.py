@@ -46,6 +46,7 @@ from services.validator import (  # noqa: E402
     commit_resolved_import,
     detect_import_conflicts,
     filter_existing_for_conflict_check,
+    lock_user_calendar,
 )
 
 _logger = logging.getLogger(__name__)
@@ -693,6 +694,7 @@ def commit_import_endpoint(
     typical flow: convert payload to domain -> call commit_resolved_import -> map +07:00 items -> return.
     """
     resolved_domains = [row.to_domain() for row in payload.resolved_rows]
+    lock_user_calendar(db, current_user.id)  # released by the commit inside commit_resolved_import
     if not payload.allow_conflicts and resolved_domains:
         db_events = list(db.scalars(active_events_stmt(current_user.id)).all())
         existing_domains = filter_existing_for_conflict_check(

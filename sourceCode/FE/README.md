@@ -7,31 +7,32 @@ Reschedule cards and a manual time picker).
 ## Run
 
 ```powershell
-cd sourceCode/FE
-python -m venv .venv ; .\.venv\Scripts\Activate.ps1
-pip install -r requirements.txt
+# from the repository root, with Python 3.12 or 3.13
+py -3.12 -m venv .venv ; .\.venv\Scripts\Activate.ps1
+pip install -r requirements-endUser.txt
 $env:ASSISTANT_API_URL = "http://<HOST_IP>:8080"      # where the backend runs; default is http://127.0.0.1:8080
-python main.py
+python sourceCode/FE/main.py
 ```
 First check the route: `curl http://<HOST_IP>:8080/health`. Register an account on the first screen, then log in.
-If the app says it cannot connect, the address is wrong or the backend is not running (see the root README, section 9).
+If the app says it cannot connect, the address is wrong or the backend is not running (see the root README, section 7).
 
 ## Files
 
 | File | Purpose |
 |---|---|
 | `main.py`, `screen_manager.py` | start the app, switch between login / calendar / search / chat |
-| `auth_screen.py` | register and log in (`/api/v1/auth/register`, `/login`) |
+| `auth_screen.py` | register and log in (`/api/v1/auth/register`, `/login`), Google / GitHub buttons |
+| `oauth_flow.py` | receives the OAuth redirect on `http://127.0.0.1:8765/oauth/callback` and checks its `state` |
 | `calendar_screen.py` | month and week calendar; draws the events of `event_store.store` |
-| `search_screen.py` | search tab; filters the events of `event_store.store` |
+| `search_screen.py` | search tab: server search (`/search/events`) and academic Q&A; filters `event_store.store` locally when logged out or offline |
 | `chat_screen.py` | AI chat: sends the sentence to `/assistant/understand`, shows proposal cards (Accept / Reject / Reschedule) or the manual picker |
 | `api_client.py` | the only place that talks HTTP (`UrlRequest`); keeps the login token; **all endpoint paths and bodies live here** |
 | `event_store.py` | where the screens get their events: from the backend when logged in, from `mock_data.py` demo events when not |
-| `fallback.py` | strict AI timeout (`ASSISTANT_AI_TIMEOUT`, default 5 s) and an offline parser so the manual picker can open when the AI is too slow |
+| `fallback.py` | strict AI timeout (`ASSISTANT_AI_TIMEOUT`, default 9 s) and an offline parser so the manual picker can open when the AI is too slow |
 | `notifier.py` | local reminders: arms an alarm from each reminder's `fire_at`, shows a notification, reports `scheduled` / `delivered` to the server |
 | `mock_data.py` | demo events shown only when nobody is logged in |
 | `buildozer.spec` | Android build settings (permissions: internet, notifications, exact alarms) |
-| `requirements.txt` | Python packages (Kivy 2.3.1, KivyMD 2.0.0, plyer ...) |
+| `../../requirements-endUser.txt` | Python packages (Kivy 2.3.1, KivyMD 2.0.0, plyer ...) |
 | `assets/` | images |
 
 ## How the data flows
@@ -49,9 +50,18 @@ If the app says it cannot connect, the address is wrong or the backend is not ru
 |---|---|---|
 | `ASSISTANT_API_URL` | environment variable (desktop) | backend address |
 | saved base URL | `api.set_base_url("http://...")`, kept in `auth_session.json` | for phones, which have no environment variables |
-| `ASSISTANT_AI_TIMEOUT` | environment variable | seconds to wait for the AI before the manual picker opens (default 5) |
+| `ASSISTANT_AI_TIMEOUT` | environment variable | seconds to wait for the AI before the manual picker opens (default 9) |
 
 Order of precedence for the address: environment variable, then the saved address, then `http://127.0.0.1:8080`.
+
+## Google / GitHub sign-in
+1. Create an OAuth client in each console and register the redirect URI **`http://127.0.0.1:8765/oauth/callback`**:
+   - Google Cloud Console -> APIs & Services -> Credentials -> OAuth client ID, type **Web application**;
+   - GitHub -> Settings -> Developer settings -> OAuth Apps (this is the "Authorization callback URL").
+2. Put `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` in the backend's
+   `assistant_deploy/.env` and restart the backend. The app never holds the client secrets.
+3. Tap the button: the system browser opens, and after consent the browser returns to the app on the same device.
+   `OAUTH_REDIRECT_PORT` changes the port (register the matching URI).
 
 ## Tests
 Kivy cannot run in the automatic tests, so the logic was moved into plain-Python modules that **are** tested:
@@ -60,8 +70,8 @@ The screens themselves must be tried by hand.
 
 ## Known limits
 - The Android build (`buildozer android debug`) and the reminder alarms were **not run on a real phone**; closing the app cancels in-process timers (`notifier.android_alarm` is the AlarmManager route and is untested).
-- Google / GitHub sign-in: the API calls exist (`oauth_start`, `oauth_exchange`) but the login screen has no buttons for them yet.
-- Search is a client-side filter over the loaded events; the server-side semantic search (`api.search_events`) is not wired to the search box yet.
+- Google / GitHub sign-in: needs real client ids on the backend (see below); tested with a fake provider only, and **not tried on a phone**.
+- The calendar loads at most 200 events per refresh (one month back to five months ahead); anything beyond that is not shown.
 
 ## Troubleshooting
 | Symptom | Fix |

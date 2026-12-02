@@ -25,7 +25,7 @@ The table definitions are in `assistant_deploy/init.sql` (the authority) and `so
 2. Never put real student data into `samples/`, tests, screenshots or issues. Use invented names.
 3. Back up the MySQL volume and the `RAG_DATA_DIR` folder together and keep the same `DATA_ENCRYPTION_KEY`; without the key the index files cannot be read.
 4. To erase a user completely: delete the user row (cascades to preferences, tasks, events, proposals, reminders) and delete `owner_<id>.idx`.
-5. Public information about the university (faculties, lecturers, courses) is **not** user data: it belongs in [`../knowledgebase`](../knowledgebase/README.md).
+5. Public information about the university (faculties, lecturers, courses) is **not** user data: it belongs in [`sourceCode/Database/knowledgebase`](../../sourceCode/Database/knowledgebase/README.md).
 
 ## samples/
 

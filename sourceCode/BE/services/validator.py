@@ -19,6 +19,8 @@ from models import (
     ParsedCsvRow,
     PriorityLevel,
     TimeSlot,
+    User,
+    UserPreference,
     Weekday,
 )
 from services.academic_profile import get_excluded_ranges_for_dates
@@ -210,6 +212,24 @@ def check_hard_conflict(
         ):
             conflicts.append(event)  # record hard collision to enforce zero-overlap guarantee
     return conflicts
+
+
+def lock_user_calendar(db: Session, owner_id: int) -> None:
+    """
+    input: db (Session) that has only read so far in this request, and owner_id of the calendar being written.
+    core logic: end the read-only transaction, then take a row lock on the owner's preference row. the next
+                transaction commit/rollback releases it, so "check conflicts then insert" runs one at a time per user.
+    output: none. call it first in every endpoint that writes events, before any pending change is added.
+    typical flow: two parallel accepts -> the second waits here -> it then sees the first one's events -> 409.
+    """
+    # under mysql REPEATABLE READ the auth query already fixed a snapshot; a new transaction is needed so the
+    # conflict check made after the lock can see events committed by the request we waited for
+    db.commit()
+    locked = db.scalar(
+        select(UserPreference.user_id).where(UserPreference.user_id == owner_id).with_for_update()
+    )
+    if locked is None:  # account without a preference row: lock the user row instead
+        db.scalar(select(User.id).where(User.id == owner_id).with_for_update())
 
 
 def find_conflicting_events(

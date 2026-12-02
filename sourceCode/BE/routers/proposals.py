@@ -10,6 +10,7 @@ from database import from_db_to_vn, get_db
 from models import Event, Proposal, Reminder, User
 from services import proposals as svc
 from services.security import get_current_user
+from services.validator import lock_user_calendar
 
 router = APIRouter(prefix="/api/v1/proposals", tags=["proposals"])
 
@@ -164,6 +165,7 @@ def request_slot(
 @router.post("/{proposal_id}/confirm", response_model=ConfirmResponse)
 def confirm(proposal_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     """Accept button: re-validates conflicts, creates the TASK event(s) and default reminder(s). 409 on conflict."""
+    lock_user_calendar(db, user.id)
     return _confirm_out(_run(db, svc.confirm_proposal, user.id, proposal_id))
 
 
@@ -176,6 +178,7 @@ def reject(proposal_id: int, db: Session = Depends(get_db), user: User = Depends
 @router.post("/manual", response_model=ConfirmResponse, status_code=201)
 def manual(body: ManualEventRequest, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     """manual slot picker (AI unavailable): places the task at the start of the gap the user selected."""
+    lock_user_calendar(db, user.id)
     return _confirm_out(
         _run(db, svc.create_manual_event, user.id, body.title, body.duration_minutes, body.slot_start, body.slot_end)
     )
