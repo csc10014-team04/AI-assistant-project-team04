@@ -14,6 +14,39 @@ FE_DIR = Path(__file__).resolve().parent
 FE_DEBUG_LOG_PATH = FE_DIR / "fe_http_debug.log"  # local diagnostic log on user/tester machine
 
 
+def format_api_error(res, fallback="Request failed."):
+    """extract a clean human-readable message from FastAPI str, list (422), or dict detail payloads."""
+    if isinstance(res, str):
+        return res.strip() or fallback
+    if isinstance(res, list):
+        parts = []
+        for item in res:
+            if isinstance(item, dict) and item.get("msg"):
+                loc = [str(p) for p in (item.get("loc") or ()) if p not in ("body", "query", "path")]
+                prefix = f"{'.'.join(loc)}: " if loc else ""
+                parts.append(f"{prefix}{item['msg']}")
+            elif item:
+                parts.append(str(item))
+        return "; ".join(parts) or fallback
+    if isinstance(res, dict):
+        detail = res.get("detail")
+        if isinstance(detail, str):
+            return detail.strip() or fallback
+        if isinstance(detail, list):
+            return format_api_error(detail, fallback=fallback)
+        if isinstance(detail, dict):
+            msg = str(detail.get("message") or "").strip()
+            conflicts = detail.get("conflicts") or detail.get("still_invalid_rows")
+            if isinstance(conflicts, list) and conflicts:
+                joined = "; ".join(str(x) for x in conflicts[:3])
+                return f"{msg}: {joined}" if msg else joined
+            if msg:
+                return msg
+        if res.get("message"):
+            return str(res["message"])
+    return fallback
+
+
 """
 FILE: api_client.py
 CHỨC NĂNG: 
@@ -45,6 +78,8 @@ class APIClient:
         self.user_id = None
         self.display_name = None
         self.username = None
+        self._refreshing_auth = False
+        self._refresh_waiters = []
         self.debug_http = os.getenv("FE_DEBUG_HTTP", "1") != "0"  # print detailed http failures to console by default
         self._load_session()
 
@@ -208,13 +243,17 @@ class APIClient:
 
     @staticmethod
     def _safe_payload_preview(payload):
-        """serialize payload for debug printing while redacting password fields."""
+        """serialize payload for debug printing while redacting secret fields."""
         if payload is None:
             return "None"
-        if isinstance(payload, dict) and "password" in payload:
+        if isinstance(payload, dict):
             redacted = dict(payload)
-            redacted["password"] = "***"
-            return json.dumps(redacted, ensure_ascii=False)
+            changed = False
+            for secret_key in ("password", "current_password", "new_password", "refresh_token", "access_token"):
+                if secret_key in redacted and redacted[secret_key]:
+                    redacted[secret_key] = "***"
+                    changed = True
+            return json.dumps(redacted if changed else payload, ensure_ascii=False)
         return json.dumps(payload, ensure_ascii=False)
 
     def _emit_diagnostic_block(self, block):
@@ -289,6 +328,14 @@ class APIClient:
         )
         self._emit_diagnostic_block(block)
 
+    _UNREFRESHED_AUTH_PATHS = (
+        "/api/v1/auth/login",
+        "/api/v1/auth/register",
+        "/api/v1/auth/refresh",
+        "/api/v1/auth/logout",
+        "/api/v1/auth/oauth/",
+    )
+
     def _refresh_and_replay(
         self,
         endpoint,
@@ -302,6 +349,25 @@ class APIClient:
         orig_result,
     ):
         """Dùng refresh_token xin access_token mới khi gặp 401 rồi chạy lại request gốc một lần."""
+        waiter = (endpoint, method, payload, on_success, on_failure, on_error, timeout, orig_req, orig_result)
+        self._refresh_waiters.append(waiter)
+        if self._refreshing_auth:
+            return
+        self._refreshing_auth = True
+
+        def _drain(refreshed_ok, req_err=None, err_body=None):
+            pending = list(self._refresh_waiters)
+            self._refresh_waiters.clear()
+            self._refreshing_auth = False
+            for ep, m, pl, ok_cb, fail_cb, err_cb, to, o_req, o_res in pending:
+                if refreshed_ok:
+                    self._request(
+                        ep, method=m, payload=pl, on_success=ok_cb,
+                        on_failure=fail_cb, on_error=err_cb, timeout=to, _retried_auth=True,
+                    )
+                elif fail_cb:
+                    fail_cb(o_req, o_res)
+
         def _after_refresh(_req, res):
             if isinstance(res, dict) and res.get("access_token"):
                 self.save_session(
@@ -311,23 +377,15 @@ class APIClient:
                     username=res.get("username", self.username),
                     refresh_token=res.get("refresh_token") or self.refresh_token,
                 )
-                self._request(
-                    endpoint,
-                    method=method,
-                    payload=payload,
-                    on_success=on_success,
-                    on_failure=on_failure,
-                    on_error=on_error,
-                    timeout=timeout,
-                    _retried_auth=True,
-                )
+                _drain(True)
                 return
-            if on_failure:
-                on_failure(orig_req, orig_result)
+            self.clear_session()
+            _drain(False)
 
-        def _refresh_failed(_req, _err):
-            if on_failure:
-                on_failure(orig_req, orig_result)
+        def _refresh_failed(req, err):
+            if req is not None and getattr(req, "resp_status", None) in (401, 403):
+                self.clear_session()
+            _drain(False, req, err)
 
         self._request(
             "/api/v1/auth/refresh",
@@ -357,7 +415,7 @@ class APIClient:
                 not _retried_auth
                 and getattr(req, "resp_status", None) == 401
                 and self.refresh_token
-                and not endpoint.startswith("/api/v1/auth/")
+                and not any(endpoint.startswith(p) for p in self._UNREFRESHED_AUTH_PATHS)
             ):
                 self._refresh_and_replay(
                     endpoint, method, payload, on_success, on_failure, on_error, timeout, req, result
@@ -402,10 +460,38 @@ class APIClient:
         if not has_token and on_done:
             on_done()
 
-    def get_debug_logs(self, on_success, on_failure=None, on_error=None, limit=30):
-        """fetch recent BE HTTP errors and AI errors for self-service debugging."""
+    def check_health(self, on_success, on_failure=None, on_error=None, timeout=4, base_url=None):
+        """Verify backend reachability via GET /health."""
+        if base_url:
+            target = f"{str(base_url).strip().rstrip('/')}/health"
+            return UrlRequest(
+                target,
+                method="GET",
+                on_success=on_success,
+                on_failure=on_failure,
+                on_error=on_error,
+                timeout=timeout,
+            )
         self._request(
-            f"/api/v1/debug/logs?limit={int(limit)}",
+            "/health",
+            method="GET",
+            on_success=on_success,
+            on_failure=on_failure,
+            on_error=on_error,
+            timeout=timeout,
+            _retried_auth=True,
+        )
+
+    def get_debug_logs(self, on_success, on_failure=None, on_error=None, limit=30, debug_key=None):
+        """fetch recent BE HTTP errors and AI errors for self-service debugging (requires X-Debug-Key when enabled)."""
+        url = f"{self.base_url}/api/v1/debug/logs?limit={int(limit)}"
+        headers = self.get_headers()
+        headers.pop("Content-Type", None)
+        if debug_key:
+            headers["X-Debug-Key"] = debug_key
+        return UrlRequest(
+            url,
+            req_headers=headers,
             method="GET",
             on_success=on_success,
             on_failure=on_failure,
@@ -413,8 +499,43 @@ class APIClient:
         )
 
     # =========================================================================
-    # 1. AUTHENTICATION
+    # 1. AUTHENTICATION & ACCOUNT MANAGEMENT
     # =========================================================================
+    def change_password(self, current_password, new_password, on_success, on_failure, on_error):
+        """Change password and receive rotated access/refresh tokens."""
+        payload = {"current_password": current_password, "new_password": new_password}
+        self._request(
+            "/api/v1/auth/change-password",
+            method="POST",
+            payload=payload,
+            on_success=on_success,
+            on_failure=on_failure,
+            on_error=on_error,
+        )
+
+    def update_username(self, new_username, current_password, on_success, on_failure, on_error):
+        """Update username via PATCH /api/v1/auth/username."""
+        payload = {"new_username": new_username, "current_password": current_password}
+        self._request(
+            "/api/v1/auth/username",
+            method="PATCH",
+            payload=payload,
+            on_success=on_success,
+            on_failure=on_failure,
+            on_error=on_error,
+        )
+
+    def delete_account(self, current_password=None, confirm=False, on_success=None, on_failure=None, on_error=None):
+        """Permanently delete user account and all owned data via DELETE /api/v1/auth/me."""
+        payload = {"current_password": current_password, "confirm": bool(confirm)}
+        self._request(
+            "/api/v1/auth/me",
+            method="DELETE",
+            payload=payload,
+            on_success=on_success,
+            on_failure=on_failure,
+            on_error=on_error,
+        )
     def register(self, username, display_name, password, on_success, on_failure, on_error):
         """Đăng ký tài khoản mới bằng username, display_name và password."""
         payload = {
@@ -445,7 +566,7 @@ class APIClient:
     # =========================================================================
     # 2. INGESTION
     # =========================================================================
-    def upload_timetable_file(self, file_path, on_success=None, on_failure=None, on_error=None):
+    def upload_timetable_file(self, file_path, on_success=None, on_failure=None, on_error=None, default_first_date=None, default_last_date=None):
         """Upload a timetable file (.csv, .txt, .md, .png, .jpg, .jpeg, .pdf) asynchronously via multipart/form-data."""
         import os
         import threading
@@ -481,7 +602,12 @@ class APIClient:
                 mime_type = mime_map.get(ext, "application/octet-stream")
 
                 files = {"file": (filename, file_bytes, mime_type)}
-                resp = requests.post(url, headers=headers, files=files, timeout=(10, 30))
+                form_data = {}
+                if default_first_date:
+                    form_data["default_first_date"] = str(default_first_date)
+                if default_last_date:
+                    form_data["default_last_date"] = str(default_last_date)
+                resp = requests.post(url, headers=headers, files=files, data=form_data or None, timeout=(10, 30))
                 try:
                     data = resp.json()
                 except Exception:
@@ -518,10 +644,17 @@ class APIClient:
 
         threading.Thread(target=_worker, daemon=True).start()
 
-    def parse_preview(self, text_data=None, file_path=None, on_success=None, on_failure=None, on_error=None):
+    def parse_preview(self, text_data=None, file_path=None, on_success=None, on_failure=None, on_error=None, default_first_date=None, default_last_date=None):
         """Preview parsed timetable rows. Accepts either file_path or raw text_data."""
         if file_path:
-            return self.upload_timetable_file(file_path, on_success, on_failure, on_error)
+            return self.upload_timetable_file(
+                file_path,
+                on_success,
+                on_failure,
+                on_error,
+                default_first_date=default_first_date,
+                default_last_date=default_last_date,
+            )
 
         import threading
         import requests
@@ -536,10 +669,15 @@ class APIClient:
                 if self.access_token:
                     headers["Authorization"] = f"Bearer {self.access_token}"
 
+                form_data = {"raw_content": raw_content}
+                if default_first_date:
+                    form_data["default_first_date"] = str(default_first_date)
+                if default_last_date:
+                    form_data["default_last_date"] = str(default_last_date)
                 resp = requests.post(
                     url,
                     headers=headers,
-                    data={"raw_content": raw_content},
+                    data=form_data,
                     timeout=30,
                 )
                 try:
@@ -602,13 +740,15 @@ class APIClient:
             on_error=on_error,
         )
 
-    def commit_import(self, import_batch_id, resolved_rows, on_success=None, on_failure=None, on_error=None, replace_previous_imports=False):
+    def commit_import(self, import_batch_id, resolved_rows, on_success=None, on_failure=None, on_error=None, replace_previous_imports=False, allow_conflicts=False):
         """Commit resolved timetable rows into MySQL."""
         payload = {
             "import_batch_id": import_batch_id,
             "resolved_rows": resolved_rows,
             "replace_previous_imports": replace_previous_imports,
         }
+        if allow_conflicts:
+            payload["allow_conflicts"] = True
         self._request(
             "/api/v1/ingestion/commit",
             method="POST",
@@ -655,10 +795,19 @@ class APIClient:
             on_error=on_error,
         )
 
-    def search_events_query(self, query_text, on_success, on_failure=None, on_error=None, top_k=50):
+    def search_events_query(self, query_text, on_success, on_failure=None, on_error=None, top_k=50, kind=None, room=None, start_from=None, end_until=None):
         """Schedule Search: Hybrid SQL + Vector search over user's events."""
         from urllib.parse import urlencode
-        params = urlencode({"q": query_text, "top_k": top_k})
+        query_dict = {"q": query_text or "", "top_k": int(top_k)}
+        if kind:
+            query_dict["kind"] = kind
+        if room:
+            query_dict["room"] = room
+        if start_from:
+            query_dict["start_from"] = start_from
+        if end_until:
+            query_dict["end_until"] = end_until
+        params = urlencode(query_dict)
         self._request(
             f"/api/v1/search/events?{params}",
             method="GET",
@@ -711,7 +860,7 @@ class APIClient:
         self._request("/api/v1/search/free-slots", method="POST", payload=payload,
                   on_success=on_success, on_failure=on_failure, on_error=on_error)
 
-    def create_event(self, title, start_time, end_time, kind="TASK", room=None, is_important=False, on_success=None, on_failure=None, on_error=None):
+    def create_event(self, title, start_time, end_time, kind="TASK", room=None, is_important=False, priority=None, is_hard=None, allow_conflict=False, on_success=None, on_failure=None, on_error=None):
         """Tạo một sự kiện lịch thủ công trên server (POST /api/v1/events)."""
         payload = {
             "title": title,
@@ -721,6 +870,12 @@ class APIClient:
             "room": room,
             "is_important": is_important,
         }
+        if priority is not None:
+            payload["priority"] = int(priority)
+        if is_hard is not None:
+            payload["is_hard"] = bool(is_hard)
+        if allow_conflict:
+            payload["allow_conflict"] = True
         self._request("/api/v1/events", method="POST", payload=payload,
                       on_success=on_success, on_failure=on_failure, on_error=on_error)
 
@@ -796,6 +951,39 @@ class APIClient:
         payload = {"title": title, "duration_minutes": duration_minutes,
                    "slot_start": slot_start, "slot_end": slot_end}
         self._request("/api/v1/proposals/manual", method="POST", payload=payload,
+                      on_success=on_success, on_failure=on_failure, on_error=on_error)
+
+    # =========================================================================
+    # 5. FLEXIBLE TASKS & PRIORITY QUEUE
+    # =========================================================================
+    def list_tasks(self, on_success, on_failure=None, on_error=None):
+        self._request("/api/v1/tasks", method="GET",
+                      on_success=on_success, on_failure=on_failure, on_error=on_error)
+
+    def create_task(self, title, duration_minutes, priority=None, description=None, on_success=None, on_failure=None, on_error=None):
+        payload = {"title": title, "duration_minutes": int(duration_minutes)}
+        if priority is not None:
+            payload["priority"] = int(priority)
+        if description is not None:
+            payload["description"] = description
+        self._request("/api/v1/tasks", method="POST", payload=payload,
+                      on_success=on_success, on_failure=on_failure, on_error=on_error)
+
+    def update_task_priority(self, task_id, priority, on_success=None, on_failure=None, on_error=None):
+        self._request(f"/api/v1/tasks/{task_id}", method="PATCH", payload={"priority": int(priority)},
+                      on_success=on_success, on_failure=on_failure, on_error=on_error)
+
+    def delete_task(self, task_id, on_success=None, on_failure=None, on_error=None):
+        self._request(f"/api/v1/tasks/{task_id}", method="DELETE",
+                      on_success=on_success, on_failure=on_failure, on_error=on_error)
+
+    def schedule_tasks(self, window_start=None, window_end=None, on_success=None, on_failure=None, on_error=None):
+        payload = {}
+        if window_start:
+            payload["window_start"] = window_start
+        if window_end:
+            payload["window_end"] = window_end
+        self._request("/api/v1/tasks/schedule", method="POST", payload=payload,
                       on_success=on_success, on_failure=on_failure, on_error=on_error)
 
 # Khởi tạo instance duy nhất

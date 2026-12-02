@@ -21,9 +21,15 @@ from kivymd.uix.progressindicator import MDCircularProgressIndicator
 from kivymd.uix.selectioncontrol import MDCheckbox
 from kivymd.app import MDApp
 
-from api_client import api
+from api_client import api, format_api_error
 from event_store import store
 from notifier import reminder_scheduler, VN_TZ
+
+PRIORITY_LABELS = {
+    1: "1 - High (Urgent)",
+    2: "2 - Medium",
+    3: "3 - Low",
+}
 
 # ==============================================================================
 # HÀM VÀ WIDGET TIỆN ÍCH DÙNG CHUNG
@@ -453,7 +459,6 @@ class DatePickerModal(ModalView):
 
         today = datetime.now(VN_TZ).date()
         self.min_date = min_date or today
-        max_year = (self.min_date + timedelta(days=max(1, days_ahead))).year
 
         try:
             init_d = date.fromisoformat(str(current_date).strip()) if current_date else self.min_date
@@ -461,6 +466,11 @@ class DatePickerModal(ModalView):
             init_d = self.min_date
         if init_d < self.min_date:
             init_d = self.min_date
+        max_year = max(
+            (today + timedelta(days=max(1, days_ahead))).year,
+            (self.min_date + timedelta(days=max(1, days_ahead))).year,
+            init_d.year,
+        )
         self.sel_y, self.sel_m, self.sel_day = init_d.year, init_d.month, init_d.day
 
         layout = MDBoxLayout(
@@ -581,15 +591,80 @@ class DatePickerModal(ModalView):
         self.dismiss()
 
 
+class PriorityPickerModal(ModalView):
+    """Chọn mức độ ưu tiên: 1 (cao nhất), 2 (trung bình), 3 (thấp), hoặc Tự động khi tạo Task."""
+
+    def __init__(self, current_priority=3, allow_auto=False, on_select=None, **kwargs):
+        super().__init__(**kwargs)
+        self.size_hint = (0.85, None)
+        self.auto_dismiss = True
+        self.on_select = on_select
+
+        choices = []
+        if allow_auto:
+            choices.append(("Auto (AI infer from title)", None))
+        for p in (1, 2, 3):
+            choices.append((PRIORITY_LABELS[p], p))
+
+        self.height = dp(115 + len(choices) * 50)
+        layout = MDBoxLayout(
+            orientation="vertical",
+            padding=dp(16),
+            spacing=dp(8),
+            md_bg_color=[1, 1, 1, 1],
+            radius=[dp(14)],
+        )
+        layout.add_widget(
+            MDLabel(
+                text="Select Priority (1 = Highest)",
+                bold=True,
+                font_style="Title",
+                role="medium",
+                adaptive_height=True,
+                halign="center",
+            )
+        )
+        for label, val in choices:
+            is_curr = val == current_priority
+            btn = MDButton(
+                MDButtonText(
+                    text=label,
+                    text_color=[1, 1, 1, 1] if is_curr else [0.1, 0.1, 0.1, 1],
+                ),
+                style="filled" if is_curr else "outlined",
+                md_bg_color=[0, 51 / 255, 204 / 255, 1] if is_curr else [0.96, 0.96, 0.98, 1],
+                size_hint_x=1,
+                size_hint_y=None,
+                height=dp(42),
+                on_release=lambda _x, v=val: self._pick(v),
+            )
+            layout.add_widget(btn)
+
+        layout.add_widget(
+            MDButton(
+                MDButtonText(text="CANCEL"),
+                style="text",
+                size_hint_x=1,
+                size_hint_y=None,
+                height=dp(36),
+                on_release=self.dismiss,
+            )
+        )
+        self.add_widget(layout)
+
+    def _pick(self, val):
+        if self.on_select:
+            self.on_select(val)
+        self.dismiss()
+
+
 # ==============================================================================
-# 0b. BỘ CHỌN THỜI GIAN BÁO TRƯỚC (15m, 30m, 45m và từ 1h đến 24h)
+# 0b. BỘ CHỌN THỜI GIAN BÁO TRƯỚC (0m, 15m..24h, và mốc nhiều ngày tới 7d)
 # ==============================================================================
 class OffsetPickerModal(ModalView):
     """
-    Popup chọn thời gian báo trước sự kiện khi đến end_time:
-    - Scale (XX:00, XX:15, XX:30, XX:45)
-    - Chọn từ 15 phút, 30 phút, 45 phút, và từ 1 đến 24 giờ.
-    - Dạng lưới 4 cột (GridLayout cols=4) Button thuần siêu nhẹ (<35ms).
+    Popup chọn thời gian báo trước sự kiện khi đến start_time:
+    - Scale 15m (00:00, 00:15..24:00) cùng các mốc nhiều ngày (2d, 3d, 7d) khớp 0..10080 phút của BE.
     """
     def __init__(self, current_offset="00:30", on_select=None, **kwargs):
         super().__init__(**kwargs)
@@ -617,15 +692,20 @@ class OffsetPickerModal(ModalView):
         grid = GridLayout(cols=4, spacing=dp(6), size_hint_y=None)
         grid.bind(minimum_height=grid.setter('height'))
 
-        # Danh sách các mốc: 00:15, 00:30, 00:45 và từ 01:00 đến 24:00 (mỗi 15 phút)
-        slots = [("00:15", 15), ("00:30", 30), ("00:45", 45)]
+        # Danh sách các mốc khớp backend (0..10080 phút)
+        slots = [("00:00 (0m)", 0), ("00:15", 15), ("00:30", 30), ("00:45", 45)]
         for h in range(1, 24):
             for m in (0, 15, 30, 45):
                 slots.append((f"{h:02d}:{m:02d}", h * 60 + m))
-        slots.append(("24:00", 24 * 60))
+        slots.extend([
+            ("24:00 (1d)", 24 * 60),
+            ("48:00 (2d)", 48 * 60),
+            ("72:00 (3d)", 72 * 60),
+            ("168:00 (7d)", 7 * 24 * 60),
+        ])
 
         for time_str, mins in slots:
-            is_curr = (time_str == current_offset)
+            is_curr = (time_str.split(" ")[0] == current_offset)
             btn = Button(
                 text=time_str,
                 font_size=dp(13),
@@ -635,7 +715,7 @@ class OffsetPickerModal(ModalView):
                 color=[1, 1, 1, 1] if is_curr else [0.1, 0.1, 0.1, 1],
                 size_hint_y=None,
                 height=dp(36),
-                on_release=lambda _, ts=time_str, m=mins: self._choose(ts, m)
+                on_release=lambda _, ts=time_str.split(" ")[0], m=mins: self._choose(ts, m)
             )
             grid.add_widget(btn)
 
@@ -663,11 +743,8 @@ class OffsetPickerModal(ModalView):
 
 class EditEventTimeModal(ModalView):
     """
-    Modal sửa giờ sự kiện (dùng chung cho cả trang Lịch và trang Tìm kiếm):
-    - Tối ưu hiệu năng mở tức thì (dưới 35ms).
-    - Tách biệt hai nút riêng lẻ: 'LƯU' và 'HỦY BỎ'.
-    - Bấm 'HỦY BỎ': Đóng popup, không thay đổi bất kỳ dữ liệu nào.
-    - Bấm 'LƯU': Kiểm tra trùng lịch; nếu hợp lệ mới cập nhật vào hệ thống.
+    Modal chỉnh sửa sự kiện đầy đủ (tiêu đề, phòng, ngày, giờ, độ ưu tiên 1/2/3 và ràng buộc cố định is_hard).
+    Hỗ trợ cập nhật từng phần cho sự kiện thường, DEADLINE, và cả CLASS/EXAM (gửi allow_hard_edit khi dời buổi học).
     """
     def __init__(self, event, on_saved=None, offset_minutes=None, **kwargs):
         super().__init__(**kwargs)
@@ -678,23 +755,30 @@ class EditEventTimeModal(ModalView):
             self.offset_minutes = int(raw_offset) if raw_offset is not None else 30
         except (TypeError, ValueError):
             self.offset_minutes = 30
-        self.size_hint = (0.9, None)
+        self.size_hint = (0.92, 0.88)
         self.auto_dismiss = False
 
         self.is_deadline = (event.get("kind") == "DEADLINE")
+        self.selected_priority = int(event.get("priority") or 3)
+        self.selected_priority = max(1, min(3, self.selected_priority))
+        self.orig_is_hard = bool(
+            event["is_hard"] if "is_hard" in event else (event.get("kind") in ("CLASS", "EXAM"))
+        )
 
         try:
             st = datetime.fromisoformat(event["start_time"])
             et = datetime.fromisoformat(event["end_time"])
-            self.date_str = st.strftime("%Y-%m-%d")
-            self.temp_start_time = st.strftime("%H:%M")
-            self.temp_end_time = et.strftime("%H:%M")
+            self.orig_date_str = st.strftime("%Y-%m-%d")
+            self.orig_start_time = st.strftime("%H:%M")
+            self.orig_end_time = et.strftime("%H:%M")
         except Exception:
-            self.date_str = datetime.now().strftime("%Y-%m-%d")
-            self.temp_start_time = "08:00"
-            self.temp_end_time = "09:30"
+            self.orig_date_str = datetime.now().strftime("%Y-%m-%d")
+            self.orig_start_time = "08:00"
+            self.orig_end_time = "09:30"
 
-        self.height = dp(340) if self.is_deadline else dp(405)
+        self.date_str = self.orig_date_str
+        self.temp_start_time = self.orig_start_time
+        self.temp_end_time = self.orig_end_time
 
         layout = MDBoxLayout(
             orientation='vertical',
@@ -704,7 +788,7 @@ class EditEventTimeModal(ModalView):
             radius=[dp(12)]
         )
 
-        title_text = "Edit Deadline" if self.is_deadline else "Edit Event Time"
+        title_text = "Edit Deadline" if self.is_deadline else "Edit Event"
         layout.add_widget(MDLabel(
             text=title_text,
             font_style="Title",
@@ -714,13 +798,32 @@ class EditEventTimeModal(ModalView):
             halign="center"
         ))
 
-        layout.add_widget(MDLabel(
-            text=f"Event: {event.get('title', 'Event')}",
-            font_style="Body",
-            role="medium",
-            theme_text_color="Secondary",
-            adaptive_height=True
-        ))
+        scroll = ScrollView(size_hint=(1, 1))
+        form = MDBoxLayout(orientation='vertical', spacing=dp(10), adaptive_height=True, padding=[0, dp(2)])
+
+        self.tf_title = MDTextField(
+            MDTextFieldHintText(text="Title"),
+            text=str(event.get("title") or ""),
+            mode="outlined",
+        )
+        form.add_widget(self.tf_title)
+
+        room_raw = event.get("room")
+        room_init = str(room_raw).strip() if (room_raw and str(room_raw).strip() and str(room_raw).lower() not in ("none", "null")) else ""
+        self.tf_room = MDTextField(
+            MDTextFieldHintText(text="Room / Location (optional)"),
+            text=room_init,
+            mode="outlined",
+        )
+        form.add_widget(self.tf_room)
+
+        self.tf_date = ClickableTextField(
+            MDTextFieldHintText(text="Date (tap to choose)"),
+            text=self.date_str,
+            mode="outlined",
+            on_click=self.open_date_picker,
+        )
+        form.add_widget(self.tf_date)
 
         if self.is_deadline:
             self.tf_deadline = ClickableTextField(
@@ -729,22 +832,65 @@ class EditEventTimeModal(ModalView):
                 mode="outlined",
                 on_click=self.open_deadline_picker
             )
-            layout.add_widget(self.tf_deadline)
+            form.add_widget(self.tf_deadline)
         else:
+            time_row = MDBoxLayout(orientation='horizontal', spacing=dp(8), size_hint_y=None, height=dp(56))
             self.tf_start = ClickableTextField(
-                MDTextFieldHintText(text="New start time (tap to change)"),
+                MDTextFieldHintText(text="Start time (tap to change)"),
                 text=self.temp_start_time,
                 mode="outlined",
+                size_hint_x=0.5,
                 on_click=self.open_start_picker
             )
             self.tf_end = ClickableTextField(
-                MDTextFieldHintText(text="New end time (tap to change)"),
+                MDTextFieldHintText(text="End time (tap to change)"),
                 text=self.temp_end_time,
                 mode="outlined",
+                size_hint_x=0.5,
                 on_click=self.open_end_picker
             )
-            layout.add_widget(self.tf_start)
-            layout.add_widget(self.tf_end)
+            time_row.add_widget(self.tf_start)
+            time_row.add_widget(self.tf_end)
+            form.add_widget(time_row)
+
+        self.tf_priority = ClickableTextField(
+            MDTextFieldHintText(text="Priority (1 = highest, tap to change)"),
+            text=PRIORITY_LABELS.get(self.selected_priority, "3 - Low"),
+            mode="outlined",
+            on_click=self.open_priority_picker,
+        )
+        form.add_widget(self.tf_priority)
+
+        hard_row = MDBoxLayout(orientation='horizontal', size_hint_y=None, height=dp(38), spacing=dp(8))
+        self.chk_hard = MDCheckbox(
+            active=self.orig_is_hard,
+            size_hint=(None, None),
+            size=(dp(34), dp(34)),
+            pos_hint={'center_y': 0.5},
+            color_active=[0, 51/255, 204/255, 1],
+        )
+        lbl_hard = MDLabel(
+            text="Fixed schedule block (is_hard)",
+            font_style="Body",
+            role="medium",
+            bold=True,
+            pos_hint={'center_y': 0.5},
+        )
+        hard_row.add_widget(self.chk_hard)
+        hard_row.add_widget(lbl_hard)
+        form.add_widget(hard_row)
+
+        if self.orig_is_hard and not self.is_deadline:
+            form.add_widget(MDLabel(
+                text="Fixed CLASS/EXAM: changing date or time updates this session only.",
+                theme_text_color="Hint",
+                font_style="Label",
+                role="medium",
+                adaptive_height=True,
+            ))
+
+        scroll.add_widget(form)
+        layout.add_widget(scroll)
 
         self.conflict_box = MDBoxLayout(
             orientation="horizontal",
@@ -786,6 +932,28 @@ class EditEventTimeModal(ModalView):
         layout.add_widget(btn_box)
 
         self.add_widget(layout)
+
+    def open_date_picker(self):
+        self._set_conflict_text("")
+        DatePickerModal(
+            title="Select Event Date",
+            current_date=self.date_str,
+            min_date=date(2020, 1, 1),
+            days_ahead=730,
+            on_select=lambda d: (setattr(self, "date_str", d), setattr(self.tf_date, "text", d)),
+        ).open()
+
+    def open_priority_picker(self):
+        self._set_conflict_text("")
+        PriorityPickerModal(
+            current_priority=self.selected_priority,
+            allow_auto=False,
+            on_select=self._on_priority_selected,
+        ).open()
+
+    def _on_priority_selected(self, val):
+        self.selected_priority = int(val)
+        self.tf_priority.text = PRIORITY_LABELS.get(self.selected_priority, "3 - Low")
 
     def open_deadline_picker(self):
         Time30mPickerModal(
@@ -829,6 +997,20 @@ class EditEventTimeModal(ModalView):
 
     def confirm_save(self, instance):
         self._set_conflict_text("")
+        clean_title = self.tf_title.text.strip()
+        if not clean_title:
+            self._set_conflict_text("Error: Title cannot be empty!")
+            return
+        clean_room = self.tf_room.text.strip()
+        new_priority = self.selected_priority
+        new_is_hard = bool(self.chk_hard.active)
+
+        time_changed = (
+            self.date_str != self.orig_date_str
+            or self.temp_start_time != self.orig_start_time
+            or (not self.is_deadline and self.temp_end_time != self.orig_end_time)
+        )
+
         if self.is_deadline:
             self.temp_end_time = self.temp_start_time
             new_start_iso = f"{self.date_str}T{self.temp_start_time}:00+07:00"
@@ -841,40 +1023,54 @@ class EditEventTimeModal(ModalView):
             new_start_iso = f"{self.date_str}T{self.temp_start_time}:00+07:00"
             new_end_iso = f"{self.date_str}T{self.temp_end_time}:00+07:00"
 
-            new_start_dt = datetime.fromisoformat(new_start_iso)
-            new_end_dt = datetime.fromisoformat(new_end_iso)
+            if time_changed:
+                new_start_dt = datetime.fromisoformat(new_start_iso)
+                new_end_dt = datetime.fromisoformat(new_end_iso)
 
-            # Kiểm tra trùng lịch (bỏ qua chính sự kiện đang sửa và các deadline)
-            overlaps = check_event_conflict(
-                new_start_dt,
-                new_end_dt,
-                exclude_event_id=self.event.get("id"),
-                exclude_event=self.event
-            )
-            if overlaps:
-                ov = overlaps[0]
-                try:
-                    ov_s = datetime.fromisoformat(ov['start_time']).strftime('%H:%M')
-                    ov_e = datetime.fromisoformat(ov['end_time']).strftime('%H:%M')
-                    self._set_conflict_text(f"Conflict with: '{ov.get('title')}' ({ov_s} - {ov_e})!")
-                except Exception:
-                    self._set_conflict_text(f"Conflict with: '{ov.get('title')}'!")
-                return
+                # Kiểm tra trùng lịch (bỏ qua chính sự kiện đang sửa và các deadline)
+                overlaps = check_event_conflict(
+                    new_start_dt,
+                    new_end_dt,
+                    exclude_event_id=self.event.get("id"),
+                    exclude_event=self.event
+                )
+                if overlaps:
+                    ov = overlaps[0]
+                    try:
+                        ov_s = datetime.fromisoformat(ov['start_time']).strftime('%H:%M')
+                        ov_e = datetime.fromisoformat(ov['end_time']).strftime('%H:%M')
+                        self._set_conflict_text(f"Conflict with: '{ov.get('title')}' ({ov_s} - {ov_e})!")
+                    except Exception:
+                        self._set_conflict_text(f"Conflict with: '{ov.get('title')}'!")
+                    return
 
-        # Cập nhật vào đối tượng sự kiện
+        # Lưu snapshot cũ để rollback nếu backend từ chối
+        old_title = self.event.get("title")
+        old_room = self.event.get("room")
         old_start = self.event.get("start_time")
         old_end = self.event.get("end_time")
+        old_priority = self.event.get("priority", 3)
+        old_is_hard = self.event.get("is_hard", False)
         event_id = self.event.get("id")
         was_armed = (event_id or 0) in getattr(reminder_scheduler, "_armed", {})
+
+        self.event["title"] = clean_title
+        self.event["room"] = clean_room
         self.event["start_time"] = new_start_iso
         self.event["end_time"] = new_end_iso
+        self.event["priority"] = new_priority
+        self.event["is_hard"] = new_is_hard
 
         # Cập nhật ngay vào store.events cục bộ để cả trang Lịch và Tìm kiếm phản ánh tức thì
         matched = False
         for e in store.events:
-            if (event_id and e.get("id") == event_id) or (e is self.event) or (e.get("title") == self.event.get("title") and e.get("start_time") == old_start):
+            if (event_id and e.get("id") == event_id) or (e is self.event) or (e.get("title") == old_title and e.get("start_time") == old_start):
+                e["title"] = clean_title
+                e["room"] = clean_room
                 e["start_time"] = new_start_iso
                 e["end_time"] = new_end_iso
+                e["priority"] = new_priority
+                e["is_hard"] = new_is_hard
                 matched = True
                 break
         if matched:
@@ -902,38 +1098,54 @@ class EditEventTimeModal(ModalView):
                 pass
 
         # Cập nhật lại lịch báo thức cục bộ nếu sự kiện này đang bật thông báo
-        if self.event.get("is_important"):
+        if self.event.get("is_important") and time_changed:
             _rearm_local(new_start_iso, self.temp_start_time)
 
         def _rollback_local():
+            self.event["title"] = old_title
+            self.event["room"] = old_room
             self.event["start_time"] = old_start
             self.event["end_time"] = old_end
+            self.event["priority"] = old_priority
+            self.event["is_hard"] = old_is_hard
             for e in store.events:
                 if (event_id and e.get("id") == event_id) or (e is self.event):
+                    e["title"] = old_title
+                    e["room"] = old_room
                     e["start_time"] = old_start
                     e["end_time"] = old_end
+                    e["priority"] = old_priority
+                    e["is_hard"] = old_is_hard
                     break
             store.set_events(store.events, demo=store.is_demo)
-            if self.event.get("is_important") and was_armed and old_start:
-                try:
-                    old_hm = _parse_vn(old_start).strftime("%H:%M")
-                except Exception:
-                    old_hm = self.temp_start_time
-                _rearm_local(old_start, old_hm)
-            elif not was_armed:
-                reminder_scheduler.cancel(event_id or 0)
+            if time_changed:
+                if self.event.get("is_important") and was_armed and old_start:
+                    try:
+                        old_hm = _parse_vn(old_start).strftime("%H:%M")
+                    except Exception:
+                        old_hm = self.orig_start_time
+                    _rearm_local(old_start, old_hm)
+                elif not was_armed:
+                    reminder_scheduler.cancel(event_id or 0)
 
         if event_id and getattr(api, "access_token", None):
             self._set_conflict_text("Saving changes to server...", is_error=False)
 
             def on_patch_success(req, res):
+                if isinstance(res, dict):
+                    self.event["title"] = res.get("title", clean_title)
+                    self.event["room"] = res.get("room") or ""
+                    self.event["start_time"] = res.get("start_time", new_start_iso)
+                    self.event["end_time"] = res.get("end_time", new_end_iso)
+                    self.event["priority"] = res.get("priority", new_priority)
+                    self.event["is_hard"] = res.get("is_hard", new_is_hard)
                 store.refresh(api)
                 if self.on_saved:
                     self.on_saved(self.event)
                 self.dismiss()
 
             def on_patch_fail(req, res):
-                err_msg = res.get("detail", "Server rejected time update") if isinstance(res, dict) else str(res)
+                err_msg = format_api_error(res, fallback="Server rejected event update")
                 _rollback_local()
                 self._set_conflict_text(f"Server save error: {err_msg}", is_error=True)
 
@@ -941,9 +1153,21 @@ class EditEventTimeModal(ModalView):
                 _rollback_local()
                 self._set_conflict_text(f"Server connection error: {err}", is_error=True)
 
+            payload = {
+                "title": clean_title,
+                "room": clean_room,
+                "priority": new_priority,
+                "is_hard": new_is_hard,
+            }
+            if time_changed:
+                payload["start_time"] = new_start_iso
+                payload["end_time"] = new_end_iso
+                if self.orig_is_hard and not self.is_deadline:
+                    payload["allow_hard_edit"] = True
+
             api.patch_event(
                 event_id,
-                payload={"start_time": new_start_iso, "end_time": new_end_iso},
+                payload=payload,
                 on_success=on_patch_success,
                 on_failure=on_patch_fail,
                 on_error=on_patch_err,
@@ -992,13 +1216,15 @@ class AddEventModal(ModalView):
 
         self.tf_title = MDTextField(MDTextFieldHintText(text="Event title"), mode="outlined")
         self.tf_room = MDTextField(MDTextFieldHintText(text="Room / Location (optional)"), mode="outlined")
-        self.tf_date = MDTextField(
-            MDTextFieldHintText(text="Date (YYYY-MM-DD)"),
+        self.tf_date = ClickableTextField(
+            MDTextFieldHintText(text="Date (tap to select)"),
             text=datetime.now().strftime("%Y-%m-%d"),
-            mode="outlined"
+            mode="outlined",
+            on_click=self.open_date_picker,
         )
 
         self.selected_kind = "TASK"
+        self.selected_priority = 3
 
         # Ô chọn loại sự kiện: Sử dụng ClickableTextField để mở popup KindPickerModal tức thì
         self.tf_kind = ClickableTextField(
@@ -1008,7 +1234,7 @@ class AddEventModal(ModalView):
             on_click=self.open_kind_picker,
         )
 
-        # Bộ chọn giờ 30 phút: từ 00:00 đến 23:30 (XX:00 và XX:30)
+        # Bộ chọn giờ 15 phút: từ 00:00 đến 23:45
         self.tf_start = ClickableTextField(
             MDTextFieldHintText(text="Start time (tap to select)"),
             text="08:00",
@@ -1023,16 +1249,47 @@ class AddEventModal(ModalView):
             on_click=self.open_end_picker,
         )
 
+        self.tf_priority = ClickableTextField(
+            MDTextFieldHintText(text="Priority (1 = highest, tap to select)"),
+            text=PRIORITY_LABELS[3],
+            mode="outlined",
+            on_click=self.open_priority_picker,
+        )
+
+        # Option: Cố định thời gian (is_hard)
+        hard_row = MDBoxLayout(
+            orientation='horizontal',
+            size_hint_y=None,
+            height=dp(36),
+            spacing=dp(8),
+        )
+        self.chk_hard = MDCheckbox(
+            active=False,
+            size_hint=(None, None),
+            size=(dp(34), dp(34)),
+            pos_hint={'center_y': 0.5},
+            color_active=[0, 51/255, 204/255, 1],
+        )
+        lbl_hard = MDLabel(
+            text="Fixed schedule block (is_hard)",
+            font_style="Body",
+            role="medium",
+            bold=True,
+            pos_hint={'center_y': 0.5},
+        )
+        hard_row.add_widget(self.chk_hard)
+        hard_row.add_widget(lbl_hard)
+
         # Option: Đánh dấu Quan trọng (is_important)
         imp_row = MDBoxLayout(
             orientation='horizontal',
             size_hint_y=None,
-            height=dp(40),
+            height=dp(36),
             spacing=dp(8),
         )
         self.chk_important = MDCheckbox(
             size_hint=(None, None),
-            size=(dp(36), dp(36)),
+            size=(dp(34), dp(34)),
             pos_hint={'center_y': 0.5},
             color_active=[0, 51/255, 204/255, 1],
         )
@@ -1052,11 +1309,15 @@ class AddEventModal(ModalView):
         content.add_widget(self.tf_date)
         content.add_widget(self.tf_start)
         content.add_widget(self.tf_end)
+        content.add_widget(self.tf_priority)
+        content.add_widget(hard_row)
         content.add_widget(imp_row)
-        
+
         self.lbl_status = MDLabel(
             text="",
-            theme_text_color="Error",
+            theme_text_color="Custom",
+            text_color=(0.78, 0.08, 0.08, 1),
+            bold=True,
             adaptive_height=True,
             size_hint_y=None,
         )
@@ -1090,6 +1351,26 @@ class AddEventModal(ModalView):
         layout.add_widget(btn_box)
         self.add_widget(layout)
 
+    def open_date_picker(self):
+        DatePickerModal(
+            title="Select Event Date",
+            current_date=self.tf_date.text.strip(),
+            min_date=date(2020, 1, 1),
+            days_ahead=730,
+            on_select=lambda d: setattr(self.tf_date, "text", d),
+        ).open()
+
+    def open_priority_picker(self):
+        PriorityPickerModal(
+            current_priority=self.selected_priority,
+            allow_auto=False,
+            on_select=self._on_priority_selected,
+        ).open()
+
+    def _on_priority_selected(self, val):
+        self.selected_priority = int(val)
+        self.tf_priority.text = PRIORITY_LABELS.get(self.selected_priority, PRIORITY_LABELS[3])
+
     def open_kind_picker(self):
         """Mở popup chọn 1 trong 5 loại sự kiện theo quy chuẩn (Nhiệm vụ, Lớp học, Bài thi, Sự kiện, Hạn chót)."""
         KindPickerModal(
@@ -1098,9 +1379,13 @@ class AddEventModal(ModalView):
         ).open()
 
     def set_kind(self, display_name, kind_val):
-        """Cập nhật loại sự kiện đã chọn; nếu là DEADLINE thì đồng bộ giờ kết thúc bằng giờ bắt đầu."""
+        """Cập nhật loại sự kiện, độ ưu tiên mặc định và is_hard tương ứng."""
         self.selected_kind = kind_val
         self.tf_kind.text = f"{display_name} ({kind_val})"
+        default_prio = 1 if kind_val in ("EXAM", "DEADLINE") else (2 if kind_val == "CLASS" else 3)
+        self.selected_priority = default_prio
+        self.tf_priority.text = PRIORITY_LABELS[default_prio]
+        self.chk_hard.active = kind_val in ("CLASS", "EXAM")
         if kind_val == "DEADLINE":
             self.tf_end.text = self.tf_start.text
             self.tf_end.disabled = True
@@ -1130,6 +1415,8 @@ class AddEventModal(ModalView):
         Time30mPickerModal(
             title="Select End Time",
             current_time=self.tf_end.text,
+            min_time=self.tf_start.text,
+            min_exclusive=True,
             on_select=lambda t: setattr(self.tf_end, 'text', t)
         ).open()
 
@@ -1142,10 +1429,11 @@ class AddEventModal(ModalView):
         start_str = self.tf_start.text.strip()
         end_str = self.tf_end.text.strip()
         is_imp = bool(self.chk_important.active)
+        is_hard_val = bool(self.chk_hard.active)
+        prio_val = self.selected_priority
 
         if not title:
-            self.lbl_status.text = "Error: Event title cannot be empty!"
-            self.lbl_status.theme_text_color = "Error"
+            self._set_error("Event title cannot be empty!")
             return
 
         fmt = "%H:%M"
@@ -1158,16 +1446,14 @@ class AddEventModal(ModalView):
             else:
                 end_t = datetime.strptime(end_str, fmt).time()
         except ValueError:
-            self.lbl_status.text = "Error: Invalid date (YYYY-MM-DD) or time (HH:MM) format!"
-            self.lbl_status.theme_text_color = "Error"
+            self._set_error("Invalid date (YYYY-MM-DD) or time (HH:MM) format!")
             return
 
         start_dt = datetime.combine(datetime.strptime(date_str, "%Y-%m-%d").date(), start_t)
         end_dt = datetime.combine(datetime.strptime(date_str, "%Y-%m-%d").date(), end_t)
         duration = int((end_dt - start_dt).total_seconds() / 60)
         if duration <= 0 and self.selected_kind != "DEADLINE":
-            self.lbl_status.text = "Error: End time must be after start time!"
-            self.lbl_status.theme_text_color = "Error"
+            self._set_error("End time must be after start time!")
             return
 
         # Kiểm tra trùng lịch trước khi lưu
@@ -1177,38 +1463,23 @@ class AddEventModal(ModalView):
             try:
                 ov_s = datetime.fromisoformat(ov['start_time']).strftime('%H:%M')
                 ov_e = datetime.fromisoformat(ov['end_time']).strftime('%H:%M')
-                self.lbl_status.text = f"Error: Conflict with '{ov.get('title')}' ({ov_s} - {ov_e})!"
+                self._set_error(f"Conflict with '{ov.get('title')}' ({ov_s} - {ov_e})!")
             except Exception:
-                self.lbl_status.text = f"Error: Conflict with '{ov.get('title')}'!"
-            self.lbl_status.theme_text_color = "Error"
+                self._set_error(f"Conflict with '{ov.get('title')}'!")
             return
 
         # Chuẩn bị timestamp định dạng ISO 8601 kèm múi giờ +07:00
         start_iso = f"{date_str}T{start_str}:00+07:00"
         end_iso = start_iso if self.selected_kind == "DEADLINE" else f"{date_str}T{end_str}:00+07:00"
 
-        # Cấu trúc dòng sự kiện phục vụ fallback commit_import nếu API chính không khả dụng
-        incoming_row = [{
-            "line_number": 1,
-            "course_code": "",
-            "title": title,
-            "kind": self.selected_kind,
-            "start_time": start_str,
-            "end_time": end_str,
-            "first_date": date_str,
-            "last_date": date_str,
-            "room": room or None,
-            "weekday": None,
-        }]
-
         self.lbl_status.text = "Saving event to schedule..."
-        self.lbl_status.theme_text_color = "Hint"
+        self.lbl_status.theme_text_color = "Custom"
+        self.lbl_status.text_color = (0.3, 0.35, 0.45, 1)
 
-        # Nếu đã đăng nhập và kết nối máy chủ: gửi qua POST /api/v1/events kèm cờ is_important
+        # Nếu đã đăng nhập và kết nối máy chủ: gửi qua POST /api/v1/events kèm priority và is_hard
         if getattr(api, "access_token", None):
             def on_create_fail(req, res):
-                detail = res.get("detail") if isinstance(res, dict) else res
-                self._set_error(detail or "Could not save event on server.")
+                self._set_error(format_api_error(res, fallback="Could not save event on server."))
 
             def on_create_err(req, err):
                 self._set_error(f"Connection error: {err}")
@@ -1220,12 +1491,14 @@ class AddEventModal(ModalView):
                 kind=self.selected_kind,
                 room=room or None,
                 is_important=is_imp,
+                priority=prio_val,
+                is_hard=is_hard_val,
                 on_success=lambda req, res: self._on_committed(res, title, is_imp, date_str, start_str, room=room or ""),
                 on_failure=on_create_fail,
                 on_error=on_create_err,
             )
         else:
-            self._save_local_event(title, room, date_str, start_str, end_str, is_imp, duration)
+            self._save_local_event(title, room, date_str, start_str, end_str, is_imp, duration, prio_val, is_hard_val)
 
     def _on_committed(self, res, title, is_imp, date_str, start_str, room=""):
         # Lấy event_id từ kết quả trả về của API (hỗ trợ cả EventOut và CommitImportResponse)
@@ -1257,17 +1530,20 @@ class AddEventModal(ModalView):
         store.refresh(api)
         self.dismiss()
 
-    def _save_local_event(self, title, room, date_str, start_str, end_str, is_imp, duration):
+    def _save_local_event(self, title, room, date_str, start_str, end_str, is_imp, duration, priority=3, is_hard=None):
         start_iso = f"{date_str}T{start_str}:00+07:00"
         end_iso = start_iso if self.selected_kind == "DEADLINE" else f"{date_str}T{end_str}:00+07:00"
+        resolved_hard = (self.selected_kind in ("CLASS", "EXAM")) if is_hard is None else bool(is_hard)
         new_ev = {
             "id": int(datetime.now().timestamp()),
             "title": title,
             "room": room or "",
             "kind": self.selected_kind,
+            "source": "MANUAL",
             "start_time": start_iso,
             "end_time": end_iso,
-            "is_hard": (self.selected_kind in ("CLASS", "EXAM")),
+            "is_hard": resolved_hard,
+            "priority": int(priority),
             "is_important": is_imp,
         }
         store.events.append(new_ev)
@@ -1283,7 +1559,8 @@ class AddEventModal(ModalView):
 
     def _set_error(self, message):
         self.lbl_status.text = f"Error: {message}"
-        self.lbl_status.theme_text_color = "Error"
+        self.lbl_status.theme_text_color = "Custom"
+        self.lbl_status.text_color = (0.78, 0.08, 0.08, 1)
 
 
 # ==============================================================================
@@ -1544,7 +1821,7 @@ class ImportStep1Modal(ModalView):
                 filechooser.open_file(
                     on_selection=self._on_plyer_file_selected,
                     filters=["*.csv", "*.txt", "*.md", "*.pdf",
-                             "*.png", "*.jpg", "*.jpeg", "*.webp", "*.bmp"],
+                             "*.png", "*.jpg", "*.jpeg", "*.webp", "*.bmp", "*.tif", "*.tiff"],
                 )
             except Exception as exc2:
                 self.lbl_file.text = f"Cannot open file picker: {exc2}"
@@ -2406,13 +2683,10 @@ class ImportStep2Modal(ModalView):
 
     def on_check_failure(self, req, res):
         self._refresh_summary_and_button()
-        err = "Error checking conflicts"
-        if isinstance(res, dict):
-            detail = res.get("detail", err)
-            if isinstance(detail, str):
-                err = detail
+        err = format_api_error(res, fallback="Error checking conflicts")
         self.lbl_status.text = f"Error: {err}"
-        self.lbl_status.theme_text_color = "Error"
+        self.lbl_status.theme_text_color = "Custom"
+        self.lbl_status.text_color = (0.78, 0.08, 0.08, 1)
 
     def on_check_error(self, req, err):
         self._refresh_summary_and_button()
@@ -2486,6 +2760,7 @@ class ImportStep3Modal(ModalView):
             )
             opt_a = conf.get('option_a', {})
             opt_b = conf.get('option_b', {})
+            role_b = "New" if opt_b.get("option_type") == "incoming_row" else "Existing"
             card.add_widget(
                 MDLabel(
                     text=f"A (New): {opt_a.get('title')} ({opt_a.get('start_time')} - {opt_a.get('end_time')})",
@@ -2497,7 +2772,7 @@ class ImportStep3Modal(ModalView):
             )
             card.add_widget(
                 MDLabel(
-                    text=f"B (Existing): {opt_b.get('title')} ({opt_b.get('start_time')} - {opt_b.get('end_time')})",
+                    text=f"B ({role_b}): {opt_b.get('title')} ({opt_b.get('start_time')} - {opt_b.get('end_time')})",
                     theme_text_color="Secondary",
                     adaptive_height=True,
                     size_hint_y=None,
@@ -2547,7 +2822,7 @@ class ImportStep3Modal(ModalView):
 
     def commit_safe(self, instance):
         rows = self.conflict_data.get("non_conflicting_rows", [])
-        self._do_commit(rows)
+        self._do_commit(rows, allow_conflicts=False)
 
     def commit_all(self, instance):
         rows = list(self.conflict_data.get("non_conflicting_rows", []))
@@ -2564,9 +2839,9 @@ class ImportStep3Modal(ModalView):
                     rows.append(row_copy)
                     if line_no is not None:
                         seen_lines.add(line_no)
-        self._do_commit(rows)
+        self._do_commit(rows, allow_conflicts=True)
 
-    def _do_commit(self, rows):
+    def _do_commit(self, rows, allow_conflicts=False):
         if not rows and not self.replace_previous_imports:
             self.lbl_status.text = "No events to save!"
             return
@@ -2578,6 +2853,7 @@ class ImportStep3Modal(ModalView):
             import_batch_id=self.import_batch_id,
             resolved_rows=rows,
             replace_previous_imports=self.replace_previous_imports,
+            allow_conflicts=allow_conflicts,
             on_success=self.on_commit_success,
             on_failure=self.on_commit_failure,
             on_error=self.on_commit_error,
@@ -2588,13 +2864,10 @@ class ImportStep3Modal(ModalView):
         self.dismiss()
 
     def on_commit_failure(self, req, res):
-        err = "Error saving schedule"
-        if isinstance(res, dict):
-            detail = res.get("detail", err)
-            if isinstance(detail, str):
-                err = detail
+        err = format_api_error(res, fallback="Error saving schedule")
         self.lbl_status.text = f"Error: {err}"
-        self.lbl_status.theme_text_color = "Error"
+        self.lbl_status.theme_text_color = "Custom"
+        self.lbl_status.text_color = (0.78, 0.08, 0.08, 1)
 
     def on_commit_error(self, req, err):
         self.lbl_status.text = f"Network error: {err}"
@@ -2620,7 +2893,13 @@ class EventDetailModal(ModalView):
         self.raw_event_ref = event
         self.event = dict(event or {})
         self.event_id = self.event.get("id")
-        self.is_hard = bool(self.event.get("is_hard", False) or self.event.get("kind") in ("CLASS", "EXAM"))
+        self.is_hard = bool(
+            self.event["is_hard"]
+            if "is_hard" in self.event
+            else (self.event.get("kind") in ("CLASS", "EXAM"))
+        )
+        self.priority = int(self.event.get("priority") or 3)
+        self.priority = max(1, min(3, self.priority))
         self.is_important = bool(self.event.get("is_important", False))
         self.on_event_updated = on_event_updated
         self.offset_minutes = 30  # Mặc định kích hoạt trước 30 phút
@@ -2701,7 +2980,23 @@ class EventDetailModal(ModalView):
         )
         info_content.add_widget(self.lbl_time)
 
-        # Trạng thái quan trọng
+        # Trạng thái quan trọng, ưu tiên (1/2/3), và ràng buộc cố định (is_hard)
+        self.lbl_priority = MDLabel(
+            text=f"Priority: {PRIORITY_LABELS.get(self.priority, '3 - Low')}",
+            font_style="Body",
+            role="medium",
+            adaptive_height=True,
+        )
+        info_content.add_widget(self.lbl_priority)
+
+        self.lbl_hard_status = MDLabel(
+            text="Schedule Lock (is_hard): " + ("Fixed (Hard)" if self.is_hard else "Flexible (Soft)"),
+            font_style="Body",
+            role="medium",
+            adaptive_height=True,
+        )
+        info_content.add_widget(self.lbl_hard_status)
+
         self.lbl_imp_status = MDLabel(
             text="Important Event: " + ("ON (!)" if self.is_important else "OFF"),
             theme_text_color="Custom",
@@ -2728,28 +3023,22 @@ class EventDetailModal(ModalView):
         # LIST 3 NÚT CHỨC NĂNG
         btn_box = MDBoxLayout(orientation='vertical', spacing=dp(8), size_hint_y=None, adaptive_height=True)
 
-        # 1. Nút Sửa giờ (với DEADLINE luôn cho phép sửa, với sự kiện khác chỉ bật khi is_hard == False)
+        # 1. Nút Chỉnh sửa (mở rộng: sửa tên, phòng, ngày, giờ, ưu tiên, is_hard cho mọi loại sự kiện)
         is_deadline = (self.event.get("kind") == "DEADLINE")
-        if is_deadline:
-            edit_text = "EDIT DEADLINE"
-            btn_disabled = False
-        else:
-            edit_text = "EDIT TIME" if not self.is_hard else "EDIT TIME (FIXED - LOCKED)"
-            btn_disabled = self.is_hard
+        edit_text = "EDIT DEADLINE" if is_deadline else "EDIT EVENT"
 
         self.btn_edit_time_text = MDButtonText(
             text=edit_text,
-            text_color=[1, 1, 1, 1] if not btn_disabled else [0.5, 0.5, 0.5, 1],
+            text_color=[1, 1, 1, 1],
             font_style="Label", role="small"
         )
         self.btn_edit_time = MDButton(
             self.btn_edit_time_text,
             style="filled",
-            md_bg_color=[0, 51/255, 204/255, 1] if not btn_disabled else [0.88, 0.88, 0.88, 1],
+            md_bg_color=[0, 51/255, 204/255, 1],
             size_hint_x=1,
             size_hint_y=None,
             height=dp(38),
-            disabled=btn_disabled,
             on_release=self.open_edit_time_picker,
         )
         btn_box.add_widget(self.btn_edit_time)
@@ -2833,12 +3122,7 @@ class EventDetailModal(ModalView):
             return f"{self.event.get('start_time')} - {self.event.get('end_time')}"
 
     def open_edit_time_picker(self, instance):
-        """
-        Mở modal sửa giờ (EditEventTimeModal) tối ưu hiệu năng tức thì (<35ms),
-        có 2 nút riêng biệt 'LƯU' và 'HỦY BỎ', tích hợp tự động kiểm tra trùng lịch.
-        """
-        if self.is_hard and self.event.get("kind") != "DEADLINE":
-            return
+        """Mở modal chỉnh sửa đầy đủ tên, phòng, ngày, giờ, độ ưu tiên và is_hard."""
         EditEventTimeModal(
             event=self.event,
             on_saved=self._on_time_saved,
@@ -2846,13 +3130,22 @@ class EventDetailModal(ModalView):
         ).open()
 
     def _on_time_saved(self, updated_event):
-        """Được gọi sau khi người dùng bấm LƯU thành công trong EditEventTimeModal."""
+        """Đồng bộ lại tiêu đề, phòng, giờ, độ ưu tiên và is_hard sau khi EditEventTimeModal lưu thành công."""
         self.event = updated_event
+        self.is_hard = bool(updated_event.get("is_hard", self.is_hard))
+        self.priority = int(updated_event.get("priority", self.priority) or 3)
         if isinstance(self.raw_event_ref, dict):
-            self.raw_event_ref["start_time"] = updated_event.get("start_time")
-            self.raw_event_ref["end_time"] = updated_event.get("end_time")
+            for k in ("title", "room", "start_time", "end_time", "priority", "is_hard"):
+                if k in updated_event:
+                    self.raw_event_ref[k] = updated_event.get(k)
+        self.lbl_title.text = str(updated_event.get("title") or "Event")
+        room = updated_event.get("room")
+        room_display = room.strip() if (room and str(room).strip() and str(room).lower() not in ("none", "null")) else "None"
+        self.lbl_room.text = f"Location / Room: {room_display}"
         self.lbl_time.text = self._format_time_str()
-        self.lbl_status.text = "New time updated to schedule!"
+        self.lbl_priority.text = f"Priority: {PRIORITY_LABELS.get(self.priority, '3 - Low')}"
+        self.lbl_hard_status.text = "Schedule Lock (is_hard): " + ("Fixed (Hard)" if self.is_hard else "Flexible (Soft)")
+        self.lbl_status.text = "Event changes saved to schedule!"
         self.lbl_status.theme_text_color = "Hint"
         if self.on_event_updated:
             self.on_event_updated(updated_event)
@@ -2959,12 +3252,33 @@ class EventDetailModal(ModalView):
             # Gửi API cập nhật tắt quan trọng trên máy chủ (PATCH /api/v1/events/{id} -> is_important: False)
             if self.event_id and getattr(api, "access_token", None):
                 self.lbl_status.text = "Saving changes to server..."
+
+                def _revert_important(err_text):
+                    self.is_important = True
+                    self.event["is_important"] = True
+                    if isinstance(self.raw_event_ref, dict):
+                        self.raw_event_ref["is_important"] = True
+                    for e in store.events:
+                        if e.get("id") == self.event_id:
+                            e["is_important"] = True
+                            break
+                    store.set_events(store.events, demo=store.is_demo)
+                    if self.on_event_updated:
+                        self.on_event_updated(self.event)
+                    self.lbl_imp_status.text = "Important Event: ON (!)"
+                    self.lbl_imp_status.text_color = [0.9, 0.4, 0, 1]
+                    if hasattr(self, "btn_toggle_important_text"):
+                        self.btn_toggle_important_text.text = "IMPORTANT (!)"
+                    self.btn_toggle_important.md_bg_color = [0.9, 0.45, 0, 1]
+                    self._arm_alarm()
+                    self.lbl_status.text = err_text
+
                 api.patch_event(
                     self.event_id,
                     payload={"is_important": False},
                     on_success=lambda req, res: (store.refresh(api), setattr(self.lbl_status, "text", "Important reminder turned off on server.")),
-                    on_failure=lambda req, res: setattr(self.lbl_status, "text", "Error: Could not turn off on server, disabled locally."),
-                    on_error=lambda req, err: setattr(self.lbl_status, "text", "Server connection error, disabled locally."),
+                    on_failure=lambda req, res: _revert_important(f"Error: {format_api_error(res, fallback='Could not update server')}"),
+                    on_error=lambda req, err: _revert_important(f"Connection error: {err}"),
                 )
             else:
                 self.lbl_status.text = "Disabled locally."
@@ -3023,3 +3337,246 @@ class EventDetailModal(ModalView):
                 if not (e.get("title") == self.event.get("title") and e.get("start_time") == self.event.get("start_time"))
             ]
             store.set_events(remaining, demo=store.is_demo)
+
+
+# ==============================================================================
+# 6. MODAL: HÀNG ĐỢI TÁC VỤ & XẾP LỊCH THEO ĐỘ ƯU TIÊN (/api/v1/tasks)
+# ==============================================================================
+class TasksQueueModal(ModalView):
+    """Quản lý tác vụ linh hoạt (priority 1/2/3) và gọi xếp lịch tự động theo thứ tự ưu tiên."""
+
+    def __init__(self, on_scheduled=None, **kwargs):
+        super().__init__(**kwargs)
+        self.on_scheduled = on_scheduled
+        self.size_hint = (0.94, 0.88)
+        self.auto_dismiss = True
+        self.selected_priority = None  # None = Auto
+
+        layout = MDBoxLayout(
+            orientation="vertical",
+            padding=dp(15),
+            spacing=dp(8),
+            md_bg_color=[1, 1, 1, 1],
+            radius=[dp(14)],
+        )
+        layout.add_widget(
+            MDLabel(
+                text="Priority Tasks Queue",
+                font_style="Title",
+                role="medium",
+                bold=True,
+                halign="center",
+                adaptive_height=True,
+            )
+        )
+
+        # Quick add task row
+        self.tf_title = MDTextField(MDTextFieldHintText(text="Task title"), mode="outlined")
+        layout.add_widget(self.tf_title)
+
+        add_opts = MDBoxLayout(orientation="horizontal", spacing=dp(8), size_hint_y=None, height=dp(54))
+        self.tf_duration = MDTextField(
+            MDTextFieldHintText(text="Minutes (15..720)"),
+            text="60",
+            mode="outlined",
+            size_hint_x=0.45,
+        )
+        self.tf_priority = ClickableTextField(
+            MDTextFieldHintText(text="Priority"),
+            text="Auto (AI)",
+            mode="outlined",
+            size_hint_x=0.55,
+            on_click=self.open_add_priority_picker,
+        )
+        add_opts.add_widget(self.tf_duration)
+        add_opts.add_widget(self.tf_priority)
+        layout.add_widget(add_opts)
+
+        btn_add = MDButton(
+            MDButtonText(text="ADD TO QUEUE", text_color=[1, 1, 1, 1]),
+            style="filled",
+            md_bg_color=[0, 51 / 255, 204 / 255, 1],
+            size_hint_x=1,
+            size_hint_y=None,
+            height=dp(38),
+            on_release=self.add_task,
+        )
+        layout.add_widget(btn_add)
+
+        self.scroll = ScrollView(size_hint=(1, 1))
+        self.list_box = MDBoxLayout(orientation="vertical", spacing=dp(6), adaptive_height=True, padding=[0, dp(4)])
+        self.scroll.add_widget(self.list_box)
+        layout.add_widget(self.scroll)
+
+        self.lbl_status = MDLabel(
+            text="",
+            font_style="Label",
+            role="medium",
+            theme_text_color="Custom",
+            text_color=(0.25, 0.30, 0.40, 1),
+            adaptive_height=True,
+        )
+        layout.add_widget(self.lbl_status)
+
+        actions = MDBoxLayout(orientation="horizontal", spacing=dp(8), size_hint_y=None, height=dp(42))
+        btn_sched = MDButton(
+            MDButtonText(text="AUTO-SCHEDULE ALL", text_color=[1, 1, 1, 1]),
+            style="filled",
+            md_bg_color=[0, 153 / 255, 76 / 255, 1],
+            size_hint_x=0.68,
+            on_release=self.schedule_all,
+        )
+        btn_close = MDButton(
+            MDButtonText(text="CLOSE"),
+            style="outlined",
+            size_hint_x=0.32,
+            on_release=self.dismiss,
+        )
+        actions.add_widget(btn_sched)
+        actions.add_widget(btn_close)
+        layout.add_widget(actions)
+        self.add_widget(layout)
+
+        Clock.schedule_once(lambda _dt: self.load_tasks(), 0)
+
+    def _set_status(self, msg, is_error=False):
+        self.lbl_status.text = msg
+        self.lbl_status.text_color = (0.78, 0.08, 0.08, 1) if is_error else (0.1, 0.45, 0.2, 1)
+
+    def open_add_priority_picker(self):
+        PriorityPickerModal(
+            current_priority=self.selected_priority,
+            allow_auto=True,
+            on_select=self._on_add_priority_chosen,
+        ).open()
+
+    def _on_add_priority_chosen(self, val):
+        self.selected_priority = val
+        self.tf_priority.text = "Auto (AI)" if val is None else PRIORITY_LABELS.get(val, f"P{val}")
+
+    def load_tasks(self):
+        if not getattr(api, "access_token", None):
+            self._set_status("Please log in to manage server task queue.", is_error=True)
+            return
+        self.lbl_status.text = "Loading tasks..."
+        api.list_tasks(
+            on_success=lambda _req, res: self._render_tasks(res if isinstance(res, list) else []),
+            on_failure=lambda _req, res: self._set_status(format_api_error(res, "Failed to load tasks."), is_error=True),
+            on_error=lambda _req, err: self._set_status(f"Connection error: {err}", is_error=True),
+        )
+
+    def _render_tasks(self, tasks):
+        self.list_box.clear_widgets()
+        if not tasks:
+            self.list_box.add_widget(
+                MDLabel(text="No active tasks in queue.", theme_text_color="Hint", adaptive_height=True)
+            )
+            self.lbl_status.text = ""
+            return
+        self.lbl_status.text = f"{len(tasks)} task(s) sorted by priority (P1 -> P3)."
+        for t in tasks:
+            tid = t.get("id")
+            prio = int(t.get("priority") or 3)
+            dur = t.get("duration_minutes", 60)
+            tstatus = t.get("status", "PENDING")
+            row = MDBoxLayout(
+                orientation="horizontal",
+                spacing=dp(6),
+                padding=[dp(8), dp(6)],
+                md_bg_color=[0.95, 0.96, 0.98, 1],
+                radius=[dp(8)],
+                size_hint_y=None,
+                height=dp(48),
+            )
+            btn_p = MDButton(
+                MDButtonText(text=f"P{prio}", text_color=[1, 1, 1, 1]),
+                style="filled",
+                md_bg_color=[0.8, 0.15, 0.15, 1] if prio == 1 else ([0.9, 0.55, 0, 1] if prio == 2 else [0.35, 0.45, 0.65, 1]),
+                size_hint=(None, None),
+                size=(dp(48), dp(34)),
+                pos_hint={"center_y": 0.5},
+                on_release=lambda _x, task_id=tid, cur_p=prio: self._pick_row_priority(task_id, cur_p),
+            )
+            lbl = MDLabel(
+                text=f"{t.get('title', 'Task')} ({dur}m) [{tstatus}]",
+                font_style="Body",
+                role="small",
+                adaptive_height=True,
+                pos_hint={"center_y": 0.5},
+            )
+            btn_del = MDIconButton(
+                icon="delete-outline",
+                theme_icon_color="Custom",
+                icon_color=(0.78, 0.08, 0.08, 1),
+                pos_hint={"center_y": 0.5},
+                on_release=lambda _x, task_id=tid: self._delete_task(task_id),
+            )
+            row.add_widget(btn_p)
+            row.add_widget(lbl)
+            row.add_widget(btn_del)
+            self.list_box.add_widget(row)
+
+    def _pick_row_priority(self, task_id, cur_p):
+        def _update(new_p):
+            api.update_task_priority(
+                task_id,
+                new_p,
+                on_success=lambda *_: self.load_tasks(),
+                on_failure=lambda _r, res: self._set_status(format_api_error(res), is_error=True),
+                on_error=lambda _r, err: self._set_status(f"Error: {err}", is_error=True),
+            )
+
+        PriorityPickerModal(current_priority=cur_p, allow_auto=False, on_select=_update).open()
+
+    def _delete_task(self, task_id):
+        api.delete_task(
+            task_id,
+            on_success=lambda *_: self.load_tasks(),
+            on_failure=lambda _r, res: self._set_status(format_api_error(res), is_error=True),
+            on_error=lambda _r, err: self._set_status(f"Error: {err}", is_error=True),
+        )
+
+    def add_task(self, *_args):
+        title = self.tf_title.text.strip()
+        if not title:
+            self._set_status("Task title cannot be empty.", is_error=True)
+            return
+        try:
+            dur = int(self.tf_duration.text.strip() or "60")
+        except ValueError:
+            self._set_status("Duration must be an integer (15..720).", is_error=True)
+            return
+        if not (15 <= dur <= 720):
+            self._set_status("Duration must be between 15 and 720 minutes.", is_error=True)
+            return
+        api.create_task(
+            title=title,
+            duration_minutes=dur,
+            priority=self.selected_priority,
+            on_success=lambda *_: (setattr(self.tf_title, "text", ""), self.load_tasks()),
+            on_failure=lambda _r, res: self._set_status(format_api_error(res), is_error=True),
+            on_error=lambda _r, err: self._set_status(f"Error: {err}", is_error=True),
+        )
+
+    def schedule_all(self, *_args):
+        if not getattr(api, "access_token", None):
+            self._set_status("Please log in first.", is_error=True)
+            return
+        self.lbl_status.text = "Scheduling pending tasks by priority..."
+        api.schedule_tasks(
+            on_success=self._on_schedule_ok,
+            on_failure=lambda _r, res: self._set_status(format_api_error(res), is_error=True),
+            on_error=lambda _r, err: self._set_status(f"Connection error: {err}", is_error=True),
+        )
+
+    def _on_schedule_ok(self, _req, res):
+        proposals = res.get("proposals", []) if isinstance(res, dict) else []
+        unsched = res.get("unscheduled", []) if isinstance(res, dict) else []
+        msg = f"Generated {len(proposals)} proposal(s)."
+        if unsched:
+            msg += f" {len(unsched)} could not fit."
+        self._set_status(msg, is_error=False)
+        self.load_tasks()
+        if proposals and self.on_scheduled:
+            self.on_scheduled(proposals)
+            self.dismiss()
