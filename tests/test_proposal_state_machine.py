@@ -422,8 +422,8 @@ def test_PSM26_abandon_scoped_to_owner(client, alice, bob, monkeypatch, db):
 # ---- PSM-27: Manual event creates pre-confirmed proposal -----------------
 def test_PSM27_manual_event_has_confirmed_proposal(client, alice, db):
     """Contract: POST /proposals/manual creates Proposal with status=CONFIRMED."""
-    start = datetime(2026, 11, 20, 14, 0, tzinfo=VN_TZ)
-    end = datetime(2026, 11, 20, 16, 0, tzinfo=VN_TZ)
+    start = (datetime.now(VN_TZ) + timedelta(days=7)).replace(hour=14, minute=0, second=0, microsecond=0)
+    end = start + timedelta(hours=2)
     res = client.post(
         "/api/v1/proposals/manual",
         headers=alice.h,

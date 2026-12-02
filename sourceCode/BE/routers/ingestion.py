@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
@@ -54,6 +54,8 @@ router = APIRouter(prefix="/api/v1/ingestion", tags=["ingestion"])
 _HTTP_422_UNPROCESSABLE = getattr(status, "HTTP_422_UNPROCESSABLE_CONTENT", 422)
 MAX_PREVIEW_FILE_BYTES = 10 * 1024 * 1024
 MAX_PREVIEW_TEXT_BYTES = 2 * 1024 * 1024
+MIN_IMPORT_YEAR, MAX_IMPORT_YEAR = 2000, 2100
+MAX_IMPORT_SPAN_DAYS = 731  # two years; a longer weekly series is a typo, not a timetable
 
 
 # ============================================================================
@@ -185,6 +187,16 @@ class CsvRowPayload(BaseModel):
     last_date: date
     weekday: Weekday | None = None
     room: str | None = None
+
+    @model_validator(mode="after")
+    def validate_date_range(self) -> "CsvRowPayload":
+        """reject dates that would overflow or expand into an unusable number of events."""
+        for value in (self.first_date, self.last_date):
+            if not MIN_IMPORT_YEAR <= value.year <= MAX_IMPORT_YEAR:
+                raise ValueError(f"dates must be between {MIN_IMPORT_YEAR} and {MAX_IMPORT_YEAR}")
+        if (self.last_date - self.first_date).days > MAX_IMPORT_SPAN_DAYS:
+            raise ValueError(f"first_date to last_date must not exceed {MAX_IMPORT_SPAN_DAYS} days")
+        return self
 
     def to_domain(self) -> ParsedCsvRow:
         """

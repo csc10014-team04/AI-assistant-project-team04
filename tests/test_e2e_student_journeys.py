@@ -284,8 +284,8 @@ def test_E2E10_preference_update_persists(client, alice):
 # ---------------------------------------------------------------------------
 def test_E2E11_manual_event_via_fallback_picker(client, alice):
     """Contract: POST /proposals/manual creates CONFIRMED proposal + MANUAL event."""
-    start = datetime(2026, 11, 20, 14, 0, tzinfo=VN_TZ)
-    end = datetime(2026, 11, 20, 16, 0, tzinfo=VN_TZ)
+    start = (datetime.now(VN_TZ) + timedelta(days=7)).replace(hour=14, minute=0, second=0, microsecond=0)
+    end = start + timedelta(hours=2)
     res = client.post(
         "/api/v1/proposals/manual",
         headers=alice.h,

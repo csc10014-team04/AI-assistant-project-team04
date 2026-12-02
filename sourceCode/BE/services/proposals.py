@@ -33,6 +33,7 @@ DEFAULT_WINDOW_DAYS = 7  # when the user gave no date, search one week ahead
 STEP = timedelta(minutes=15)
 MIN_BLOCK_MIN = 30  # smallest piece a split task may be cut into
 MAX_PIECES = 6  # a task split into more pieces than this is not a useful schedule
+PAST_TOLERANCE = timedelta(minutes=15)  # a block that started a few minutes ago may still be accepted
 # preferred / avoided part of the day, as [start_hour, end_hour) in Vietnam time
 TIME_OF_DAY = {"morning": (6, 12), "afternoon": (12, 18), "evening": (18, 23)}
 
@@ -254,6 +255,17 @@ def get_proposal(db: Session, owner_id: int, proposal_id: int) -> Proposal:
     return proposal
 
 
+def _require_live_task(proposal: Proposal) -> None:
+    """a proposal of a soft-deleted task can no longer be used to book or reschedule anything."""
+    if proposal.task.deleted_at is not None:
+        raise ProposalError(404, "task was deleted")
+
+
+def _is_past(start: datetime) -> bool:
+    """true when an aware start time lies further back than the tolerance."""
+    return start < datetime.now(VN_TZ) - PAST_TOLERANCE
+
+
 def create_proposal(
     db: Session,
     owner_id: int,
@@ -275,6 +287,7 @@ def create_proposal(
     ensure_aware(now, "now")
     now_vn = now.astimezone(VN_TZ)
     if parent is not None:  # inherit the task context from the proposal being rescheduled
+        _require_live_task(parent)
         parent_title = (parent.task.title or "").strip()
         new_title = re.sub(r"[\x00-\x1f\x7f]+", " ", (nlu.title or "")).strip()[:255]
         title_changed = bool(new_title and new_title.lower() != parent_title.lower())
@@ -458,6 +471,7 @@ def update_proposal(
     proposal = get_proposal(db, owner_id, proposal_id)
     if proposal.status != ProposalStatus.PROPOSED:
         raise ProposalError(409, f"proposal is already {proposal.status.value}")
+    _require_live_task(proposal)
     if title is None and duration_minutes is None and start_time is None and end_time is None:
         return proposal
 
@@ -476,6 +490,8 @@ def update_proposal(
         actual_dur = int((new_end - new_start).total_seconds() // 60)
         if new_end <= new_start or not (15 <= actual_dur <= 720):
             raise ProposalError(422, "invalid proposal time range (must be 15..720 minutes)")
+        if start_time is not None and _is_past(new_start):
+            raise ProposalError(422, "start time must not be in the past")
 
         _validate_slots_against_calendar(db, owner_id, [TimeSlot(new_start, new_end)])
         proposal.start_time = to_db_utc(new_start)
@@ -500,6 +516,7 @@ def request_proposal_slot(
     parent = get_proposal(db, owner_id, proposal_id)
     if parent.status != ProposalStatus.PROPOSED:
         raise ProposalError(409, f"proposal is already {parent.status.value}")
+    _require_live_task(parent)
 
     new_start = _to_vn_aware(start_time)
     new_end = _to_vn_aware(end_time)
@@ -614,6 +631,9 @@ def confirm_proposal(db: Session, owner_id: int, proposal_id: int) -> ConfirmRes
     if claimed.rowcount != 1:
         raise ProposalError(409, f"proposal is already {proposal.status.value}")
     db.refresh(proposal)
+    _require_live_task(proposal)  # raising rolls the claim above back
+    if _is_past(_slots_of(proposal)[0].start):
+        raise ProposalError(409, "the proposed time is already in the past")
     events, reminders = _create_events(
         db, owner_id, proposal.task, _slots_of(proposal), EventSource.AI_CREATED, proposal.id
     )
@@ -664,6 +684,8 @@ def create_manual_event(
     gap_end = slot_end.astimezone(VN_TZ)
     if start.minute % 15 != 0:
         raise ProposalError(422, "slot_start must be on the 15-minute grid")
+    if _is_past(start):
+        raise ProposalError(422, "slot_start must not be in the past")
     end = start + timedelta(minutes=duration_minutes)
     if end > gap_end:
         raise ProposalError(422, "the chosen slot is shorter than the task duration")
@@ -723,7 +745,16 @@ def schedule_pending_tasks(
             select(Proposal.task_id).where(Proposal.owner_id == owner_id, Proposal.status == ProposalStatus.PROPOSED)
         )
     }
-    queue = sort_queue([t for t in pending if t.id not in waiting])
+    latest: dict[int, ProposalStatus] = {
+        task_id: status
+        for task_id, status in db.execute(
+            select(Proposal.task_id, Proposal.status).where(Proposal.owner_id == owner_id).order_by(Proposal.id)
+        )
+    }
+    # the user said no (REJECTED), or a reschedule moved the request to another task (RESCHEDULED is the last word)
+    closed = {task_id for task_id, status in latest.items()
+              if status in (ProposalStatus.REJECTED, ProposalStatus.RESCHEDULED)}
+    queue = sort_queue([t for t in pending if t.id not in waiting and t.id not in closed])
     pref = db.scalar(select(UserPreference).where(UserPreference.user_id == owner_id))
     min_break = pref.min_break_minutes if pref else 0
     step = max(1, pref.slot_step_minutes if pref else 15)

@@ -9,14 +9,15 @@ from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
 from database import UTC_TZ, VN_TZ, abandon_pending_proposals, from_db_to_vn, get_db
-from models import PendingClarification, ProposalStatus, User
+from models import PendingClarification, ProposalStatus, TimeSlot, User
 from routers.proposals import ProposalOut, proposal_out
 from services import proposals as proposal_svc
 from services import rag
-from services.nlu import _DATE_HINT_RE, NluResult, understand_prompt
+from services.nlu import _DATE_HINT_RE, NluResult, _has_scheduling_verb, understand_prompt
 from services.search_engine import find_user_free_slots
 from services.security import get_current_user
 from services.temporal import resolve_date_hint
+from services.validator import find_conflicting_events
 
 router = APIRouter(prefix="/api/v1/assistant", tags=["assistant"])
 
@@ -100,6 +101,39 @@ def _slice_fallback_slots(
             )
             cur += dur_td
     return out
+
+
+_MAX_CLASHES_SHOWN = 3
+_MAX_CLASH_DAYS = 14
+
+
+def _describe_clashes(db: Session, owner_id: int, nlu: NluResult, now: datetime) -> str:
+    """name the calendar entries occupying the requested clock range; empty text when none do."""
+    if not nlu.requested_start or not nlu.requested_end:
+        return ""
+    now_vn = now.astimezone(VN_TZ)
+    first = max(nlu.window_start or now_vn.date(), now_vn.date())
+    last = min(nlu.window_end or first + timedelta(days=6), first + timedelta(days=_MAX_CLASH_DAYS - 1))
+    start_clock, end_clock = time.fromisoformat(nlu.requested_start), time.fromisoformat(nlu.requested_end)
+    wanted: list[TimeSlot] = []
+    day = first
+    while day <= last:
+        start = datetime.combine(day, start_clock, tzinfo=VN_TZ)
+        end = datetime.combine(day, end_clock, tzinfo=VN_TZ)
+        if end <= start:
+            end += timedelta(days=1)
+        if end > now_vn:
+            wanted.append(TimeSlot(start, end))
+        day += timedelta(days=1)
+    clashes = sorted(find_conflicting_events(db, owner_id, wanted), key=lambda e: e.start_time)
+    if not clashes:
+        return ""
+    shown = []
+    for event in clashes[:_MAX_CLASHES_SHOWN]:
+        start, end = event.start_time.astimezone(VN_TZ), event.end_time.astimezone(VN_TZ)
+        shown.append(f"'{event.title}' ({start:%d/%m %H:%M}-{end:%H:%M})")
+    more = f" and {len(clashes) - len(shown)} more" if len(clashes) > len(shown) else ""
+    return f" That time overlaps {', '.join(shown)}{more}."
 
 
 class UnderstandResponse(BaseModel):
@@ -297,6 +331,18 @@ def understand(
     else:
         message = None
 
+    # the chat only creates schedules: deleting, or moving an event without the Reschedule button, happens elsewhere
+    existing_event_request = None
+    # a scheduling verb wins: the keyword rules also read the name "Huy" or "chuyển đổi số" as delete / move
+    if not is_cancel and parent is None and not _has_scheduling_verb(prompt_lower):
+        if result.intent == "delete_event":
+            existing_event_request = "delete"
+        elif result.intent == "reschedule" and context is None:
+            existing_event_request = "move"
+    if existing_event_request:
+        result.needs_clarification, result.clarification_question = False, None
+        result.fallback_mode = False
+
     should_save_clarification = bool(
         not is_cancel
         and result.needs_clarification
@@ -379,7 +425,12 @@ def understand(
     if not is_cancel:
         message = None
     available_slots: list[FallbackSlotOut] = []
-    if result.fallback_mode:
+    if existing_event_request:
+        message = (
+            f"I can't {existing_event_request} an existing event from this chat. "
+            "Tap 'Search' to find it, or open it in the Calendar tab, to edit or delete it."
+        )
+    elif result.fallback_mode:
         should_offer_manual_picker = bool(
             result.intent in {"schedule_task", "reschedule"}
             or parent is not None
@@ -412,9 +463,6 @@ def understand(
                     requested_end=result.requested_end,
                     limit=20,
                 )
-        elif result.intent == "delete_event":
-            result.fallback_mode = False
-            message = "To edit or delete an existing event, please open it in the Calendar or Search tab."
         elif result.intent == "unknown":
             result.fallback_mode = False
             message = (
@@ -428,7 +476,10 @@ def understand(
     ):
         created = proposal_svc.create_proposal(db, current_user.id, result, body.prompt, now, parent)
         if created is None:
-            message = "No suitable free slot was found in this time range. Please try another date."
+            message = (
+                "No suitable free slot was found in this time range."
+                f"{_describe_clashes(db, current_user.id, result, now)} Please try another time or date."
+            )
         else:
             if parent is not None:
                 parent.status = ProposalStatus.RESCHEDULED
@@ -445,6 +496,9 @@ def understand(
             "It looks like you want to search your schedule or ask an academic question. "
             "The AI Assistant tab is for scheduling tasks; tap 'Search' to switch to the Search tab."
         )
+        redirect_target = "search_home"
+        redirect_button_label = "Search"
+    elif existing_event_request:
         redirect_target = "search_home"
         redirect_button_label = "Search"
     elif is_reschedule_followup and proposal is None and not result.fallback_mode and message is None:

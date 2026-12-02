@@ -16,7 +16,8 @@ from datetime import date, datetime, timedelta
 
 WINDOW_DAYS_BACK = 31   # how far back a refresh looks
 WINDOW_DAYS_AHEAD = 150  # about one semester ahead
-MAX_EVENTS = 200        # the backend allows at most 200 per request (top_k)
+MAX_EVENTS = 200        # the backend allows at most 200 per request (top_k); fuller ranges are split
+MIN_SPLIT = timedelta(days=1)
 
 
 def normalize(raw: dict) -> dict | None:
@@ -105,27 +106,66 @@ class EventStore:
         start = datetime.combine(start_d, datetime.min.time())
         end = datetime.combine(end_d, datetime.max.time().replace(microsecond=0))
 
-        def ok(_req, result):
-            body = result if isinstance(result, dict) else {}
+        def ok(events):
             self.last_error = None
             self.cached_start = start_d
             self.cached_end = end_d
-            self.set_events(body.get("events", []), demo=False)
+            self.set_events(events, demo=False)
             if on_done:
                 on_done()
 
-        def failed(_req, result):
-            detail = result.get("detail") if isinstance(result, dict) else None
-            self.last_error = f"server refused the request: {detail or 'unknown error'}"
+        def fail(message):
+            self.last_error = message
             if on_done:
                 on_done()
 
-        def error(_req, err):
-            self.last_error = f"cannot reach the server: {err}"
-            if on_done:
-                on_done()
+        self._fetch_range(api, start, end, ok, fail)
 
-        api.list_events(start.isoformat(), end.isoformat(), ok, failed, error, top_k=MAX_EVENTS)
+    @staticmethod
+    def _fetch_range(api, start: datetime, end: datetime, on_complete, on_fail) -> None:
+        """
+        collect every event between start and end. A full page means events were probably cut off, so that range
+        is split in two and asked again. `on_complete(events)` or `on_fail(message)` is called exactly once.
+        """
+        found: dict = {}
+        state = {"pending": 0, "failed": False}
+
+        def request(lo: datetime, hi: datetime) -> None:
+            state["pending"] += 1
+
+            def ok(_req, result):
+                if state["failed"]:
+                    return
+                body = result if isinstance(result, dict) else {}
+                events = body.get("events", [])
+                if len(events) >= MAX_EVENTS and hi - lo > MIN_SPLIT:
+                    mid = (lo + (hi - lo) / 2).replace(microsecond=0)
+                    request(lo, mid)
+                    request(mid, hi)
+                else:
+                    for raw in events:
+                        # an event touching the split point comes back twice
+                        key = raw.get("id") or (raw.get("title"), raw.get("start_time"), raw.get("end_time"))
+                        found[key] = raw
+                state["pending"] -= 1
+                if state["pending"] == 0:
+                    on_complete(list(found.values()))
+
+            def abort(message):
+                if not state["failed"]:
+                    state["failed"] = True
+                    on_fail(message)
+
+            def failed(_req, result):
+                detail = result.get("detail") if isinstance(result, dict) else None
+                abort(f"server refused the request: {detail or 'unknown error'}")
+
+            def error(_req, err):
+                abort(f"cannot reach the server: {err}")
+
+            api.list_events(lo.isoformat(), hi.isoformat(), ok, failed, error, top_k=MAX_EVENTS)
+
+        request(start, end)
 
     def ensure_date_loaded(self, api, target_date: date, on_done=None) -> None:
         """refetch events centered on target_date when navigating outside the currently cached window."""

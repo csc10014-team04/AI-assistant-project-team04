@@ -71,7 +71,7 @@ The screens themselves must be tried by hand.
 ## Known limits
 - The Android build (`buildozer android debug`) and the reminder alarms were **not run on a real phone**; closing the app cancels in-process timers (`notifier.android_alarm` is the AlarmManager route and is untested).
 - Google / GitHub sign-in: needs real client ids on the backend (see below); tested with a fake provider only, and **not tried on a phone**.
-- The calendar loads at most 200 events per refresh (one month back to five months ahead); anything beyond that is not shown.
+- The calendar loads one month back to five months ahead. The backend returns at most 200 events per request, so a fuller range is split into smaller requests.
 
 ## Troubleshooting
 | Symptom | Fix |
