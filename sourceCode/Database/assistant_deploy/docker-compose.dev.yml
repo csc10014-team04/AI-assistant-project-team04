@@ -1,0 +1,6 @@
+# Local development override that sets APP_ENV=development for convenience when running without .env secrets.
+# Usage: docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d
+services:
+  backend:
+    environment:
+      APP_ENV: development

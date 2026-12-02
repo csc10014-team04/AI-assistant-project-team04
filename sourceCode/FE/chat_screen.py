@@ -624,6 +624,7 @@ class ProposalCard(MDBoxLayout):
             on_success=lambda req, res: (
                 setattr(self, "_in_flight", False),
                 self.disable_card("Rejected"),
+                store.refresh_suggestions(api),
             ),
             on_failure=self._handle_action_failure,
             on_error=self._handle_action_error,
@@ -892,6 +893,7 @@ class ProposalCard(MDBoxLayout):
                 def _ok_title(req, res):
                     btn_primary.disabled = False
                     self.refresh_from_proposal(res)
+                    store.refresh_suggestions(api)
                     self.show_status("Title updated.")
                     modal.dismiss()
 
@@ -1342,6 +1344,8 @@ class ChatAssistantScreen(MDScreen):
     def _disable_active_cards(self, status_msg):
         for card in self.active_cards[:]:
             card.disable_card(status_msg)
+        if getattr(api, "access_token", None):
+            store.refresh_suggestions(api)
 
     def append_proposal_card(self, proposal, message=None):
         """render a new proposal card in chat and persist it to the current thread."""
@@ -1353,6 +1357,8 @@ class ChatAssistantScreen(MDScreen):
         self.chat_history.add_widget(new_card)
         self.active_cards.append(new_card)
         self.save_current_session(immediate=True)
+        if getattr(api, "access_token", None):
+            store.refresh_suggestions(api)
         Clock.schedule_once(self.scroll_to_bottom, 0.2)
 
     def on_api_success(self, req, result):

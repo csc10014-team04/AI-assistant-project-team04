@@ -152,3 +152,38 @@ def test_SP11_the_app_names_what_a_row_still_lacks():
     assert check({"title": "GDQP", "first_date": "a", "last_date": "b"}) == ["weekday", "start time", "end time"]
     assert check({"kind": "EXAM", "title": "x", "start_time": "1", "end_time": "2", "first_date": "a",
                   "last_date": "a"}) == []
+
+
+def test_SP12_sidebar_defines_study_program_in_SideBarMenu_not_legacy_dialog():
+    import ast
+
+    from conftest import FE_DIR
+
+    source = (FE_DIR / "side_bar_menu.py").read_text(encoding="utf-8")
+    tree = ast.parse(source)
+    classes = {node.name: node for node in tree.body if isinstance(node, ast.ClassDef)}
+    legacy_init = ast.get_source_segment(source, next(
+        m for m in classes["SchedulePreferencesDialog"].body if isinstance(m, ast.FunctionDef) and m.name == "__init__"
+    )) or ""
+    sidebar_init = ast.get_source_segment(source, next(
+        m for m in classes["SideBarMenu"].body if isinstance(m, ast.FunctionDef) and m.name == "__init__"
+    )) or ""
+
+    assert "self.menu_list" not in legacy_init and "self.toggle_program" not in legacy_init
+    assert "self.study_program" in sidebar_init and "self.lbl_program" in sidebar_init
+
+
+def test_SP13_ensure_schema_compatibility_adds_study_program_idempotently():
+    from sqlalchemy import create_engine, inspect, text
+
+    from database import ensure_schema_compatibility
+
+    eng = create_engine("sqlite://")
+    with eng.begin() as conn:
+        conn.execute(text("CREATE TABLE user_preferences (user_id INTEGER PRIMARY KEY, slot_step_minutes INTEGER NOT NULL DEFAULT 15)"))
+
+    assert ensure_schema_compatibility(eng) == ["user_preferences.study_program"]
+    cols = {col["name"] for col in inspect(eng).get_columns("user_preferences")}
+    assert "study_program" in cols
+    assert ensure_schema_compatibility(eng) == []
+    eng.dispose()

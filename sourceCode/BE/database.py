@@ -5,8 +5,8 @@ from pathlib import Path
 from typing import Optional
 from urllib.parse import quote_plus
 
-from sqlalchemy import Select, create_engine, select, update
-from sqlalchemy.engine import CursorResult
+from sqlalchemy import Select, create_engine, inspect, select, text, update
+from sqlalchemy.engine import CursorResult, Engine
 from sqlalchemy.orm import Session, sessionmaker
 
 from models import Course, Event, Proposal, ProposalStatus, Task
@@ -93,6 +93,31 @@ def get_db() -> Generator[Session, None, None]:
         yield db
     finally:
         db.close()  # always release connection back to pool
+
+
+def ensure_schema_compatibility(bind_engine: Engine | None = None) -> list[str]:
+    """
+    Apply idempotent column additions onto pre-existing schemas created before new model fields existed.
+    Returns names of migrations applied during this call.
+    """
+    target_engine = bind_engine or engine
+    inspector = inspect(target_engine)
+    if "user_preferences" not in inspector.get_table_names():
+        return []
+
+    applied: list[str] = []
+    cols = {col["name"] for col in inspector.get_columns("user_preferences")}
+    if "study_program" not in cols:
+        dialect = target_engine.dialect.name
+        ddl = (
+            "ALTER TABLE user_preferences ADD COLUMN study_program ENUM('CLC', 'DAI_TRA') NOT NULL DEFAULT 'CLC' AFTER slot_step_minutes"
+            if dialect == "mysql"
+            else "ALTER TABLE user_preferences ADD COLUMN study_program VARCHAR(16) NOT NULL DEFAULT 'CLC'"
+        )
+        with target_engine.begin() as conn:
+            conn.execute(text(ddl))
+        applied.append("user_preferences.study_program")
+    return applied
 
 
 # ============================================================================

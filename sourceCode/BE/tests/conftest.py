@@ -18,7 +18,7 @@ BE_ROOT_DIR = Path(__file__).resolve().parent.parent
 if str(BE_ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(BE_ROOT_DIR))
 
-from database import get_db, resolve_database_url  # noqa: E402
+from database import ensure_schema_compatibility, get_db, resolve_database_url  # noqa: E402
 from main import app  # noqa: E402
 from models import Base  # noqa: E402
 
@@ -69,7 +69,8 @@ def mysql_engine() -> Generator[Engine, None, None]:
     try:
         with eng.connect() as conn:
             conn.execute(text("SELECT 1"))  # verify docker mysql container is reachable
-        Base.metadata.create_all(bind=eng, checkfirst=True)  # ensure 11 schema tables exist
+        Base.metadata.create_all(bind=eng, checkfirst=True)  # ensure schema tables exist
+        ensure_schema_compatibility(eng)
     except OperationalError as exc:
         eng.dispose()
         if os.getenv("REQUIRE_MYSQL", "0").strip() == "1":

@@ -44,13 +44,16 @@ def validate_security_config() -> None:
     enc_secret = os.getenv("DATA_ENCRYPTION_KEY", _DEFAULT_ENCRYPTION_KEY)
 
     if is_strict_env:
+        gen_cmd = 'python -c "import secrets; print(secrets.token_urlsafe(48))"'
         if not jwt_secret or jwt_secret == _DEFAULT_JWT_SECRET or len(jwt_secret) < 32:
             raise RuntimeError(
-                "JWT_SECRET_KEY must be set to a non-default secret (>= 32 chars) outside development/test"
+                "JWT_SECRET_KEY must be set to a non-default secret (>= 32 chars) outside development/test. "
+                f"Generate one with: {gen_cmd} (or set APP_ENV=development / use docker-compose.dev.yml locally)."
             )
         if not enc_secret or enc_secret == _DEFAULT_ENCRYPTION_KEY or len(enc_secret) < 32:
             raise RuntimeError(
-                "DATA_ENCRYPTION_KEY must be set to a non-default secret (>= 32 chars) outside development/test"
+                "DATA_ENCRYPTION_KEY must be set to a non-default secret (>= 32 chars) outside development/test. "
+                f"Generate one with: {gen_cmd} (or set APP_ENV=development / use docker-compose.dev.yml locally)."
             )
     elif (jwt_secret == _DEFAULT_JWT_SECRET or len(jwt_secret) < 32) and not _warned_default_jwt:
         _warned_default_jwt = True

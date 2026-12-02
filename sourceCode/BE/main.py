@@ -19,7 +19,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import Table, func, select, text
 from sqlalchemy.orm import Session
 
-from database import UTC_TZ, engine, get_db
+from database import UTC_TZ, engine, ensure_schema_compatibility, get_db
 from models import Base, PendingClarification
 from services.kb_models import KbBase, KbLecturer
 from services.llm_config import describe_runtime_ai_config, load_be_dotenv
@@ -169,6 +169,10 @@ async def lifespan(_: FastAPI):
             Base.metadata.create_all(bind=engine, tables=[tbl], checkfirst=True)
         except Exception:
             pass  # offline / sqlite unit tests initialize tables via conftest.py
+    try:
+        ensure_schema_compatibility(engine)
+    except Exception as exc:
+        logging.getLogger(__name__).warning("Schema compatibility check skipped: %s", exc)
     if not os.getenv("PYTEST_CURRENT_TEST"):
         threading.Thread(
             target=_bootstrap_academic_kb_if_empty,

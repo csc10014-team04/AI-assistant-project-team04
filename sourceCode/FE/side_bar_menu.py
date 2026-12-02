@@ -38,6 +38,7 @@ BLUE_COLOR = [0, 51/255, 204/255, 1]
 LIGHT_GRAY = [0.95, 0.95, 0.95, 1]
 BLACK_COLOR = [0,0,0,1]
 RED_ERROR_COLOR = [0.78, 0.08, 0.08, 1]
+PROGRAM_LABELS = {"CLC": "Program: CLC (High Quality)", "DAI_TRA": "Program: Regular"}
 
 
 def _perform_local_signout(sidebar=None, call_logout_api=True):
@@ -667,18 +668,6 @@ class SchedulePreferencesDialog(ModalView):
         scroll = ScrollView(size_hint=(1, 1))
         content = MDBoxLayout(orientation='vertical', spacing=dp(20), adaptive_height=True)
 
-        # 0. Chương trình học (CLC / đại trà); cũng là nơi tài khoản Google/GitHub chọn chương trình
-        self.study_program = "CLC"
-        self.lbl_program = MDButtonText(text=PROGRAM_LABELS[self.study_program])
-        self.menu_list.add_widget(MDButton(
-            self.lbl_program,
-            style="outlined",
-            size_hint_x=1,
-            size_hint_y=None,
-            height=dp(42),
-            on_release=self.toggle_program,
-        ))
-
         # 1. Giờ đi ngủ & thức dậy (Grid 4 cột 15 phút)
         bedtime_box = MDBoxLayout(orientation='horizontal', size_hint_y=None, height=dp(50), spacing=dp(10))
         self.lbl_start_sleep = MDButtonText(text="Sleep: 23:30")
@@ -833,9 +822,6 @@ class SchedulePreferencesDialog(ModalView):
 # ==============================================================================
 # LỚP SIDEBAR CHÍNH
 # ==============================================================================
-PROGRAM_LABELS = {"CLC": "Program: CLC (High Quality)", "DAI_TRA": "Program: Regular"}
-
-
 class SideBarMenu(ModalView):
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
@@ -960,6 +946,18 @@ class SideBarMenu(ModalView):
             height=dp(30)
         )
         self.menu_list.add_widget(pref_title)
+
+        # 0. Chương trình học (CLC / đại trà); cũng là nơi tài khoản Google/GitHub chọn chương trình
+        self.study_program = "CLC"
+        self.lbl_program = MDButtonText(text=PROGRAM_LABELS[self.study_program])
+        self.menu_list.add_widget(MDButton(
+            self.lbl_program,
+            style="outlined",
+            size_hint_x=1,
+            size_hint_y=None,
+            height=dp(42),
+            on_release=self.toggle_program,
+        ))
 
         # 1. Giờ đi ngủ & thức dậy
         self.menu_list.add_widget(MDLabel(
@@ -1210,7 +1208,7 @@ class SideBarMenu(ModalView):
             "sleep_end": s_end,
             "min_break_minutes": int(self.break_minutes),
             "max_block_minutes": int(self.max_continuous_minutes),
-            "study_program": self.study_program,
+            "study_program": getattr(self, "study_program", "CLC"),
         }
         local_record = dict(payload)
         local_record["sleep_schedule"] = f"{start_txt} - {end_txt}"
@@ -1222,6 +1220,7 @@ class SideBarMenu(ModalView):
 
         def on_ok(req, res):
             if isinstance(res, dict):
+                self.set_program(res.get("study_program"))
                 srv_s = res.get("sleep_start")
                 srv_e = res.get("sleep_end")
                 if srv_s and hasattr(self, "lbl_start_sleep"):

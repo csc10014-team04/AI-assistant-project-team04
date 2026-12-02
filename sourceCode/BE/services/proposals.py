@@ -261,9 +261,10 @@ def _require_live_task(proposal: Proposal) -> None:
         raise ProposalError(404, "task was deleted")
 
 
-def _is_past(start: datetime) -> bool:
+def _is_past(start: datetime, now: datetime | None = None) -> bool:
     """true when an aware start time lies further back than the tolerance."""
-    return start < datetime.now(VN_TZ) - PAST_TOLERANCE
+    ref = _to_vn_aware(now) if now is not None else datetime.now(VN_TZ)
+    return start < ref - PAST_TOLERANCE
 
 
 def list_pending_proposals(db: Session, owner_id: int) -> list[Proposal]:
@@ -482,6 +483,7 @@ def update_proposal(
     duration_minutes: int | None = None,
     start_time: datetime | None = None,
     end_time: datetime | None = None,
+    now: datetime | None = None,
 ) -> Proposal:
     """directly edit a PROPOSED proposal's title, duration, and/or time window with sanitization and conflict check."""
     proposal = get_proposal(db, owner_id, proposal_id)
@@ -506,7 +508,7 @@ def update_proposal(
         actual_dur = int((new_end - new_start).total_seconds() // 60)
         if new_end <= new_start or not (15 <= actual_dur <= 720):
             raise ProposalError(422, "invalid proposal time range (must be 15..720 minutes)")
-        if start_time is not None and _is_past(new_start):
+        if start_time is not None and _is_past(new_start, now=now):
             raise ProposalError(422, "start time must not be in the past")
 
         _validate_slots_against_calendar(db, owner_id, [TimeSlot(new_start, new_end)])
@@ -629,7 +631,7 @@ def _create_events(
     return events, reminders
 
 
-def confirm_proposal(db: Session, owner_id: int, proposal_id: int) -> ConfirmResult:
+def confirm_proposal(db: Session, owner_id: int, proposal_id: int, now: datetime | None = None) -> ConfirmResult:
     """PROPOSED -> CONFIRMED: atomically claim PROPOSED status, re-run conflict check, then create events."""
     claimed = cast(
         CursorResult[Any],
@@ -648,7 +650,7 @@ def confirm_proposal(db: Session, owner_id: int, proposal_id: int) -> ConfirmRes
         raise ProposalError(409, f"proposal is already {proposal.status.value}")
     db.refresh(proposal)
     _require_live_task(proposal)  # raising rolls the claim above back
-    if _is_past(_slots_of(proposal)[0].start):
+    if _is_past(_slots_of(proposal)[0].start, now=now):
         raise ProposalError(409, "the proposed time is already in the past")
     events, reminders = _create_events(
         db, owner_id, proposal.task, _slots_of(proposal), EventSource.AI_CREATED, proposal.id
@@ -681,7 +683,8 @@ def reject_proposal(db: Session, owner_id: int, proposal_id: int) -> Proposal:
 
 
 def create_manual_event(
-    db: Session, owner_id: int, title: str, duration_minutes: int, slot_start: datetime, slot_end: datetime
+    db: Session, owner_id: int, title: str, duration_minutes: int, slot_start: datetime, slot_end: datetime,
+    now: datetime | None = None,
 ) -> ConfirmResult:
     """
     manual fallback picker: the user picked a free gap themselves (no AI involved), so the proposal is created
@@ -700,7 +703,7 @@ def create_manual_event(
     gap_end = slot_end.astimezone(VN_TZ)
     if start.minute % 15 != 0:
         raise ProposalError(422, "slot_start must be on the 15-minute grid")
-    if _is_past(start):
+    if _is_past(start, now=now):
         raise ProposalError(422, "slot_start must not be in the past")
     end = start + timedelta(minutes=duration_minutes)
     if end > gap_end:
