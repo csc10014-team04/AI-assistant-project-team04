@@ -4,6 +4,7 @@ import json
 import os
 import re
 import time
+import unicodedata
 from datetime import date, datetime
 from typing import Literal
 
@@ -636,6 +637,75 @@ def log_ai_error(
     db.flush()
 
 
+_TOD_GUARD_WORDS_FOLDED = ("sang", "trua", "chieu", "toi", "morning", "afternoon", "evening", "night")
+_DEADLINE_CUE_RE = re.compile(
+    r"\b(?:han\s+nop|han\s+chot|deadline|nop\s+truoc|hoan\s+thanh\s+truoc|due|before|by|truoc)\b",
+    re.IGNORECASE,
+)
+_TIME_OF_DAY_GUARD_WORDS: dict[str, tuple[str, ...]] = {
+    "morning": ("sang", "morning", "am"),
+    "afternoon": ("chieu", "afternoon", "trua", "pm"),
+    "evening": ("toi", "evening", "night", "dem", "tonight", "pm"),
+}
+_NEGATION_FOLDED = ("khong", "ko", "dung", "tranh", "not", "avoid", "no")
+_PRIORITY_CUE_WORDS_FOLDED = (
+    "gap", "quan trong", "urgent", "asap", "deadline", "han nop", "han chot",
+    "thi", "exam", "uu tien", "priority", "important", "khan", "high",
+    "binh thuong", "normal", "medium", "thap", "low", "thong tha", "optional", "nhe",
+)
+
+
+def _fold_for_guard(text: str) -> str:
+    """fold Vietnamese diacritics and collapse whitespace for literal-text checks."""
+    folded = text.lower().replace("đ", "d")
+    decomposed = unicodedata.normalize("NFKD", folded)
+    stripped = "".join(ch for ch in decomposed if not unicodedata.combining(ch))
+    return re.sub(r"\s+", " ", stripped).strip()
+
+
+def _count_literal_phrase_in_prompt(phrase: str, prompt: str) -> int:
+    """count whole-word occurrences of a folded phrase inside the folded prompt."""
+    p_fold = _fold_for_guard(phrase)
+    text_fold = _fold_for_guard(prompt)
+    if not p_fold or not text_fold:
+        return 0
+    return len(re.findall(rf"(?<!\w){re.escape(p_fold)}(?!\w)", text_fold))
+
+
+def _literal_phrase_in_prompt(phrase: str, prompt: str) -> bool:
+    """true only when phrase appears in prompt on word boundaries after accent folding."""
+    return _count_literal_phrase_in_prompt(phrase, prompt) > 0
+
+
+def _contains_tod_word(phrase: str) -> bool:
+    """true when phrase contains any Vietnamese or English time-of-day token."""
+    tokens = set(re.findall(r"\w+", _fold_for_guard(phrase)))
+    return any(tod in tokens for tod in _TOD_GUARD_WORDS_FOLDED)
+
+
+def _prompt_supports_tod(bucket: str, prompt: str) -> bool:
+    """true when prompt explicitly contains a matching time-of-day cue or 12h meridiem."""
+    cues = _TIME_OF_DAY_GUARD_WORDS.get(bucket, ())
+    if any(_literal_phrase_in_prompt(tok, prompt) for tok in cues):
+        return True
+    p_fold = _fold_for_guard(prompt)
+    if bucket == "morning":
+        return re.search(r"\d\s*am\b", p_fold) is not None
+    if bucket in {"afternoon", "evening"}:
+        return re.search(r"\d\s*pm\b", p_fold) is not None
+    return False
+
+
+def _title_grounded_in_prompt(title: str, prompt: str) -> bool:
+    """true when at least one significant word of an LLM-extracted title appears in prompt."""
+    title_tokens = re.findall(r"\w+", _fold_for_guard(title))
+    if not title_tokens:
+        return False
+    sig_tokens = [tok for tok in title_tokens if len(tok) >= 2] or title_tokens
+    prompt_tokens = set(re.findall(r"\w+", _fold_for_guard(prompt)))
+    return any(tok in prompt_tokens for tok in sig_tokens)
+
+
 def _finalize(
     result: NluResult,
     rules: NluResult,
@@ -653,6 +723,8 @@ def _finalize(
         result.duration_minutes = None  # model invented a duration
     if result.duration_minutes is None and parent_duration is not None:
         result.duration_minutes = parent_duration
+    if result.title and parent_title is None and result.source == "llm" and not _title_grounded_in_prompt(result.title, prompt):
+        result.title = rules.title  # reject ungrounded activity title invented by the model
     if not result.title and parent_title is not None:
         result.title = parent_title
     # literal text guard: arranging/scheduling words must never be treated as schedule query
@@ -677,18 +749,20 @@ def _finalize(
         )
     ):
         result.intent = "query_schedule"
-    # temporal hallucination guard: only a date phrase that literally occurs in the prompt is accepted
+    # temporal hallucination guard: only a date phrase appearing on word boundaries (after folding) is kept
     hint = rules.date_hint
-    if hint is None and result.date_hint and result.date_hint.lower() in prompt.lower():
-        if not any(tod in result.date_hint.lower() for tod in ("sáng", "sang", "chiều", "chieu", "tối", "toi")):
+    if hint is None and result.date_hint and _literal_phrase_in_prompt(result.date_hint, prompt):
+        if not _contains_tod_word(result.date_hint):
             hint = result.date_hint
     result.date_hint = hint
 
-    # deadline hallucination guard: only a deadline phrase literally present in the prompt is accepted
+    # deadline hallucination guard: require literal phrase, deadline cue word, and no single-date duplication
     dl_hint = rules.deadline_hint
-    if dl_hint is None and result.deadline_hint and result.deadline_hint.lower() in prompt.lower():
-        if not any(tod in result.deadline_hint.lower() for tod in ("sáng", "sang", "chiều", "chieu", "tối", "toi")):
-            dl_hint = result.deadline_hint
+    if dl_hint is None and result.deadline_hint and _literal_phrase_in_prompt(result.deadline_hint, prompt):
+        if not _contains_tod_word(result.deadline_hint) and _DEADLINE_CUE_RE.search(_fold_for_guard(prompt)):
+            same_as_date = hint is not None and _fold_for_guard(result.deadline_hint) == _fold_for_guard(hint)
+            if not same_as_date or _count_literal_phrase_in_prompt(result.deadline_hint, prompt) >= 2:
+                dl_hint = result.deadline_hint
     result.deadline_hint = dl_hint
 
     if result.intent in {"schedule_task", "query_schedule", "reschedule"}:
@@ -717,8 +791,22 @@ def _finalize(
             result.clarification_question
             or "What activity would you like to schedule?"
         )
+    # priority literal guard: strip hallucinated priority when no priority cue exists in prompt
+    if result.priority is not None:
+        if result.priority not in (1, 2, 3):
+            result.priority = rules.priority
+        elif rules.priority is None and not any(_literal_phrase_in_prompt(w, prompt) for w in _PRIORITY_CUE_WORDS_FOLDED):
+            result.priority = None
     if result.priority is None:
         result.priority = rules.priority
+    # time-of-day literal guards: require supporting cue (and negation cue for avoid_time_of_day)
+    if result.preferred_time_of_day is not None and result.preferred_time_of_day != rules.preferred_time_of_day:
+        if not _prompt_supports_tod(result.preferred_time_of_day, prompt):
+            result.preferred_time_of_day = None
+    if result.avoid_time_of_day is not None and result.avoid_time_of_day != rules.avoid_time_of_day:
+        has_negation = any(_literal_phrase_in_prompt(neg, prompt) for neg in _NEGATION_FOLDED)
+        if not (_prompt_supports_tod(result.avoid_time_of_day, prompt) and has_negation):
+            result.avoid_time_of_day = None
     if (
         result.preferred_time_of_day is None
         and rules.preferred_time_of_day is not None
