@@ -287,6 +287,25 @@ class AuthIdentity(Base):
 
     user: Mapped[User] = relationship(back_populates="identities")
 
+class RevokedToken(Base):
+    """one logged-out or rotated JWT; the row can be dropped once the token has expired anyway."""
+
+    __tablename__ = "revoked_tokens"
+
+    jti: Mapped[str] = mapped_column(String(64), primary_key=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, index=True)
+
+
+class UserTokenState(Base):
+    """tokens issued with a lower generation are invalid (password change, account deletion)."""
+
+    __tablename__ = "user_token_state"
+
+    # no foreign key on purpose: the row must outlive a deleted account so its old tokens stay invalid
+    user_id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    generation: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+
+
 class PendingClarification(Base):
     __tablename__ = "pending_clarifications"
 

@@ -228,3 +228,5 @@ sourceCode/FE/auth_session.json
 sourceCode/FE/chat_history_db.json
 tests/auth_session.json
 tests/chat_history_db.json
+sourceCode/FE/.device_key
+sourceCode/FE/*.old.log

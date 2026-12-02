@@ -158,8 +158,8 @@ def exchange(provider: str, body: ExchangeRequest, db: Session = Depends(get_db)
     if resolved_user is None:
         raise HTTPException(status_code=404, detail="user not found")
     return OAuthTokenResponse(
-        access_token=create_access_token(resolved_user.id),
-        refresh_token=create_refresh_token(resolved_user.id),
+        access_token=create_access_token(resolved_user.id, db=db),
+        refresh_token=create_refresh_token(resolved_user.id, db=db),
         user_id=resolved_user.id,
         display_name=resolved_user.display_name,
         is_new_user=is_new,

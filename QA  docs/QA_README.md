@@ -2,7 +2,11 @@
 
 Bộ tài liệu QA: `QA_Guide.md` (hướng dẫn từng bước), `QA_Report.md` (báo cáo), `BE_QA.md` và `FE_QA.md` (tài liệu của nhóm BE và FE), file này (tóm tắt nhanh).
 
-Tài liệu này dành cho người làm QA của dự án (University Life Assistant). Cập nhật lần cuối: 2026-11-19.
+Tài liệu này dành cho người làm QA của dự án (University Life Assistant). Cập nhật lần cuối: 2026-12-02.
+
+> **Số liệu mới nhất (02/12/2026):** `tests/` 985 pass, 0 fail, 25 skip; `sourceCode/BE/tests` 127 pass.
+> Các con số bên dưới và trong báo cáo SLO là của đợt đo 19/11, chưa đo lại độ phủ, lint,
+> độ trễ và độ chính xác model.
 
 ## 1. Chạy tất cả bằng một lệnh
 

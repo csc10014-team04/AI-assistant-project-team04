@@ -47,21 +47,24 @@ GOLDEN: list[tuple[str, str, str | None]] = [
     ("deadline_empty_start_autofilled", ",Nộp báo cáo,,,23:59,,2026-11-30,2026-11-30,DEADLINE", V),
     ("deadline_same_start_end", ",Nộp bài tập,,23:59,23:59,,2026-11-30,2026-11-30,DEADLINE", V),
     ("leap_day_valid", ",Sự kiện năm nhuận,,09:00,10:00,,2028-02-29,2028-02-29,EVENT", V),
+    # ---- read leniently (team decision, 12/2026): slashed dates, unknown or empty kind -> CLASS,
+    # ---- weekday taken from first_date, hour without a leading zero
+    ("bad_first_date_slashes", "CSC10014,A,MON,08:00,10:00,B1,2026/09/07,2026-12-14,CLASS", V),
+    ("unknown_kind", "CSC10014,A,MON,08:00,10:00,B1,2026-09-07,2026-12-14,LECTURE", V),
+    ("empty_kind", "CSC10014,A,MON,08:00,10:00,B1,2026-09-07,2026-12-14,", V),
+    ("class_missing_weekday", "CSC10014,A,,08:00,10:00,B1,2026-09-07,2026-12-14,CLASS", V),
+    ("time_without_leading_zero", "CSC10014,A,MON,8:00,10:00,B1,2026-09-07,2026-12-14,CLASS", V),
     # ---- must be rejected, with a specific code ----
     ("bad_start_hour_25", "CSC10014,A,MON,25:00,10:00,B1,2026-09-07,2026-12-14,CLASS", "INVALID_START_TIME"),
     ("bad_end_minute_60", "CSC10014,A,MON,08:00,10:60,B1,2026-09-07,2026-12-14,CLASS", "INVALID_END_TIME"),
     ("end_before_start", "CSC10014,A,MON,10:00,08:00,B1,2026-09-07,2026-12-14,CLASS", "INVALID_TIME_RANGE"),
-    ("bad_first_date_slashes", "CSC10014,A,MON,08:00,10:00,B1,2026/09/07,2026-12-14,CLASS", "INVALID_FIRST_DATE"),
     ("bad_first_date_feb_30", "CSC10014,A,MON,08:00,10:00,B1,2026-02-30,2026-12-14,CLASS", "INVALID_FIRST_DATE"),
     ("bad_first_date_month_13", "CSC10014,A,MON,08:00,10:00,B1,2026-13-01,2026-12-14,CLASS", "INVALID_FIRST_DATE"),
     ("bad_last_date_text", "CSC10014,A,MON,08:00,10:00,B1,2026-09-07,cuối kỳ,CLASS", "INVALID_LAST_DATE"),
     ("last_date_before_first", "CSC10014,A,MON,08:00,10:00,B1,2026-12-14,2026-09-07,CLASS", "INVALID_DATE_RANGE"),
-    ("unknown_kind", "CSC10014,A,MON,08:00,10:00,B1,2026-09-07,2026-12-14,LECTURE", "INVALID_KIND"),
-    ("empty_kind", "CSC10014,A,MON,08:00,10:00,B1,2026-09-07,2026-12-14,", "EMPTY_KIND"),
     ("too_few_columns", "CSC10014,A,MON,08:00,10:00,B1,2026-09-07,CLASS", "INVALID_COLUMN_COUNT"),
     ("too_many_columns", "CSC10014,A,MON,08:00,10:00,B1,2026-09-07,2026-12-14,CLASS,extra", "INVALID_COLUMN_COUNT"),
     ("empty_title", "CSC10014,,MON,08:00,10:00,B1,2026-09-07,2026-12-14,CLASS", "EMPTY_TITLE"),
-    ("class_missing_weekday", "CSC10014,A,,08:00,10:00,B1,2026-09-07,2026-12-14,CLASS", "MISSING_WEEKDAY"),
     ("class_bad_weekday", "CSC10014,A,XYZ,08:00,10:00,B1,2026-09-07,2026-12-14,CLASS", "INVALID_WEEKDAY"),
     ("class_empty_start", "CSC10014,A,MON,,10:00,B1,2026-09-07,2026-12-14,CLASS", "EMPTY_START_TIME"),
     ("class_empty_end", "CSC10014,A,MON,08:00,,B1,2026-09-07,2026-12-14,CLASS", "EMPTY_END_TIME"),
@@ -76,7 +79,6 @@ GOLDEN: list[tuple[str, str, str | None]] = [
     ("class_zero_duration", "CSC10014,A,MON,08:00,08:00,B1,2026-09-07,2026-12-14,CLASS", "INVALID_TIME_RANGE"),
     ("title_only_spaces", "CSC10014,   ,MON,08:00,10:00,B1,2026-09-07,2026-12-14,CLASS", "EMPTY_TITLE"),
     ("first_date_with_month_name", "CSC10014,A,MON,08:00,10:00,B1,07 Sep 2026,2026-12-14,CLASS", "INVALID_FIRST_DATE"),
-    ("time_without_leading_zero", "CSC10014,A,MON,8:00,10:00,B1,2026-09-07,2026-12-14,CLASS", "INVALID_START_TIME"),
     ("deadline_at_midnight_ok", ",Nộp bài,,,00:00,,2026-11-30,2026-11-30,DEADLINE", V),
     ("exam_with_weekday_ok", "CSC10014,Thi giữa kỳ,MON,08:00,10:00,B1,2027-01-11,2027-01-11,EXAM", V),
     ("exam_end_before_start", "CSC10014,Thi,,10:00,08:00,B1,2027-01-12,2027-01-12,EXAM", "INVALID_TIME_RANGE"),
@@ -295,3 +297,14 @@ class TestImportConflicts:
     def test_empty_input(self):
         out = detect_import_conflicts([], [])
         assert out["conflict_cards"] == [] and out["non_conflicting_rows"] == []
+
+
+@pytest.mark.parametrize("label,field,expected", [
+    ("bad_first_date_slashes", "first_date", "2026-09-07"), ("unknown_kind", "kind", "CLASS"),
+    ("empty_kind", "kind", "CLASS"), ("class_missing_weekday", "weekday", "MON"),
+    ("time_without_leading_zero", "start_time", "08:00:00")])
+def test_lenient_rows_are_interpreted_as_agreed(label, field, expected):
+    line = next(g[1] for g in GOLDEN if g[0] == label)
+    row = parse_timetable_content(f"{HEADER}\n{line}\n", "lenient.csv").valid_rows[0]
+    value = getattr(row, field)
+    assert str(getattr(value, "value", value)) == expected

@@ -103,14 +103,29 @@ def _extract_be_origin(exc: Exception) -> str:
         return f"{Path(last.filename).name}:{last.lineno} in {last.name}"
     return "unknown"
 
+def _academic_seed_dirs(main_file: Path) -> tuple[Path | None, Path | None]:
+    """
+    input: the path of this file. output: (UniInfo data dir, crawler dir).
+    ACADEMIC_KB_DATA_DIR / ACADEMIC_KB_CRAWLER_DIR win (docker mounts them); otherwise the repository layout is
+    used. None when the file does not live in a repository checkout, e.g. /app/main.py in the container.
+    """
+    repo_root = main_file.parents[2] if len(main_file.parents) > 2 else None
+    defaults = (("ACADEMIC_KB_DATA_DIR", ("database", "UniInfo")),
+                ("ACADEMIC_KB_CRAWLER_DIR", ("sourceCode", "Database", "knowledgebase", "crawler")))
+    found: list[Path | None] = []
+    for variable, parts in defaults:
+        override = os.getenv(variable, "").strip()
+        found.append(Path(override) if override else (repo_root.joinpath(*parts) if repo_root else None))
+    return found[0], found[1]
+
+
 def _bootstrap_academic_kb_if_empty() -> None:
     """auto-populate empty kb_* tables and academic vector index from database/UniInfo on first startup."""
     if os.getenv("PYTEST_CURRENT_TEST") or os.getenv("AUTO_SEED_ACADEMIC_KB", "1").strip().lower() in {"0", "false", "no"}:
         return
-    repo_root = Path(__file__).resolve().parents[2]
-    uniinfo_dir = repo_root / "database" / "UniInfo"
-    crawler_dir = repo_root / "sourceCode" / "Database" / "knowledgebase" / "crawler"
-    if not uniinfo_dir.is_dir() or not crawler_dir.is_dir():
+    uniinfo_dir, crawler_dir = _academic_seed_dirs(Path(__file__).resolve())
+    if uniinfo_dir is None or crawler_dir is None or not uniinfo_dir.is_dir() or not crawler_dir.is_dir():
+        print(f"[ACADEMIC KB BOOTSTRAP] skipped: data not found (data={uniinfo_dir}, crawler={crawler_dir})")
         return
 
     import importlib.util

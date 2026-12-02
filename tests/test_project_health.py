@@ -120,7 +120,8 @@ def test_PH08_compose_port_of_each_service_matches_the_port_its_container_listen
     for service, host_port in (("frontend", 80), ("backend", 8080)):
         dockerfile = (DEPLOY_DIR / service / "Dockerfile").read_text(encoding="utf-8")
         listens = int(re.search(r"--port\", \"(\d+)\"", dockerfile).group(1))
-        assert f'"{host_port}:{listens}"' in compose, f"{service}: compose maps to a port the container does not listen on"
+        # the mapping may be prefixed with a bind address, e.g. "${FRONTEND_BIND:-127.0.0.1}:80:80"
+        assert re.search(rf'"(?:[^"\n]*:)?{host_port}:{listens}"', compose), f"{service}: compose maps to a port the container does not listen on"
 
 
 def test_PH09_no_readme_is_empty():

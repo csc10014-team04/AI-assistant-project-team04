@@ -1585,7 +1585,13 @@ def _extract_text_from_image(file_bytes: bytes, extension: str = "") -> str:
         ) from exc
 
     try:
-        return str(_ocr_with_lang_fallback(pytesseract.image_to_string, image))
+        text = _fix_ocr_course_codes(str(_ocr_with_lang_fallback(pytesseract.image_to_string, image)))
+        if not text.strip():  # some tesseract builds return nothing for a ruled table: read it cell by cell
+            with Image.open(io.BytesIO(file_bytes)) as original:
+                table = _extract_image_table_rows(original)
+            if table is not None:
+                text = "\n".join(line for line in (" ".join(c for c in row if c) for row in table[0]) if line)
+        return text
     except pytesseract.TesseractNotFoundError as exc:
         raise ValueError(
             "Tesseract OCR engine is not installed on this server. "
@@ -1660,6 +1666,66 @@ def _coordinate_band_index(coordinate: float, boundaries: list[int]) -> Optional
         if boundaries[band_index] <= coordinate < boundaries[band_index + 1]:
             return band_index
     return None
+
+
+# a grid cell the full-page pass left empty although it visibly contains text is read again on its own
+_CELL_INK_THRESHOLD = 150
+_CELL_MIN_INK_RATIO = 0.01
+MAX_CELL_RETRIES = 60
+_OCR_COURSE_CODE_RE = re.compile(r"\b([A-Z]{2}[A-Za-z])(\d{4,5})\b")
+
+
+def _fix_ocr_course_codes(text: str) -> str:
+    """Input: OCR text. Output: course codes in capitals ('CSc10001' -> 'CSC10001'). Other words are untouched."""
+    return _OCR_COURSE_CODE_RE.sub(lambda m: m.group(1).upper() + m.group(2), text)
+
+
+_OCR_WEEKDAY_RE = re.compile(r"^[1lI|]\s?([2-7])$")  # "T2" read as "12" in a weekday column
+_WEEKDAY_HEADINGS = {"thu", "weekday"}
+
+
+def _repair_ocr_weekdays(rows: list[list[str]]) -> list[list[str]]:
+    """
+    Input: OCR table rows. Output: rows whose weekday column reads 'T2' again. Edge Cases: only cells under a
+    heading that names the weekday are touched, so numbers elsewhere stay numbers.
+    """
+    columns: set[int] = set()
+    for row in rows:
+        headings = {i for i, cell in enumerate(row) if _normalize_header_label(cell) in _WEEKDAY_HEADINGS}
+        if headings:
+            columns = headings
+            continue
+        for index in columns:
+            if index < len(row):
+                row[index] = _OCR_WEEKDAY_RE.sub(r"T\1", row[index])
+    return rows
+
+
+def _reread_empty_cells(image: Any, rows: list[list[str]], horizontal: list[int], vertical: list[int]) -> None:
+    """
+    Input: the prepared image, the table rows and the grid positions. Output: rows updated in place.
+    Edge Cases Handled: really empty cells (too little ink), border pixels, slivers, and a cap on extra OCR calls.
+    """
+    retries = 0
+    for row_index, row in enumerate(rows):
+        for column_index, text in enumerate(row):
+            if text or retries >= MAX_CELL_RETRIES:
+                continue
+            left, right = vertical[column_index] + 8, vertical[column_index + 1] - 8
+            top, bottom = horizontal[row_index] + 8, horizontal[row_index + 1] - 8
+            if right - left < 30 or bottom - top < 20:
+                continue
+            cell = image.crop((left, top, right, bottom)).convert("L")
+            histogram = cell.histogram()
+            ink = sum(histogram[:_CELL_INK_THRESHOLD]) / (cell.width * cell.height)
+            if not _CELL_MIN_INK_RATIO <= ink <= 0.5:
+                continue
+            retries += 1
+            try:
+                found = str(_ocr_with_lang_fallback(pytesseract.image_to_string, cell, config="--psm 7"))
+            except Exception:
+                continue
+            row[column_index] = " ".join(found.split()).strip("|_ ")
 
 
 def _extract_image_table_rows(
@@ -1748,6 +1814,10 @@ def _extract_image_table_rows(
             table_cells.append(_sort_cell_words_by_line(words_in_cell))
         table_rows.append(table_cells)
 
+    _reread_empty_cells(prepared_image, table_rows, horizontal_boundaries, vertical_boundaries)
+    # a grid line caught inside a cell is read as "|"
+    table_rows = [[_fix_ocr_course_codes(cell.strip("| ")) for cell in row] for row in table_rows]
+    table_rows = _repair_ocr_weekdays(table_rows)
     return table_rows, low_confidence_cells
 
 

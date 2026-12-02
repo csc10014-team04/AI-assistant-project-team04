@@ -438,7 +438,12 @@ def understand(
             or result.requested_start is not None
         )
         if should_offer_manual_picker:
-            message = "AI Assistant is currently busy. Switching to manual slot selection."
+            waited_in_line = "QueueWaitTimeout" in (result.fallback_reason or "")
+            message = (
+                "AI Assistant is serving another request. Switching to manual slot selection."
+                if waited_in_line
+                else "AI Assistant is currently busy. Switching to manual slot selection."
+            )
             now_vn = now.astimezone(VN_TZ)
             start_date = result.window_start or now_vn.date()
             end_date = result.window_end or (start_date + timedelta(days=6))

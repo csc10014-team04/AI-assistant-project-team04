@@ -6,3 +6,5 @@ __pycache__/
 .env
 logs/
 tests/
+# personal retrieval indexes of whoever builds the image must never be baked into it
+data/rag/
