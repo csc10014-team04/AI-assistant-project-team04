@@ -99,3 +99,33 @@ When generating or modifying any code in this repository, you MUST strictly obey
 - **Definition of PIC Duty:**
   - Being the PIC of a file or code section means taking full ownership to read and understand the implementation if it already works as intended, or to fix bugs/align logic with the team's technical plan and remain accountable for all changes made in that module.
   - See `sourceCode/BE/BE_team_task_description.md` for the complete Phase 1 + Phase 2 PIC assignment table.
+
+---
+
+## 10. ENGINEERING GUARDRAILS & REGRESSION PREVENTION (MANDATORY FOR ALL AI AGENTS)
+When adding features, bug fixes, or schema/UI changes across `sourceCode/BE/`, `sourceCode/FE/`, and `sourceCode/Database/`, obey all six guardrails below:
+
+1. **Schema & Existing-DB Compatibility (Docker MySQL Volumes):**
+   - Docker MySQL does not re-run `init.sql` or `schema.sql` when an existing data volume already exists.
+   - Any new column added to `models.py` and `schema.sql` MUST also have an idempotent `ALTER TABLE` guard in `sourceCode/BE/database.py::ensure_schema_compatibility()` (invoked by `sourceCode/BE/main.py::lifespan` and `sourceCode/BE/tests/conftest.py`), accompanied by an idempotency regression test (see `tests/test_study_program.py::test_SP13_ensure_schema_compatibility_adds_study_program_idempotently`).
+   - Any new ORM table relies on `Base.metadata.create_all(bind=engine, checkfirst=True)` in `sourceCode/BE/main.py::lifespan` so existing volumes create missing tables automatically at startup.
+
+2. **Frontend Kivy Active vs. Legacy Classes:**
+   - Before editing any file under `sourceCode/FE/`, verify which widget class is instantiated and rendered at runtime.
+   - In `sourceCode/FE/side_bar_menu.py`, **`SideBarMenu` is the active sidebar class**; `SchedulePreferencesDialog` is legacy. Never place active state, widgets, or handlers (such as `self.study_program`, `self.lbl_program`, `self.menu_list`, `self.toggle_program`) inside a legacy class while referencing them from `SideBarMenu`.
+   - Always add AST or smoke tests verifying attributes on the active runtime class (see `tests/test_study_program.py::test_SP12_sidebar_defines_study_program_in_SideBarMenu_not_legacy_dialog`).
+
+3. **Calendar `SUGGESTED` Block Sync:**
+   - In `sourceCode/FE/chat_screen.py`, every action that mutates active proposal state (creating a proposal card, rejecting, confirming, rescheduling, or disabling active cards) MUST call `store.refresh_suggestions(api)` so Calendar `SUGGESTED` blocks stay synchronized immediately.
+
+4. **Architecture Boundaries & `# [pic: ...]` Ownership:**
+   - Do not silently alter agreed architectural boundaries without team alignment (for example, do not inject unagreed RAG or personal context into the bounded NLU prompt in `sourceCode/BE/services/nlu.py`, and do not invent strict business filters without team sign-off).
+   - Always preserve `# [pic: ...]` ownership comments, and run both `pytest sourceCode/BE/tests/ -q` and affected `tests/` suites before opening or merging any PR.
+
+5. **Docker Production Security vs. Local Dev:**
+   - Keep `APP_ENV: ${APP_ENV:-production}` in `sourceCode/Database/assistant_deploy/docker-compose.yml` (`test_RB02`, `test_RB03`).
+   - For local development without generating production secrets, run `docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d`.
+
+6. **Deterministic Time Hooks & Clean Git Commits:**
+   - Preserve the optional `now: datetime | None = None` parameter in `sourceCode/BE/services/proposals.py` (`_is_past`, `update_proposal`, `confirm_proposal`, `create_manual_event`).
+   - On Windows, inspect `git diff --ignore-cr-at-eol` before staging and stage only intentionally modified files by explicit path (never run `git add -A` or `git add .`).
