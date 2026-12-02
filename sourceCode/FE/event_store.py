@@ -26,15 +26,29 @@ def normalize(raw: dict) -> dict | None:
         datetime.fromisoformat(raw["end_time"])
     except (KeyError, TypeError, ValueError):
         return None
+    kind = raw.get("kind") or "EVENT"
+    is_hard = bool(raw["is_hard"]) if "is_hard" in raw else (kind in ("CLASS", "EXAM"))
+    try:
+        priority = int(raw["priority"]) if raw.get("priority") is not None else (
+            1 if kind in ("EXAM", "DEADLINE") else (2 if kind == "CLASS" else 3)
+        )
+    except (TypeError, ValueError):
+        priority = 3
+    priority = max(1, min(3, priority))
     return {
         "id": raw.get("id"),
         "title": raw.get("title") or "(untitled)",
         "room": raw.get("room") or "",
-        "kind": raw.get("kind") or "EVENT",
+        "kind": kind,
+        "source": raw.get("source") or "MANUAL",
         "start_time": raw["start_time"],
         "end_time": raw["end_time"],
-        "is_hard": bool(raw.get("is_hard", False)),
+        "is_hard": is_hard,
+        "priority": priority,
         "is_important": bool(raw.get("is_important", raw.get("important", False))),
+        "course_id": raw.get("course_id"),
+        "task_id": raw.get("task_id"),
+        "proposal_id": raw.get("proposal_id"),
     }
 
 
@@ -43,6 +57,8 @@ class EventStore:
         self.events: list[dict] = []
         self.is_demo = True
         self.last_error: str | None = None
+        self.cached_start: date | None = None
+        self.cached_end: date | None = None
         self._listeners: list = []
 
     # ---- content ----------------------------------------------------------------------------
@@ -56,6 +72,8 @@ class EventStore:
     def use_demo(self) -> None:
         from mock_data import mock_events
 
+        self.cached_start = None
+        self.cached_end = None
         self.set_events(list(mock_events), demo=True)
 
     def by_date(self) -> dict[date, list[dict]]:
@@ -82,12 +100,16 @@ class EventStore:
                 on_done()
             return
         today = today or date.today()
-        start = datetime.combine(today - timedelta(days=WINDOW_DAYS_BACK), datetime.min.time())
-        end = datetime.combine(today + timedelta(days=WINDOW_DAYS_AHEAD), datetime.max.time().replace(microsecond=0))
+        start_d = today - timedelta(days=WINDOW_DAYS_BACK)
+        end_d = today + timedelta(days=WINDOW_DAYS_AHEAD)
+        start = datetime.combine(start_d, datetime.min.time())
+        end = datetime.combine(end_d, datetime.max.time().replace(microsecond=0))
 
         def ok(_req, result):
             body = result if isinstance(result, dict) else {}
             self.last_error = None
+            self.cached_start = start_d
+            self.cached_end = end_d
             self.set_events(body.get("events", []), demo=False)
             if on_done:
                 on_done()
@@ -104,6 +126,15 @@ class EventStore:
                 on_done()
 
         api.list_events(start.isoformat(), end.isoformat(), ok, failed, error, top_k=MAX_EVENTS)
+
+    def ensure_date_loaded(self, api, target_date: date, on_done=None) -> None:
+        """refetch events centered on target_date when navigating outside the currently cached window."""
+        if not getattr(api, "access_token", None):
+            return
+        if self.cached_start is not None and self.cached_end is not None:
+            if self.cached_start <= target_date <= self.cached_end:
+                return
+        self.refresh(api, today=target_date, on_done=on_done)
 
 
 store = EventStore()

@@ -24,12 +24,14 @@ from kivymd.uix.screen import MDScreen
 from kivymd.uix.boxlayout import MDBoxLayout
 from kivymd.uix.label import MDLabel
 from kivymd.uix.button import MDIconButton, MDButton, MDButtonText
+from kivymd.uix.textfield import MDTextField, MDTextFieldHintText
 
 # Import module API Client kết nối với máy chủ
-from api_client import api
+from api_client import api, format_api_error
 from fallback import clip_slot_to_window, is_timeout, parse_request, slice_slots_to_duration
 from notifier import VN_TZ, reminder_scheduler
 from event_store import store
+from event_modals import ClickableTextField, DatePickerModal, Time30mPickerModal
 
 # Import SideBarMenu để tích hợp tính năng menu trượt từ cạnh trái
 from side_bar_menu import SideBarMenu
@@ -244,14 +246,15 @@ class ChatInputField(TextInput):
 # ==============================================================================
 class ManualFallbackModal(ModalView):
     """Bảng chọn giờ Thủ công khi AI Lỗi hoặc không khớp tự động được"""
-    def __init__(self, task_title, duration, available_slots, ai_busy=False, requested_window=None, on_scheduled=None, on_canceled=None, **kwargs):
+    def __init__(self, task_title, duration, available_slots, ai_busy=False, requested_window=None, retry_window=None, on_scheduled=None, on_canceled=None, **kwargs):
         super().__init__(**kwargs)
         self.requested_window = requested_window  # ("11:00", "17:00") when the user named a clock range
+        self.retry_window = retry_window
         self.task_title = task_title
         self.duration = duration
         self.on_scheduled = on_scheduled
         self.on_canceled = on_canceled
-        self.size_hint = (0.9, 0.7)
+        self.size_hint = (0.9, 0.72)
         self.auto_dismiss = False
         self.background_color = [0, 0, 0, 0.6]
         
@@ -268,9 +271,14 @@ class ManualFallbackModal(ModalView):
         )
         self.main_layout.add_widget(self.title_label)
         
-        info_box = MDBoxLayout(orientation='vertical', size_hint_y=None, height=dp(50), spacing=dp(5))
-        info_box.add_widget(MDLabel(text=f"Task name: [b]{escape_markup(str(task_title))}[/b]", markup=True))
-        info_box.add_widget(MDLabel(text=f"Duration: {duration} mins"))
+        info_box = MDBoxLayout(orientation='vertical', size_hint_y=None, height=dp(76), spacing=dp(4))
+        self.tf_task_title = MDTextField(
+            MDTextFieldHintText(text="Task name"),
+            text=str(task_title),
+            mode="outlined",
+        )
+        info_box.add_widget(self.tf_task_title)
+        info_box.add_widget(MDLabel(text=f"Duration: {duration} mins", size_hint_y=None, height=dp(22)))
         self.main_layout.add_widget(info_box)
         
         self.main_layout.add_widget(MDLabel(
@@ -285,9 +293,37 @@ class ManualFallbackModal(ModalView):
         self.scroll.add_widget(self.slots_box)
         self.main_layout.add_widget(self.scroll)
         
+        btn_box = MDBoxLayout(orientation='horizontal', size_hint_y=None, height=dp(45), spacing=dp(10))
+        self.btn_confirm = MDButton(
+            MDButtonText(
+                text="CONFIRM",
+                theme_text_color="Custom", text_color=WHITE_COLOR,
+                font_style="Label", role="small",
+            ),
+            style="filled",
+            theme_bg_color="Custom", md_bg_color=BLUE_COLOR,
+            size_hint_x=0.6,
+            disabled=True,
+            on_release=self.on_confirm
+        )
+        btn_cancel = MDButton(
+            MDButtonText(text="CANCEL", text_color=BLUE_COLOR, font_style="Label", role="small"),
+            style="outlined", md_bg_color=WHITE_COLOR, size_hint_x=0.4,
+            on_release=self.on_cancel_clicked
+        )
+        btn_box.add_widget(self.btn_confirm)
+        btn_box.add_widget(btn_cancel)
+        self.main_layout.add_widget(btn_box)
+        
         self.slot_items = []
-        if available_slots:
-            for i, slot in enumerate(available_slots):
+        self._populate_slots(available_slots)
+        self.add_widget(self.main_layout)
+
+    def _populate_slots(self, slots):
+        self.slots_box.clear_widgets()
+        self.slot_items = []
+        if slots:
+            for i, slot in enumerate(slots):
                 item = SlotSelectionItem(slot_data=slot, group_name="fallback_slots")
                 if i == 0:
                     item.checkbox.active = True
@@ -301,30 +337,42 @@ class ManualFallbackModal(ModalView):
                 adaptive_height=True,
                 size_hint_y=None,
             ))
-            
-        btn_box = MDBoxLayout(orientation='horizontal', size_hint_y=None, height=dp(45), spacing=dp(10))
-        self.btn_confirm = MDButton(
-            MDButtonText(
-                text="CONFIRM",
-                theme_text_color="Custom", text_color=WHITE_COLOR,
-                font_style="Label", role="small",
-            ),
-            style="filled",
-            theme_bg_color="Custom", md_bg_color=BLUE_COLOR,
-            size_hint_x=0.6,
-            disabled=(len(self.slot_items) == 0),
-            on_release=self.on_confirm
+            if self.retry_window:
+                btn_retry = MDButton(
+                    MDButtonText(text="Show slots ignoring sleep/break limits", theme_text_color="Custom", text_color=BLUE_COLOR),
+                    style="outlined",
+                    size_hint_x=1,
+                )
+                btn_retry.bind(on_release=lambda *_: self._retry_ignoring_preferences(btn_retry))
+                self.slots_box.add_widget(btn_retry)
+        if hasattr(self, "btn_confirm"):
+            self.btn_confirm.disabled = (len(self.slot_items) == 0)
+
+    def _retry_ignoring_preferences(self, btn):
+        if not self.retry_window:
+            return
+        btn.disabled = True
+        w_start, w_end = self.retry_window
+        self.retry_window = None
+        dur = max(15, min(int(self.duration or 60), 720))
+
+        def _ok(req, res):
+            raw = res.get("available_slots", []) if isinstance(res, dict) else []
+            sliced = slice_slots_to_duration(raw, int(self.duration or 60), requested_window=self.requested_window)
+            self._populate_slots(sliced)
+
+        def _err(req, err):
+            self._populate_slots([])
+
+        api.get_free_slots(
+            w_start,
+            w_end,
+            dur,
+            on_success=_ok,
+            on_failure=_err,
+            on_error=_err,
+            respect_preferences=False,
         )
-        btn_cancel = MDButton(
-            MDButtonText(text="CANCEL", text_color=BLUE_COLOR, font_style="Label", role="small"),
-            style="outlined", md_bg_color=WHITE_COLOR, size_hint_x=0.4,
-            on_release=self.on_cancel_clicked
-        )
-        btn_box.add_widget(self.btn_confirm)
-        btn_box.add_widget(btn_cancel)
-        self.main_layout.add_widget(btn_box)
-        
-        self.add_widget(self.main_layout)
 
     def on_confirm(self, instance):
         selected_slot = None
@@ -334,6 +382,7 @@ class ManualFallbackModal(ModalView):
                 break
                 
         if selected_slot:
+            final_title = (self.tf_task_title.text or "").strip() or self.task_title
             self.btn_confirm.disabled = True
             # Server places the task within the selected slot trimmed to requested_window and duration
             slot_start, slot_end = clip_slot_to_window(
@@ -350,14 +399,15 @@ class ManualFallbackModal(ModalView):
                 if self.on_scheduled:
                     events = res.get("events") if isinstance(res, dict) else None
                     confirmed_slot = (
-                        events[0]
+                        dict(events[0])
                         if events and isinstance(events[0], dict) and events[0].get("start_time")
                         else {"start_time": slot_start, "end_time": slot_end, "duration_minutes": int(self.duration)}
                     )
+                    confirmed_slot.setdefault("title", final_title)
                     self.on_scheduled(confirmed_slot)
 
             api.create_manual_event(
-                self.task_title, int(self.duration), slot_start, slot_end,
+                final_title, int(self.duration), slot_start, slot_end,
                 on_success=_on_success,
                 on_failure=lambda req, res: self._show_error(res),
                 on_error=lambda req, err: self._show_error({"detail": "Server connection error."}),
@@ -371,8 +421,7 @@ class ManualFallbackModal(ModalView):
     def _show_error(self, res):
         if hasattr(self, "btn_confirm"):
             self.btn_confirm.disabled = (len(self.slot_items) == 0)
-        detail = res.get("detail") if isinstance(res, dict) else None
-        self.title_label.text = f"(!) Unable to save: {detail or 'unknown error'}"
+        self.title_label.text = f"(!) Unable to save: {format_api_error(res, 'unknown error')}"
 
 
 class ProposalCard(MDBoxLayout):
@@ -451,7 +500,36 @@ class ProposalCard(MDBoxLayout):
         self.rationale_lbl.text = f"{reason_label}: {rationale}"
         if getattr(self, "_session_msg", None) is not None:
             self._session_msg["proposal"] = updated_proposal
-            self.chat_screen.save_current_session()
+            self.chat_screen.save_current_session(immediate=True)
+
+    def sync_status_from_server(self):
+        """reconcile local card buttons with actual proposal status on the backend."""
+        if self._permanently_disabled or not getattr(api, "access_token", None):
+            return
+        pid = self.proposal.get("id")
+        if not pid:
+            return
+
+        def _on_ok(req, res):
+            if not isinstance(res, dict) or self._permanently_disabled:
+                return
+            status = str(res.get("status") or "").upper()
+            if status == "PROPOSED":
+                self.refresh_from_proposal(res)
+            elif status == "CONFIRMED":
+                self.disable_card("Confirmed and added to calendar")
+            elif status == "REJECTED":
+                self.disable_card("Rejected")
+            elif status == "RESCHEDULED":
+                self.disable_card("Rescheduled")
+            elif status:
+                self.disable_card(f"Closed ({status})")
+
+        def _on_fail(req, res):
+            if getattr(req, "resp_status", None) == 404 and not self._permanently_disabled:
+                self.disable_card("Proposal no longer exists")
+
+        api.get_proposal(pid, on_success=_on_ok, on_failure=_on_fail)
 
     def _build_buttons_ui(self):
         self.btn_layout = MDBoxLayout(orientation='horizontal', spacing=dp(6), adaptive_height=True)
@@ -584,102 +662,299 @@ class ProposalCard(MDBoxLayout):
         self._open_reschedule_modal()
 
     def _open_reschedule_modal(self):
+        now_vn = datetime.now(VN_TZ)
+        today_vn = now_vn.date()
+        # round current time up to next 15-minute slot for today's lower bound
+        rem = now_vn.minute % 15
+        rounded_now = (now_vn + timedelta(minutes=(15 - rem) if rem else 0)).replace(second=0, microsecond=0)
+        today_min_hhmm = rounded_now.strftime("%H:%M") if rounded_now.date() == today_vn else "23:45"
+
         try:
             st = datetime.fromisoformat(self.proposal["start_time"])
             et = datetime.fromisoformat(self.proposal["end_time"])
-            date_val, start_val, end_val = st.strftime("%Y-%m-%d"), st.strftime("%H:%M"), et.strftime("%H:%M")
+            orig_date = st.strftime("%Y-%m-%d")
+            orig_start = st.strftime("%H:%M")
+            orig_end = et.strftime("%H:%M")
+            orig_dur_mins = max(15, int((et - st).total_seconds() // 60))
         except Exception:
-            date_val, start_val, end_val = "", "", ""
-        title_val = self.proposal.get("task_title", self.proposal.get("title", ""))
+            orig_date = today_vn.isoformat()
+            orig_start = today_min_hhmm if today_min_hhmm < "22:30" else "09:00"
+            orig_end = "23:45"
+            orig_dur_mins = 60
+        orig_title = str(self.proposal.get("task_title", self.proposal.get("title", "")))
 
-        modal = ModalView(size_hint=(0.9, None), height=dp(360), auto_dismiss=True)
-        box = MDBoxLayout(orientation="vertical", padding=dp(16), spacing=dp(8), md_bg_color=WHITE_COLOR)
-        box.add_widget(MDLabel(text="Edit proposal or ask AI", bold=True, font_style="Title", role="medium", adaptive_height=True))
-
-        txt_title = TextInput(text=str(title_val), hint_text="Title", multiline=False, size_hint_y=None, height=dp(36))
-        txt_date = TextInput(text=date_val, hint_text="Date YYYY-MM-DD", multiline=False, size_hint_y=None, height=dp(36))
-        time_row = MDBoxLayout(orientation="horizontal", spacing=dp(8), size_hint_y=None, height=dp(36))
-        txt_start = TextInput(text=start_val, hint_text="Start HH:MM", multiline=False)
-        txt_end = TextInput(text=end_val, hint_text="End HH:MM", multiline=False)
-        time_row.add_widget(txt_start)
-        time_row.add_widget(txt_end)
-
-        err_lbl = MDLabel(text="", theme_text_color="Custom", text_color=(0.75, 0.15, 0.15, 1), adaptive_height=True)
-        box.add_widget(txt_title)
-        box.add_widget(txt_date)
-        box.add_widget(time_row)
-        box.add_widget(err_lbl)
-
-        btn_save = MDButton(
-            MDButtonText(text="Save Changes", theme_text_color="Custom", text_color=WHITE_COLOR, font_style="Label", role="small"),
-            style="filled", theme_bg_color="Custom", md_bg_color=BLUE_COLOR, size_hint_x=1,
+        has_extra_slots = bool(self.proposal.get("extra_slots"))
+        modal = ModalView(size_hint=(0.9, None), height=dp(575 if has_extra_slots else 540), auto_dismiss=False, background_color=[0, 0, 0, 0.55])
+        box = MDBoxLayout(
+            orientation="vertical",
+            padding=dp(16),
+            spacing=dp(8),
+            md_bg_color=[1, 1, 1, 1],
+            radius=[dp(12)],
         )
-        btn_ai = MDButton(
-            MDButtonText(text="Ask AI for another slot", theme_text_color="Custom", text_color=WHITE_COLOR, font_style="Label", role="small"),
-            style="filled", theme_bg_color="Custom", md_bg_color=[0.14, 0.32, 0.58, 1], size_hint_x=1,
+        box.add_widget(MDLabel(
+            text="Edit Proposal",
+            bold=True,
+            font_style="Title",
+            role="medium",
+            halign="center",
+            adaptive_height=True,
+        ))
+        if has_extra_slots:
+            box.add_widget(MDLabel(
+                text="Note: Changing the time replaces split-session slots with a single requested slot.",
+                theme_text_color="Custom",
+                text_color=(0.75, 0.42, 0.0, 1),
+                font_style="Body",
+                role="small",
+                adaptive_height=True,
+            ))
+
+        box.add_widget(MDLabel(text="Title", font_style="Label", role="medium", bold=True, adaptive_height=True))
+        tf_title = MDTextField(
+            MDTextFieldHintText(text="Activity title"),
+            text=orig_title,
+            mode="outlined",
+        )
+        box.add_widget(tf_title)
+
+        box.add_widget(MDLabel(text="Date", font_style="Label", role="medium", bold=True, adaptive_height=True))
+        tf_date = ClickableTextField(
+            MDTextFieldHintText(text="Tap to choose date"),
+            text=orig_date if orig_date >= today_vn.isoformat() else today_vn.isoformat(),
+            mode="outlined",
+        )
+        box.add_widget(tf_date)
+
+        lbl_row = MDBoxLayout(orientation="horizontal", spacing=dp(8), adaptive_height=True)
+        lbl_row.add_widget(MDLabel(text="Start Time", font_style="Label", role="medium", bold=True, adaptive_height=True))
+        lbl_row.add_widget(MDLabel(text="End Time", font_style="Label", role="medium", bold=True, adaptive_height=True))
+        box.add_widget(lbl_row)
+
+        time_row = MDBoxLayout(orientation="horizontal", spacing=dp(8), adaptive_height=True)
+        tf_start = ClickableTextField(
+            MDTextFieldHintText(text="Tap to choose start"),
+            text=orig_start,
+            mode="outlined",
+        )
+        tf_end = ClickableTextField(
+            MDTextFieldHintText(text="Tap to choose end"),
+            text=orig_end,
+            mode="outlined",
+        )
+        time_row.add_widget(tf_start)
+        time_row.add_widget(tf_end)
+        box.add_widget(time_row)
+
+        err_box = MDBoxLayout(
+            orientation="horizontal",
+            padding=[dp(10), dp(6)],
+            md_bg_color=[1.0, 0.92, 0.92, 1],
+            radius=[dp(8)],
+            adaptive_height=True,
+            opacity=0,
+        )
+        err_lbl = MDLabel(
+            text="",
+            theme_text_color="Custom",
+            text_color=(0.78, 0.08, 0.08, 1),
+            bold=True,
+            font_style="Body",
+            role="medium",
+            adaptive_height=True,
+        )
+        err_box.add_widget(err_lbl)
+        box.add_widget(err_box)
+
+        def _set_error(msg):
+            err_lbl.text = msg
+            err_box.opacity = 1 if msg else 0
+
+        primary_txt = MDButtonText(text="Save Changes", theme_text_color="Custom", text_color=WHITE_COLOR)
+        btn_primary = MDButton(
+            primary_txt,
+            style="filled",
+            theme_bg_color="Custom",
+            md_bg_color=BLUE_COLOR,
+            size_hint_x=1,
         )
         btn_cancel = MDButton(
-            MDButtonText(text="Cancel", theme_text_color="Custom", text_color=BLUE_COLOR, font_style="Label", role="small"),
-            style="outlined", size_hint_x=1,
+            MDButtonText(text="Cancel", theme_text_color="Custom", text_color=BLUE_COLOR),
+            style="outlined",
+            size_hint_x=1,
+        )
+        btn_ask_ai = MDButton(
+            MDButtonText(
+                text="Describe Time in Chat (Ask AI)",
+                theme_text_color="Custom",
+                text_color=BLUE_COLOR,
+                bold=True,
+                font_style="Label",
+                role="large",
+            ),
+            style="tonal",
+            theme_bg_color="Custom",
+            md_bg_color=[0.91, 0.94, 1.0, 1],
+            size_hint_x=1,
         )
 
-        def _on_save(*_):
-            clean_title = txt_title.text.strip()
+        def _time_changed():
+            return (tf_date.text.strip(), tf_start.text.strip(), tf_end.text.strip()) != (orig_date, orig_start, orig_end)
+
+        def _sync_primary_btn(*_):
+            primary_txt.text = "Request Proposal" if _time_changed() else "Save Changes"
+
+        def _ensure_end_after_start(new_start_str):
+            if tf_end.text.strip() <= new_start_str:
+                try:
+                    sh, sm = map(int, new_start_str.split(":"))
+                    cand_end = datetime.combine(today_vn, datetime.min.time().replace(hour=sh, minute=sm)) + timedelta(minutes=orig_dur_mins)
+                    max_end = datetime.combine(today_vn, datetime.min.time().replace(hour=23, minute=45))
+                    tf_end.text = min(cand_end, max_end).strftime("%H:%M")
+                except Exception:
+                    tf_end.text = "23:45"
+
+        def _open_date_picker():
+            _set_error("")
+            def _picked(iso_day):
+                tf_date.text = iso_day
+                if iso_day == today_vn.isoformat() and tf_start.text.strip() < today_min_hhmm:
+                    tf_start.text = today_min_hhmm
+                    _ensure_end_after_start(tf_start.text)
+                _sync_primary_btn()
+
+            DatePickerModal(
+                title="Select Date",
+                current_date=tf_date.text.strip(),
+                min_date=today_vn,
+                on_select=_picked,
+            ).open()
+
+        def _open_start_picker():
+            _set_error("")
+            min_t = today_min_hhmm if tf_date.text.strip() == today_vn.isoformat() else None
+
+            def _picked(t_str):
+                tf_start.text = t_str
+                _ensure_end_after_start(t_str)
+                _sync_primary_btn()
+
+            Time30mPickerModal(
+                title="Select Start Time",
+                current_time=tf_start.text.strip(),
+                min_time=min_t,
+                min_exclusive=False,
+                on_select=_picked,
+            ).open()
+
+        def _open_end_picker():
+            _set_error("")
+            def _picked(t_str):
+                tf_end.text = t_str
+                _sync_primary_btn()
+
+            Time30mPickerModal(
+                title="Select End Time",
+                current_time=tf_end.text.strip(),
+                min_time=tf_start.text.strip(),
+                min_exclusive=True,
+                on_select=_picked,
+            ).open()
+
+        tf_date.on_click = _open_date_picker
+        tf_start.on_click = _open_start_picker
+        tf_end.on_click = _open_end_picker
+
+        def _handle_primary(*_):
+            clean_title = tf_title.text.strip()
             if not clean_title:
-                err_lbl.text = "Title cannot be empty."
+                _set_error("Title cannot be empty.")
                 return
+            btn_primary.disabled = True
+            _set_error("")
+            pid = self.proposal.get("id")
+
+            def _fail(req, res):
+                btn_primary.disabled = False
+                code = getattr(req, "resp_status", None)
+                detail = (res.get("detail") if isinstance(res, dict) else "") or ""
+                if code == 404 or (code == 409 and detail.lower().startswith("proposal is already")):
+                    modal.dismiss()
+                    self.disable_card(self._failure_text(res))
+                    return
+                _set_error(format_api_error(res, "Could not update proposal."))
+
+            def _err(req, err):
+                btn_primary.disabled = False
+                _set_error("Server connection error.")
+
+            if not _time_changed():
+                def _ok_title(req, res):
+                    btn_primary.disabled = False
+                    self.refresh_from_proposal(res)
+                    self.show_status("Title updated.")
+                    modal.dismiss()
+
+                api.update_proposal(
+                    pid,
+                    {"title": clean_title},
+                    on_success=_ok_title,
+                    on_failure=_fail,
+                    on_error=_err,
+                )
+                return
+
             try:
-                day = datetime.strptime(txt_date.text.strip(), "%Y-%m-%d").date()
-                sh, sm = map(int, txt_start.text.strip().split(":"))
-                eh, em = map(int, txt_end.text.strip().split(":"))
+                day = datetime.strptime(tf_date.text.strip(), "%Y-%m-%d").date()
+                sh, sm = map(int, tf_start.text.strip().split(":"))
+                eh, em = map(int, tf_end.text.strip().split(":"))
                 start_dt = datetime.combine(day, datetime.min.time().replace(hour=sh, minute=sm), tzinfo=VN_TZ)
                 end_dt = datetime.combine(day, datetime.min.time().replace(hour=eh, minute=em), tzinfo=VN_TZ)
             except Exception:
-                err_lbl.text = "Invalid date (YYYY-MM-DD) or time (HH:MM)."
+                btn_primary.disabled = False
+                _set_error("Please choose valid date and time slots.")
                 return
             if end_dt <= start_dt:
-                err_lbl.text = "End time must be after start time."
+                btn_primary.disabled = False
+                _set_error("End time must be after start time.")
                 return
-            btn_save.disabled = True
-            err_lbl.text = ""
-            pid = self.proposal.get("id")
+            dur_mins = int((end_dt - start_dt).total_seconds() // 60)
+            if dur_mins < 15 or dur_mins > 720:
+                btn_primary.disabled = False
+                _set_error("Duration must be between 15 and 720 minutes.")
+                return
 
-            def _ok(req, res):
-                btn_save.disabled = False
-                self.refresh_from_proposal(res)
-                self.show_status("Proposal updated.")
+            def _ok_slot(req, res):
+                btn_primary.disabled = False
+                self.disable_card("Rescheduled")
+                self.chat_screen.append_proposal_card(
+                    res,
+                    message="Here is your requested time slot. Please confirm or adjust it.",
+                )
                 modal.dismiss()
 
-            def _fail(req, res):
-                btn_save.disabled = False
-                detail = res.get("detail") if isinstance(res, dict) else None
-                err_lbl.text = str(detail or "Could not update proposal.")
-
-            def _err(req, err):
-                btn_save.disabled = False
-                err_lbl.text = "Server connection error."
-
-            api.update_proposal(
+            api.request_proposal_slot(
                 pid,
                 {"title": clean_title, "start_time": start_dt.isoformat(), "end_time": end_dt.isoformat()},
-                on_success=_ok,
+                on_success=_ok_slot,
                 on_failure=_fail,
                 on_error=_err,
             )
 
-        def _on_ai(*_):
+        def _on_ask_ai(*_):
             modal.dismiss()
             self.chat_screen.trigger_reschedule_mode(self)
 
-        btn_save.bind(on_release=_on_save)
-        btn_ai.bind(on_release=_on_ai)
+        _sync_primary_btn()
+        btn_primary.bind(on_release=_handle_primary)
         btn_cancel.bind(on_release=lambda *_: modal.dismiss())
+        btn_ask_ai.bind(on_release=_on_ask_ai)
 
-        row_actions = MDBoxLayout(orientation="horizontal", spacing=dp(6), adaptive_height=True)
-        row_actions.add_widget(btn_save)
-        row_actions.add_widget(btn_ai)
+        row_actions = MDBoxLayout(orientation="horizontal", spacing=dp(10), size_hint_y=None, height=dp(44))
+        row_actions.add_widget(btn_primary)
         row_actions.add_widget(btn_cancel)
         box.add_widget(row_actions)
+        box.add_widget(btn_ask_ai)
         modal.add_widget(box)
         modal.open()
 
@@ -710,7 +985,7 @@ class ProposalCard(MDBoxLayout):
             self._session_msg["disabled"] = True
             self._session_msg["status"] = status_msg
             if save:
-                self.chat_screen.save_current_session()
+                self.chat_screen.save_current_session(immediate=True)
 
 # ==============================================================================
 # MÀN HÌNH CHÍNH (CHAT ASSISTANT SCREEN)
@@ -794,24 +1069,27 @@ class ChatAssistantScreen(MDScreen):
             self.save_current_session()
             self._do_save_chat_history_to_db(user_key=self._loaded_user_key)
         self._load_chat_history_from_db(user_key=target_key)
-        self._reset_active_chat_ui(add_greeting=True)
+        if self.chat_sessions and hasattr(self, "chat_history"):
+            self.load_chat_session(len(self.chat_sessions) - 1)
+        else:
+            self._reset_active_chat_ui(add_greeting=True)
         self._reset_backend_context = False
 
-    def reset_state(self):
-        """flush current user's chat history and reset assistant state on logout."""
+    def reset_state(self, sync_server=False):
+        """flush current user's chat history on logout without abandoning pending proposals."""
+        if sync_server and getattr(api, "access_token", None):
+            try:
+                api.reset_assistant_context()
+            except Exception:
+                pass
         if hasattr(self, "_save_trigger"):
             try:
                 self._save_trigger.cancel()
             except Exception:
                 pass
         if self._loaded_user_key:
-            self.save_current_session()
+            self.save_current_session(immediate=True)
             self._do_save_chat_history_to_db(user_key=self._loaded_user_key)
-        if getattr(api, "access_token", None):
-            try:
-                api.reset_assistant_context()
-            except Exception:
-                pass
         self._loaded_user_key = None
         self.chat_sessions = []
         self._reset_backend_context = False
@@ -915,7 +1193,9 @@ class ChatAssistantScreen(MDScreen):
         nav_bar.add_widget(NavTab(text="AI Assistant", target_screen="chat_home", is_active=True))
         self.main_layout.add_widget(nav_bar)
 
-        if not self.current_session_messages:
+        if self.chat_sessions:
+            self.load_chat_session(len(self.chat_sessions) - 1)
+        elif not self.current_session_messages:
             self.append_ai_message("Hello! How can I help optimize your schedule this week?")
 
     def _update_input_shape(self, *args):
@@ -954,16 +1234,11 @@ class ChatAssistantScreen(MDScreen):
             self.reschedule_banner.opacity = 0
 
     def _mark_reset_backend_context(self):
+        # defer context reset until next new root prompt so reopening/switching chats does not abandon proposals
         self._reset_backend_context = True
-        if getattr(api, "access_token", None):
-            try:
-                api.reset_assistant_context()
-            except Exception:
-                pass
 
     def cancel_reschedule(self, *args):
         self._clear_reschedule_banner()
-        self._mark_reset_backend_context()
 
     def send_message(self, *args):
         user_text = self.txt_input.text.strip()
@@ -1023,10 +1298,13 @@ class ChatAssistantScreen(MDScreen):
         except Exception:
             return str(slot)
 
-    def _trigger_fallback_ui(self, title, duration, slots, busy=True, window=None):
+    def _trigger_fallback_ui(self, title, duration, slots, busy=True, window=None, retry_window=None):
         slots = slice_slots_to_duration(slots or [], int(duration or 60), requested_window=window)
         # 1. Bong bóng thông báo chuyển chế độ
-        self.append_ai_message("AI Assistant is busy. Please select a free slot from the table below!")
+        self.append_ai_message(
+            "AI Assistant is busy. Please select a free slot from the table below!"
+            if busy else "Please select a free slot from the table below:"
+        )
 
         # 2. Bong bóng chat thứ 2 ngay bên dưới hiển thị thông tin y hệt trên popup đó:
         slots_lines = [f"- {self._format_slot_vn(s)}" for s in slots[:8]]
@@ -1041,7 +1319,8 @@ class ChatAssistantScreen(MDScreen):
         self.append_ai_message(info_bubble_text)
 
         def on_scheduled(selected_slot):
-            self.append_ai_message(f"[Confirmed] Selected slot {self._format_slot_vn(selected_slot)} for '{title}'.")
+            chosen_title = (selected_slot.get("title") if isinstance(selected_slot, dict) else None) or title
+            self.append_ai_message(f"[Confirmed] Selected slot {self._format_slot_vn(selected_slot)} for '{chosen_title}'.")
             Clock.schedule_once(self.scroll_to_bottom, 0.2)
 
         def on_canceled():
@@ -1054,9 +1333,26 @@ class ChatAssistantScreen(MDScreen):
             available_slots=slots,
             ai_busy=busy,
             requested_window=window,
+            retry_window=retry_window,
             on_scheduled=on_scheduled,
             on_canceled=on_canceled,
         ).open()
+        Clock.schedule_once(self.scroll_to_bottom, 0.2)
+
+    def _disable_active_cards(self, status_msg):
+        for card in self.active_cards[:]:
+            card.disable_card(status_msg)
+
+    def append_proposal_card(self, proposal, message=None):
+        """render a new proposal card in chat and persist it to the current thread."""
+        self.append_ai_message(message or "I propose this time slot:")
+        msg_entry = {"type": "proposal", "proposal": dict(proposal), "disabled": False, "status": ""}
+        new_card = ProposalCard(proposal_data=proposal, chat_screen=self)
+        new_card._session_msg = msg_entry
+        self.current_session_messages.append(msg_entry)
+        self.chat_history.add_widget(new_card)
+        self.active_cards.append(new_card)
+        self.save_current_session(immediate=True)
         Clock.schedule_once(self.scroll_to_bottom, 0.2)
 
     def on_api_success(self, req, result):
@@ -1099,20 +1395,17 @@ class ChatAssistantScreen(MDScreen):
 
         proposal = result.get("proposal")
         pending_resched = getattr(self, "_pending_reschedule_card", None)
+        if result.get("abandoned_proposals", 0) > 0 and pending_resched is None:
+            self._disable_active_cards("Superseded by newer request")
         if proposal:  # server found a free slot -> show the Accept / Reject / Reschedule card
             if pending_resched is not None:
                 pending_resched.disable_card("Rescheduled")
                 self._pending_reschedule_card = None
                 self._clear_reschedule_banner()
-            self.append_ai_message(result.get("message") or "I propose this time slot:")
-            msg_entry = {"type": "proposal", "proposal": dict(proposal), "disabled": False, "status": ""}
-            new_card = ProposalCard(proposal_data=proposal, chat_screen=self)
-            new_card._session_msg = msg_entry
-            self.current_session_messages.append(msg_entry)
-            self.chat_history.add_widget(new_card)
-            self.active_cards.append(new_card)
-            self.save_current_session()
-            Clock.schedule_once(self.scroll_to_bottom, 0.2)
+            self.append_proposal_card(
+                proposal,
+                message=result.get("message") or "I propose this time slot:",
+            )
             return
 
         if nlu.get("needs_clarification") and nlu.get("clarification_question"):
@@ -1165,9 +1458,10 @@ class ChatAssistantScreen(MDScreen):
         
         busy = bool(nlu.get("fallback_mode"))
         window = (nlu["requested_start"], nlu["requested_end"]) if nlu.get("requested_start") and nlu.get("requested_end") else None
+        win_pair = (start_dt.isoformat(), end_dt.isoformat())
 
         def show(slots):
-            self._trigger_fallback_ui(title, duration, slots, busy=busy, window=window)
+            self._trigger_fallback_ui(title, duration, slots, busy=busy, window=window, retry_window=win_pair)
         
         api.get_free_slots(
             start_dt.isoformat(), end_dt.isoformat(), max(15, min(int(duration), 720)),
@@ -1190,9 +1484,10 @@ class ChatAssistantScreen(MDScreen):
         text = f"Sorry, the request was rejected by the server (Status: {code})."
         if code == 401:
             text += " Session expired, please log in again."
-        # Dùng .get() thay vì _error_detail nếu hàm này chưa được định nghĩa
-        elif isinstance(result, dict) and result.get("detail"):
-            text += f" Details: {result.get('detail')}"
+        else:
+            err_detail = format_api_error(result, "")
+            if err_detail:
+                text += f" Details: {err_detail}"
             
         print(f"[API FAILURE] {getattr(req, 'url', '')} -> {code}: {result}")
         self.append_ai_message(text)
@@ -1216,7 +1511,7 @@ class ChatAssistantScreen(MDScreen):
         self.chat_history.add_widget(ChatBubble(text=text, is_user=False))
         self.save_current_session()
 
-    def save_current_session(self):
+    def save_current_session(self, immediate=False):
         """Lưu đoạn chat hiện tại vào danh sách lịch sử nếu người dùng đã nhắn tin"""
         if not any(m.get('is_user') for m in self.current_session_messages):
             return
@@ -1236,20 +1531,18 @@ class ChatAssistantScreen(MDScreen):
         else:
             self.chat_sessions.append(session_data)
         self.is_current_session_saved = True
-        self._save_chat_history_to_db(user_key=self._loaded_user_key)
+        self._save_chat_history_to_db(immediate=immediate, user_key=self._loaded_user_key)
 
     def start_new_chat(self, *args):
         self._sync_user_session_storage()
-        self.save_current_session()
-        self._save_chat_history_to_db(immediate=True, user_key=self._loaded_user_key)
+        self.save_current_session(immediate=True)
         self._mark_reset_backend_context()
         self._reset_active_chat_ui(add_greeting=True)
 
     def load_chat_session(self, index):
         """Được gọi khi người dùng bấm vào 1 đoạn chat trong sidebar"""
         self._sync_user_session_storage()
-        self.save_current_session()
-        self._save_chat_history_to_db(immediate=True, user_key=self._loaded_user_key)
+        self.save_current_session(immediate=True)
         
         if 0 <= index < len(self.chat_sessions):
             selected = self.chat_sessions.pop(index)
@@ -1273,6 +1566,7 @@ class ChatAssistantScreen(MDScreen):
                         self.active_cards.append(card)
                         if msg.get("status"):
                             card.show_status(msg["status"])
+                        card.sync_status_from_server()
                 else:
                     self.chat_history.add_widget(ChatBubble(text=msg.get("text", ""), is_user=bool(msg.get("is_user"))))
                 

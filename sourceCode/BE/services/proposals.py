@@ -23,7 +23,7 @@ from models import (
     ensure_aware,
 )
 from services.nlu import NluResult
-from services.search_engine import find_user_free_slots
+from services.search_engine import _build_sleep_intervals, find_user_free_slots
 from services.validator import check_hard_conflict
 
 DEFAULT_REMINDER_OFFSET_MIN = 30
@@ -455,6 +455,17 @@ def _validate_slots_against_calendar(db: Session, owner_id: int, slots: list[Tim
             raise ProposalError(409, f"time slot conflicts with: {', '.join(sorted({e.title for e in clash}))}")
 
 
+def _sanitize_proposal_title(title: str) -> str:
+    clean = re.sub(r"[\x00-\x1f\x7f]+", " ", title).strip()
+    if not clean or len(clean) > 255:
+        raise ProposalError(422, "title must be 1..255 characters")
+    return clean
+
+
+def _to_vn_aware(dt: datetime) -> datetime:
+    return dt.replace(tzinfo=VN_TZ) if dt.tzinfo is None else dt.astimezone(VN_TZ)
+
+
 def update_proposal(
     db: Session,
     owner_id: int,
@@ -472,18 +483,12 @@ def update_proposal(
         return proposal
 
     if title is not None:
-        clean_title = re.sub(r"[\x00-\x1f\x7f]+", " ", title).strip()
-        if not clean_title or len(clean_title) > 255:
-            raise ProposalError(422, "title must be 1..255 characters")
-        proposal.task.title = clean_title
+        proposal.task.title = _sanitize_proposal_title(title)
 
     if start_time is not None or end_time is not None or duration_minutes is not None:
-        def _to_vn(dt: datetime) -> datetime:
-            return dt.replace(tzinfo=VN_TZ) if dt.tzinfo is None else dt.astimezone(VN_TZ)
-
-        new_start = _to_vn(start_time) if start_time is not None else from_db_to_vn(proposal.start_time)
+        new_start = _to_vn_aware(start_time) if start_time is not None else from_db_to_vn(proposal.start_time)
         if end_time is not None:
-            new_end = _to_vn(end_time)
+            new_end = _to_vn_aware(end_time)
         elif duration_minutes is not None:
             new_end = new_start + timedelta(minutes=duration_minutes)
         else:
@@ -502,6 +507,85 @@ def update_proposal(
 
     db.flush()
     return proposal
+
+
+def request_proposal_slot(
+    db: Session,
+    owner_id: int,
+    proposal_id: int,
+    start_time: datetime,
+    end_time: datetime,
+    title: str | None = None,
+) -> Proposal:
+    """validate a user-requested replacement slot against calendar & sleep hours and emit a new proposal."""
+    parent = get_proposal(db, owner_id, proposal_id)
+    if parent.status != ProposalStatus.PROPOSED:
+        raise ProposalError(409, f"proposal is already {parent.status.value}")
+
+    new_start = _to_vn_aware(start_time)
+    new_end = _to_vn_aware(end_time)
+    actual_dur = int((new_end - new_start).total_seconds() // 60)
+    if new_end <= new_start or not (15 <= actual_dur <= 720):
+        raise ProposalError(422, "invalid proposal time range (must be 15..720 minutes)")
+    if new_start < datetime.now(VN_TZ) - timedelta(minutes=5):
+        raise ProposalError(422, "start time must not be in the past")
+
+    req_slot = TimeSlot(new_start, new_end)
+    _validate_slots_against_calendar(db, owner_id, [req_slot])
+
+    parent_title = (parent.task.title or "").strip()
+    clean_title = _sanitize_proposal_title(title) if title is not None else parent_title
+    if clean_title.lower() != parent_title.lower() or actual_dur != parent.task.duration_minutes:
+        task = Task(
+            owner_id=owner_id,
+            title=clean_title,
+            duration_minutes=actual_dur,
+            priority=parent.task.priority,
+            priority_source=parent.task.priority_source,
+            status=TaskStatus.PENDING,
+        )
+        db.add(task)
+        db.flush()
+    else:
+        task = parent.task
+
+    pref = db.scalar(select(UserPreference).where(UserPreference.user_id == owner_id))
+    overlaps_sleep = False
+    if pref is not None and pref.sleep_start is not None and pref.sleep_end is not None:
+        sleep_intervals = _build_sleep_intervals(
+            new_start - timedelta(days=1),
+            new_end + timedelta(days=1),
+            pref.sleep_start,
+            pref.sleep_end,
+        )
+        overlaps_sleep = any(iv[0] < req_slot.end and iv[1] > req_slot.start for iv in sleep_intervals)
+
+    if overlaps_sleep:
+        rationale = (
+            f"Requested slot {new_start:%H:%M}-{new_end:%H:%M} on {new_start:%d/%m} "
+            "has no calendar conflicts (note: overlaps your configured sleep hours)."
+        )
+    else:
+        rationale = (
+            f"Requested slot {new_start:%H:%M}-{new_end:%H:%M} on {new_start:%d/%m} "
+            "is free with no conflicts, avoiding classes and sleep hours."
+        )
+
+    parent.status = ProposalStatus.RESCHEDULED
+    child = Proposal(
+        owner_id=owner_id,
+        task_id=task.id,
+        parent_id=parent.id,
+        start_time=to_db_utc(new_start),
+        end_time=to_db_utc(new_end),
+        extra_slots_json=None,
+        rationale=rationale,
+        source_prompt=f"Requested slot {new_start.isoformat()}..{new_end.isoformat()}",
+        status=ProposalStatus.PROPOSED,
+    )
+    db.add(child)
+    db.flush()
+    return child
 
 
 def _create_events(

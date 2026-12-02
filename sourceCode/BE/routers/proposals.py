@@ -63,6 +63,12 @@ class UpdateProposalRequest(BaseModel):
     end_time: datetime | None = None
 
 
+class RequestProposalSlotRequest(BaseModel):
+    title: str | None = Field(default=None, min_length=1, max_length=255)
+    start_time: datetime
+    end_time: datetime
+
+
 def proposal_out(p: Proposal) -> ProposalOut:
     """serialize a proposal in +07:00 for the mobile client."""
     return ProposalOut(
@@ -130,6 +136,27 @@ def patch_proposal(
             body.duration_minutes,
             body.start_time,
             body.end_time,
+        )
+    )
+
+
+@router.post("/{proposal_id}/request-slot", response_model=ProposalOut)
+def request_slot(
+    proposal_id: int,
+    body: RequestProposalSlotRequest,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """validate a user-requested replacement slot against calendar & sleep preferences and issue a new proposal."""
+    return proposal_out(
+        _run(
+            db,
+            svc.request_proposal_slot,
+            user.id,
+            proposal_id,
+            body.start_time,
+            body.end_time,
+            body.title,
         )
     )
 
