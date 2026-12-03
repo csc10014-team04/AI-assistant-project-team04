@@ -520,3 +520,49 @@ def test_request_proposal_slot_deterministic_past_guard(ctx):
         )
         assert child.parent_id == prop.id
         assert child.status == ProposalStatus.PROPOSED
+
+
+def test_nguyen_qa_b1_b2_b3_and_slang_fixes(ctx, monkeypatch):
+    from routers import assistant as assistant_router
+
+    # B1: anti-conflation rule present in ACADEMIC_RAG_SYSTEM_PROMPT
+    assert "NEVER merge or transfer attributes" in search_engine.ACADEMIC_RAG_SYSTEM_PROMPT
+
+    # B2: bare 24h/am-pm clock points like '14h' set requested_start without becoming a 14-hour duration
+    assert nlu.parse_clock_constraint("xếp lịch tập gym 14h ngày mai 1 tiếng") == (840, 1380)
+    assert nlu.extract_duration_minutes("xếp lịch tập gym 14h ngày mai 1 tiếng") == 60
+    # weekday + period without 'h' must NOT turn 'thứ 2 sáng' into 02:00
+    assert nlu.parse_clock_constraint("xếp 2 tiếng học bài thứ 2 sáng") is None
+
+    # Image 1 teencode + 'tìm ... buổi ... để tập' scheduling phrasing
+    norm = normalize_text("hello ní, tui là tui ko thik tập gym buổi chiều á, ní tìm cho tui mấy bủi ok để tập trong tuần sau đi")
+    assert "không" in norm.text and "thích" in norm.text and "tôi" in norm.text and "buổi" in norm.text
+    res = nlu.rule_based_understand(norm.text)
+    assert res.intent == "schedule_task"
+    assert res.avoid_time_of_day == "afternoon"
+    assert res.date_hint == "tuần sau"
+    assert res.duration_minutes is None
+
+    # B3: multiple distinct weekdays in one prompt returns single-session notice alongside proposal
+    client, _, _ = ctx
+    u = _register(client, "multi_day_user")
+    fake_nlu = nlu.NluResult(
+        intent="schedule_task",
+        title="chạy bộ",
+        duration_minutes=60,
+        requested_start="06:00",
+        requested_end="23:00",
+        window_start=(datetime.now(VN_TZ) + timedelta(days=1)).date(),
+        window_end=(datetime.now(VN_TZ) + timedelta(days=7)).date(),
+        source="llm",
+    )
+    monkeypatch.setattr(assistant_router, "understand_prompt", lambda *a, **kw: fake_nlu)
+    resp = client.post(
+        "/api/v1/assistant/understand",
+        headers=u["h"],
+        json={"prompt": "xếp lịch chạy bộ 1 tiếng thứ 3, thứ 5, thứ 6, thứ 7, CN 6h"},
+    )
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["proposal"] is not None
+    assert "one session per proposal" in (body["message"] or "").lower()

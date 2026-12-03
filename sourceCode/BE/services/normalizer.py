@@ -9,6 +9,7 @@ TEENCODE: dict[str, str] = {
     "ko": "không", "k": "không", "hok": "không", "hong": "không", "khong": "không",
     "dc": "được", "đc": "được", "duoc": "được", "vs": "với", "voi": "với",
     "bik": "biết", "wa": "quá", "z": "vậy", "ntn": "như thế nào",
+    "thik": "thích", "bủi": "buổi", "bui": "buổi", "tui": "tôi",
     "hnay": "hôm nay", "hqua": "hôm qua",
     "t2": "thứ 2", "t3": "thứ 3", "t4": "thứ 4", "t5": "thứ 5", "t6": "thứ 6", "t7": "thứ 7",
     "cn": "chủ nhật", "dl": "deadline", "pls": "please", "plz": "please",
