@@ -57,24 +57,24 @@ def test_SP02_a_full_clc_semester_gives_every_session_and_no_warning(client):
 
 
 def test_SP03_a_short_clc_semester_is_warned_about_but_still_previewed(client):
-    body = _preview(client, _headers(client, "stu_short"), COURSES[:5])
-    assert body["valid_count"] == 6
-    assert len(body["warnings"]) == 1 and "5 course(s)" in body["warnings"][0] and "at least 6" in body["warnings"][0]
+    body = _preview(client, _headers(client, "stu_short"), COURSES[:2])
+    assert body["valid_count"] == 2
+    assert len(body["warnings"]) == 1 and "2 course(s)" in body["warnings"][0] and "3-10" in body["warnings"][0]
 
 
-@pytest.mark.parametrize("count, warned", [(4, False), (6, True)])
-def test_SP04_the_regular_program_expects_four_courses(client, count, warned):
-    courses = [c for c in COURSES if c[2]][:4] if count == 4 else COURSES
+@pytest.mark.parametrize("count, warned", [(4, False), (6, False), (2, True)])
+def test_SP04_the_regular_program_uses_flexible_bounds(client, count, warned):
+    courses = [c for c in COURSES if c[2]][:count] if count <= 4 else COURSES
     warnings = _preview(client, _headers(client, "stu_reg", study_program="DAI_TRA"), courses)["warnings"]
     assert bool(warnings) is warned
     if warned:
-        assert "exactly 4" in warnings[0]
+        assert "3-10" in warnings[0]
 
 
-def test_SP05_the_third_semester_exists_only_in_clc(client):
-    regular = _preview(client, _headers(client, "stu_r3", study_program="DAI_TRA"), COURSES, "3/26-27")
-    assert any("2 semesters a year" in w for w in regular["warnings"])
-    assert _preview(client, _headers(client, "stu_c3"), COURSES, "3/26-27")["warnings"] == []
+def test_SP05_the_third_semester_is_supported_in_both_programs(client):
+    regular = _preview(client, _headers(client, "stu_r3", study_program="DAI_TRA"), COURSES[:2], "3/26-27")
+    assert regular["warnings"] == []
+    assert _preview(client, _headers(client, "stu_c3"), COURSES[:2], "3/26-27")["warnings"] == []
 
 
 def test_SP06_ocr_cells_of_a_portal_screenshot_are_all_read():
@@ -187,3 +187,73 @@ def test_SP13_ensure_schema_compatibility_adds_study_program_idempotently():
     assert "study_program" in cols
     assert ensure_schema_compatibility(eng) == []
     eng.dispose()
+
+
+def test_SP14_dai_tra_portal_table_periods_half_periods_bt_and_start_week(client):
+    dai_tra_header = ["Mã MH", "Tên MH", "Loại", "Lịch Học", "Tuần bắt đầu"]
+    dai_tra_rows = [
+        ["CSC10001", "Nhập môn lập trình", "LT", "T5(6-10)-P.cs2:F104", "07/12/2026"],
+        ["CSC10002", "Kỹ thuật lập trình", "LT", "T4(6-9)-P.cs2:NĐH4.7", "28/09/2026"],
+        ["CSC10003", "Cấu trúc dữ liệu", "LT", "T3(1-4)-P.cs2:TNS_A106", "05/10/2026"],
+        ["MTH00001", "Vi tích phân 1B", "BT", "T7(6-7.5)-P.cs2:F306", "12/10/2026"],
+        ["MTH00002", "Đại số tuyến tính", "BT", "T2(1-2.5)-P.cs2:E306", "12/10/2026"],
+    ]
+    raw_tsv = "\n".join("\t".join(row) for row in [dai_tra_header, *dai_tra_rows])
+    headers = _headers(client, "stu_daitra_periods", study_program="DAI_TRA")
+    res = client.post("/api/v1/ingestion/parse-preview", headers=headers, data={"raw_content": raw_tsv})
+    assert res.status_code == 200, res.text
+    body = res.json()
+    assert body["invalid_count"] == 0, body["invalid_rows"]
+    assert body["valid_count"] == 5
+    assert body["warnings"] == []
+
+    by_code = {r["course_code"]: r for r in body["valid_rows"]}
+    assert by_code["CSC10001"]["weekday"] == "THU"
+    assert by_code["CSC10001"]["start_time"] == "12:30" and by_code["CSC10001"]["end_time"] == "17:00"
+    assert by_code["CSC10001"]["room"] == "cs2:F104"
+    assert by_code["CSC10001"]["first_date"] == "2026-12-07"
+    assert by_code["CSC10001"]["last_date"] == "2027-01-17"
+
+    assert by_code["CSC10002"]["room"] == "cs2:NĐH4.7"
+    assert by_code["CSC10002"]["start_time"] == "12:30" and by_code["CSC10002"]["end_time"] == "16:00"
+    assert by_code["CSC10003"]["room"] == "cs2:TNS_A106"
+    assert by_code["CSC10003"]["start_time"] == "07:30" and by_code["CSC10003"]["end_time"] == "11:00"
+
+    assert by_code["MTH00001"]["kind"] == "CLASS"
+    assert by_code["MTH00001"]["weekday"] == "SAT"
+    assert by_code["MTH00001"]["start_time"] == "12:30" and by_code["MTH00001"]["end_time"] == "14:45"
+
+    assert by_code["MTH00002"]["kind"] == "CLASS"
+    assert by_code["MTH00002"]["weekday"] == "MON"
+    assert by_code["MTH00002"]["start_time"] == "07:30" and by_code["MTH00002"]["end_time"] == "09:45"
+
+
+def test_SP15_dai_tra_and_clc_calendars_isolate_excluded_ranges():
+    from datetime import date
+    from services.academic_profile import get_excluded_ranges_for_dates
+
+    # CLC HK1 does NOT exclude Dai tra's midterm week (Nov 16-22, 2026)
+    assert get_excluded_ranges_for_dates(date(2026, 9, 28), date(2026, 12, 12), profile_id="hcmus_fit_tcta") == []
+
+    # Dai tra HK1 excludes THI GHK1 (2026-11-16..2026-11-22) and New Year's Day (2027-01-01)
+    dt_hk1 = get_excluded_ranges_for_dates(date(2026, 9, 14), date(2027, 1, 17), profile_id="hcmus_dai_tra")
+    assert (date(2026, 11, 16), date(2026, 11, 22)) in dt_hk1
+    assert (date(2027, 1, 1), date(2027, 1, 1)) in dt_hk1
+
+    # Dai tra HK2 excludes THI GHK2 (2027-04-19..2027-04-25), 30/4, and compensatory 03/05
+    dt_hk2 = get_excluded_ranges_for_dates(date(2027, 2, 22), date(2027, 6, 13), profile_id="hcmus_dai_tra")
+    assert (date(2027, 4, 19), date(2027, 4, 25)) in dt_hk2
+    assert (date(2027, 4, 30), date(2027, 4, 30)) in dt_hk2
+    assert (date(2027, 5, 3), date(2027, 5, 3)) in dt_hk2
+
+
+def test_SP16_flexible_program_warnings_allow_typical_loads_and_summer_term(client):
+    # Summer semester 3/26-27 in DAI_TRA with 5 courses exceeds typical summer max (4) -> soft warning
+    overloaded_summer = _preview(client, _headers(client, "stu_sum_over", study_program="DAI_TRA"), COURSES[:5], "3/26-27")
+    assert len(overloaded_summer["warnings"]) == 1
+    assert "1-4" in overloaded_summer["warnings"][0]
+
+    # Regular HK1 with 1 course triggers soft lower-bound warning (3-10)
+    tiny_hk1 = _preview(client, _headers(client, "stu_tiny", study_program="DAI_TRA"), COURSES[:1], "1/26-27")
+    assert len(tiny_hk1["warnings"]) == 1
+    assert "3-10" in tiny_hk1["warnings"][0]

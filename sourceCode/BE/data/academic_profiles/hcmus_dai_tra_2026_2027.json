@@ -1,0 +1,79 @@
+{
+  "calendar_id": "hcmus_dai_tra_2026_2027",
+  "profile_id": "hcmus_dai_tra",
+  "academic_year": "2026-2027",
+  "source_document": "821/KHTN-DT (24/06/2026) - Ke hoach giang day va hoc tap nam hoc 2026-2027 he Chinh quy (Dai tra, Tai nang)",
+  "semesters": {
+    "1/26-27": {
+      "teaching_start": "2026-09-14",
+      "teaching_end": "2027-01-17",
+      "midterm_exam": [
+        "2026-11-16",
+        "2026-11-22"
+      ],
+      "reserve_week": [
+        "2027-01-04",
+        "2027-01-10"
+      ],
+      "final_exam": [
+        "2027-01-11",
+        "2027-01-31"
+      ],
+      "excluded_ranges": [
+        {
+          "start": "2026-11-16",
+          "end": "2026-11-22",
+          "reason": "Thi giữa học kỳ 1 (THI GHK1)"
+        },
+        {
+          "start": "2027-01-01",
+          "end": "2027-01-01",
+          "reason": "Nghỉ Tết Dương lịch 01/01/2027"
+        }
+      ]
+    },
+    "2/26-27": {
+      "teaching_start": "2027-02-22",
+      "teaching_end": "2027-06-13",
+      "midterm_exam": [
+        "2027-04-19",
+        "2027-04-25"
+      ],
+      "reserve_week": [
+        "2027-06-14",
+        "2027-06-20"
+      ],
+      "final_exam": [
+        "2027-06-21",
+        "2027-07-11"
+      ],
+      "excluded_ranges": [
+        {
+          "start": "2027-04-19",
+          "end": "2027-04-25",
+          "reason": "Thi giữa học kỳ 2 (THI GHK2)"
+        },
+        {
+          "start": "2027-04-30",
+          "end": "2027-04-30",
+          "reason": "Nghỉ lễ 30/04/2027"
+        },
+        {
+          "start": "2027-05-03",
+          "end": "2027-05-03",
+          "reason": "Nghỉ bù lễ 01/05/2027"
+        }
+      ]
+    },
+    "3/26-27": {
+      "teaching_start": "2027-07-12",
+      "teaching_end": "2027-08-22",
+      "reserve_week": null,
+      "final_exam": [
+        "2027-08-23",
+        "2027-09-05"
+      ],
+      "excluded_ranges": []
+    }
+  }
+}
