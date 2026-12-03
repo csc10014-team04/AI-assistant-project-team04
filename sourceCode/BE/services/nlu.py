@@ -195,6 +195,16 @@ _CLOCK_BOUND_RE = re.compile(
     r"(?:\s*(?:onwards|trở\s+đi|tro\s+di))?\b",
     re.IGNORECASE,
 )
+# unambiguous bare clock points without a preposition: 13h..23h ("14h", "19h30"), HH:MM ("06:00"), "<h>h <period>", or "<h>am/pm"
+_BARE_CLOCK_RE = re.compile(
+    r"\b(?:"
+    r"(?P<h24>1[3-9]|2[0-3])\s*(?P<sep24>h|giờ|gio|:)\s*(?P<m24>\d{2})?\s*(?P<p24>" + _PERIOD + r")?"
+    r"|(?P<hc>\d{1,2}):(?P<mc>[0-5]\d)\s*(?P<pc>" + _PERIOD + r")?"
+    r"|(?P<hp>1[0-2]|0?[1-9])\s*(?:h|giờ|gio)\s*(?P<mp>\d{2})?\s*(?P<pp>" + _PERIOD + r")"
+    r"|(?P<hap>1[0-2]|0?[1-9])\s*(?P<pap>am|pm)"
+    r")\b",
+    re.IGNORECASE,
+)
 _HOURS_MINUTES_RE = re.compile(r"\b(\d{1,2})\s*(?:h|giờ|gio|tiếng|tieng|hours?|hrs?)\s*(\d{1,2})\s*(?:phút|phut|p|mins?|minutes?|m)?\b", re.IGNORECASE)
 _HALF_HOURS_RE = re.compile(r"(\d{1,2})\s*(?:tiếng|tieng|giờ|gio|h)\s*(?:rưỡi|ruoi)\b", re.IGNORECASE)
 _DURATION_RANGE_RE = re.compile(
@@ -314,7 +324,8 @@ def _strip_clock_times(text: str) -> str:
     masked = _DURATION_RANGE_RE.sub(" ", text)
     masked = _CLOCK_RANGE_RE.sub(" ", masked)
     masked = _CLOCK_BOUND_RE.sub(lambda m: " " if (m.group("sep") or m.group("period")) else m.group(0), masked)
-    return _CLOCK_POINT_RE.sub(" ", masked)
+    masked = _CLOCK_POINT_RE.sub(" ", masked)
+    return _BARE_CLOCK_RE.sub(" ", masked)
 
 
 def _has_explicit_duration(text: str) -> bool:
@@ -395,6 +406,15 @@ def parse_clock_constraint(text: str) -> tuple[int, int] | None:
         else:
             if 0 <= mins <= 22 * 60 + 45:
                 return (mins, 23 * 60)
+    for bm in _BARE_CLOCK_RE.finditer(cleaned_for_clock):
+        raw_h = int(bm.group("h24") or bm.group("hc") or bm.group("hp") or bm.group("hap"))
+        raw_m = int(bm.group("m24") or bm.group("mc") or bm.group("mp") or 0)
+        if raw_h > 23 or raw_m > 59:
+            continue
+        period = bm.group("p24") or bm.group("pc") or bm.group("pp") or bm.group("pap")
+        mins = _hour24(raw_h, period) * 60 + raw_m
+        if 0 <= mins <= 22 * 60 + 45:
+            return (mins, 23 * 60)
     return None
 
 
@@ -445,14 +465,15 @@ def extract_duration_minutes(text: str) -> int | None:
 
 
 def _time_of_day_flags(text: str) -> tuple[TimeOfDay | None, TimeOfDay | None]:
-    """returns (preferred, avoided) by checking a negation word right before the period word."""
+    """returns (preferred, avoided) by checking a negation word in the current clause before the period word."""
     lowered = text.lower()
     preferred: TimeOfDay | None = None
     avoided: TimeOfDay | None = None
     for period, words in _TIME_OF_DAY.items():
         for word in words:
             for m in re.finditer(rf"\b{word}\b", lowered):
-                before = lowered[: m.start()].split()[-3:]
+                clause = re.split(r"[,.;!?]|\b(?:nhưng|nhung|but|còn|con)\b", lowered[: m.start()])[-1]
+                before = clause.split()[-6:]
                 if any(neg in before for neg in _NEGATION):
                     avoided = period  # type: ignore[assignment]
                 else:
@@ -535,6 +556,8 @@ _EXPLICIT_EN_SCHED_VERB_RE = re.compile(
 def _has_scheduling_verb(lowered: str) -> bool:
     """distinguish English/Vietnamese scheduling commands from passive schedule queries like 'what is my schedule'."""
     if re.search(r"\b(xếp|xep|sắp xếp|sap xep|đặt lịch|lên lịch)\b", lowered):
+        return True
+    if re.search(r"\b(?:tìm|tim)\b[^.?!]{0,50}\b(?:buổi|buoi|slot)\b[^.?!]{0,40}\b(?:để|de|tập|tap)\b", lowered):
         return True
     if _EXPLICIT_EN_SCHED_VERB_RE.search(lowered):
         return True

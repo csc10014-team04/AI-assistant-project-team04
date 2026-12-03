@@ -476,3 +476,93 @@ def test_b5_b6_c1_c2_normalizer_search_rag_and_nlu_budget(ctx, tmp_path):
             out = nlu.understand_prompt("xếp 2 tiếng học bài ngày mai", datetime.now(VN_TZ), client=hc)
     assert out.fallback_mode is True
     assert attempts == 1
+
+
+def test_request_proposal_slot_deterministic_past_guard(ctx):
+    client, SessionLocal, _ = ctx
+    u = _register(client, "slot_now_user")
+    ref_now = datetime(2026, 12, 10, 12, 0, tzinfo=VN_TZ)
+
+    with SessionLocal() as db:
+        task = Task(owner_id=u["id"], title="Study Slot", duration_minutes=60, priority=2, status=TaskStatus.PENDING)
+        db.add(task)
+        db.flush()
+        prop = Proposal(
+            owner_id=u["id"],
+            task_id=task.id,
+            start_time=datetime(2026, 12, 11, 7, 0),
+            end_time=datetime(2026, 12, 11, 8, 0),
+            status=ProposalStatus.PROPOSED,
+        )
+        db.add(prop)
+        db.commit()
+
+        # >15 minutes before `ref_now` (beyond PAST_TOLERANCE) must fail deterministically with 422
+        with pytest.raises(proposal_svc.ProposalError) as exc_info:
+            proposal_svc.request_proposal_slot(
+                db,
+                u["id"],
+                prop.id,
+                start_time=ref_now - timedelta(minutes=30),
+                end_time=ref_now + timedelta(minutes=30),
+                now=ref_now,
+            )
+        assert exc_info.value.status_code == 422
+
+        # slot starting in the future relative to `ref_now` emits a child proposal
+        child = proposal_svc.request_proposal_slot(
+            db,
+            u["id"],
+            prop.id,
+            start_time=ref_now + timedelta(hours=2),
+            end_time=ref_now + timedelta(hours=3),
+            now=ref_now,
+        )
+        assert child.parent_id == prop.id
+        assert child.status == ProposalStatus.PROPOSED
+
+
+def test_nguyen_qa_b1_b2_b3_and_slang_fixes(ctx, monkeypatch):
+    from routers import assistant as assistant_router
+
+    # B1: anti-conflation rule present in ACADEMIC_RAG_SYSTEM_PROMPT
+    assert "NEVER merge or transfer attributes" in search_engine.ACADEMIC_RAG_SYSTEM_PROMPT
+
+    # B2: bare 24h/am-pm clock points like '14h' set requested_start without becoming a 14-hour duration
+    assert nlu.parse_clock_constraint("xếp lịch tập gym 14h ngày mai 1 tiếng") == (840, 1380)
+    assert nlu.extract_duration_minutes("xếp lịch tập gym 14h ngày mai 1 tiếng") == 60
+    # weekday + period without 'h' must NOT turn 'thứ 2 sáng' into 02:00
+    assert nlu.parse_clock_constraint("xếp 2 tiếng học bài thứ 2 sáng") is None
+
+    # Image 1 teencode + 'tìm ... buổi ... để tập' scheduling phrasing
+    norm = normalize_text("hello ní, tui là tui ko thik tập gym buổi chiều á, ní tìm cho tui mấy bủi ok để tập trong tuần sau đi")
+    assert "không" in norm.text and "thích" in norm.text and "tôi" in norm.text and "buổi" in norm.text
+    res = nlu.rule_based_understand(norm.text)
+    assert res.intent == "schedule_task"
+    assert res.avoid_time_of_day == "afternoon"
+    assert res.date_hint == "tuần sau"
+    assert res.duration_minutes is None
+
+    # B3: multiple distinct weekdays in one prompt returns single-session notice alongside proposal
+    client, _, _ = ctx
+    u = _register(client, "multi_day_user")
+    fake_nlu = nlu.NluResult(
+        intent="schedule_task",
+        title="chạy bộ",
+        duration_minutes=60,
+        requested_start="06:00",
+        requested_end="23:00",
+        window_start=(datetime.now(VN_TZ) + timedelta(days=1)).date(),
+        window_end=(datetime.now(VN_TZ) + timedelta(days=7)).date(),
+        source="llm",
+    )
+    monkeypatch.setattr(assistant_router, "understand_prompt", lambda *a, **kw: fake_nlu)
+    resp = client.post(
+        "/api/v1/assistant/understand",
+        headers=u["h"],
+        json={"prompt": "xếp lịch chạy bộ 1 tiếng thứ 3, thứ 5, thứ 6, thứ 7, CN 6h"},
+    )
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["proposal"] is not None
+    assert "one session per proposal" in (body["message"] or "").lower()

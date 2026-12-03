@@ -225,3 +225,29 @@ def test_FE17_security_idempotency_alarm_manager_attach_and_requirements():
     assert "natural_language_preference" in sidebar_src
 
     assert (FE_DIR / "requirements-frontend.txt").is_file()
+def test_FE_calendar_label_top_aligned_and_search_upcoming_first():
+    import ast
+
+    cal_src = (FE_DIR / "calendar_screen.py").read_text(encoding="utf-8")
+    row_cls = next(
+        n for n in ast.parse(cal_src).body if isinstance(n, ast.ClassDef) and n.name == "WeekTimeSlotRow"
+    )
+    row_src = ast.get_source_segment(cal_src, row_cls) or ""
+    assert 'pos_hint={"top": 1}' in row_src and "text_size" in row_src
+
+    search_src = (FE_DIR / "search_screen.py").read_text(encoding="utf-8")
+    fn_node = next(
+        n for n in ast.parse(search_src).body
+        if isinstance(n, ast.FunctionDef) and n.name == "sort_schedule_results_upcoming_first"
+    )
+    scope: dict = {}
+    exec(compile(ast.Module([fn_node], []), "search_screen", "exec"), scope)
+    sorter = scope["sort_schedule_results_upcoming_first"]
+    events = [
+        {"title": "Old Nov", "start_time": "2026-11-02T08:00:00+07:00"},
+        {"title": "Future Dec", "start_time": "2026-12-05T10:00:00+07:00"},
+        {"title": "Today Dec", "start_time": "2026-12-03T15:00:00+07:00"},
+        {"title": "Old Mid Nov", "start_time": "2026-11-20T09:00:00+07:00"},
+    ]
+    ordered = sorter(events, "2026-12-03")
+    assert [e["title"] for e in ordered] == ["Today Dec", "Future Dec", "Old Mid Nov", "Old Nov"]

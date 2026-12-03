@@ -531,6 +531,7 @@ def request_proposal_slot(
     start_time: datetime,
     end_time: datetime,
     title: str | None = None,
+    now: datetime | None = None,
 ) -> Proposal:
     """validate a user-requested replacement slot against calendar & sleep hours and emit a new proposal."""
     parent = get_proposal(db, owner_id, proposal_id)
@@ -543,7 +544,7 @@ def request_proposal_slot(
     actual_dur = int((new_end - new_start).total_seconds() // 60)
     if new_end <= new_start or not (15 <= actual_dur <= 720):
         raise ProposalError(422, "invalid proposal time range (must be 15..720 minutes)")
-    if new_start < datetime.now(VN_TZ) - timedelta(minutes=5):
+    if _is_past(new_start, now=now):
         raise ProposalError(422, "start time must not be in the past")
 
     req_slot = TimeSlot(new_start, new_end)
