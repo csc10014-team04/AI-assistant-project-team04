@@ -3,8 +3,8 @@ source_url: https://www.math.hcmus.edu.vn/en/dao-tao-dai-hoc/chuong-trinh-chuan/
 site: math
 site_name: Khoa Toán - Tin học
 title: "Faculty of Mathematics and Computer Science - Ngành Thống kê"
-fetched_at: 2026-11-09T00:21:28+07:00
-sha256: f7ab05a147946030af2f51d8adad118d0a2d289a5c4ababb19cee9a9d0b0e63e
+fetched_at: 2026-12-03T08:56:32+07:00
+sha256: 2baa3eee8d897b5149f5387b2a4079204c96b45d4f922446999008e7eb5dbb44
 ---
 
 # Faculty of Mathematics and Computer Science - Ngành Thống kê
@@ -12,6 +12,8 @@ sha256: f7ab05a147946030af2f51d8adad118d0a2d289a5c4ababb19cee9a9d0b0e63e
 # Ngành Thống kê
 
 # Giới thiệu ngành Thống kê
+Details
+Last Updated: 28 September 2026
 Chương trình chuẩn
 Đào tạo cử nhân có nền tảng vững chắc về Toán học, Xác suất, Suy luận thống kê, Mô hình thống kê và Phân tích dữ liệu. Sinh viên có khả năng phân tích, dự báo, đánh giá rủi ro và hỗ trợ ra quyết định trong điều kiện bất định.
 Tra cứu chương trình Các chuyên ngành Cơ hội nghề nghiệp Tra cứu học phần

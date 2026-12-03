@@ -3,8 +3,8 @@ source_url: https://www.math.hcmus.edu.vn/gioi-thieu/logo-khoa
 site: math
 site_name: Khoa Toán - Tin học
 title: "Khoa Toán - Tin học - Biểu tượng Khoa"
-fetched_at: 2026-11-09T00:21:40+07:00
-sha256: f63bf469caf23c9b57c6f75e94911d21df2f16ad7862698f42fd207ff8e4a26d
+fetched_at: 2026-12-03T08:56:44+07:00
+sha256: d2ae5a4c8b67f054ca33690053b4e34087a33356d7de95a100d949541a1e3a3b
 ---
 
 # Khoa Toán - Tin học - Biểu tượng Khoa
@@ -12,6 +12,8 @@ sha256: f63bf469caf23c9b57c6f75e94911d21df2f16ad7862698f42fd207ff8e4a26d
 # Biểu tượng Khoa
 
 # Giới thiệu về Logo Khoa
+Chi tiết
+Cập nhật lần cuối: 23 Tháng 11 2026
 Khoa Toán - Tin học
 
 # BIỂU TƯỢNG KHOA
@@ -47,10 +49,10 @@ Qua các lần điều chỉnh, cấu trúc cốt lõi và ý nghĩa của biể
 ## Ý nghĩa biểu tượng
 
 ### Yếu tố hình học
-Biểu tượng được xây dựng từ những yếu tố hình học cơ bản gồm các đoạn thẳng và hai hình tròn. Hình thức tối giản nhưng giàu tính trừu tượng.
+Biểu tượng được xây dựng từ những yếu tố hình học cơ bản gồm các đoạn thẳng và hai hình elip. Hình thức tối giản nhưng giàu tính trừu tượng.
 
 ### Sự gắn kết
-Hai hình tròn đan xen tượng trưng cho sự gắn kết bền chặt giữa Toán học và Khoa học máy tính. Mỗi lĩnh vực có bản sắc riêng nhưng giao thoa, bổ trợ và thúc đẩy nhau phát triển.
+Hai hình elip đan xen tượng trưng cho sự gắn kết bền chặt giữa Toán học và Khoa học máy tính. Mỗi lĩnh vực có bản sắc riêng nhưng giao thoa, bổ trợ và thúc đẩy nhau phát triển.
 
 ### Tính sáng tạo
 Tùy theo góc nhìn, có thể cảm nhận hình chiếu của một hình trụ hướng lên hoặc hướng xuống. Hiệu ứng thị giác này gợi cảm giác chuyển động, khơi mở trí tưởng tượng và tinh thần sáng tạo.

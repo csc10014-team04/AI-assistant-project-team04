@@ -3,8 +3,8 @@ source_url: https://fbb.hcmus.edu.vn/thoi-khoa-bieu-hoc-ky-2/2025-2026-chuong-tr
 site: fbb
 site_name: Khoa Sinh học - Công nghệ Sinh học
 title: "THỜI KHÓA BIỂU HỌC KỲ 2/2025-2026 CHƯƠNG TRÌNH CHUẨN"
-fetched_at: 2026-11-09T00:18:57+07:00
-sha256: 4593f5d21a602f24e4a4a55a21555d933b10ec5b74053a94c8e013ff4b6b8236
+fetched_at: 2026-12-03T08:54:41+07:00
+sha256: 5deb6c693a7748fa1674ba079c4c95e93abc0975e9d6155323cb4c206ff9a1f7
 ---
 
 # THỜI KHÓA BIỂU HỌC KỲ 2/2025-2026 CHƯƠNG TRÌNH CHUẨN
@@ -13,7 +13,7 @@ Tin từ khoa
 
 # THỜI KHÓA BIỂU HỌC KỲ 2/2025-2026 CHƯƠNG TRÌNH CHUẨN
 Chủ nhật, 25/01/2026, 22:21 GMT+7
-9410 Lượt xem
+9644 Lượt xem
 Thời khoá biểu dành cho sinh viên học kỳ 2/2025-2026 | Chương trình chuẩn
 Lưu ý: Sinh viên lưu ý đọc kỹ các ghi chú trong từng sheet tương ứng. Trước khi đăng ký học phần, sinh viên phải vào link xem lại cập nhật mới nhất.
 
@@ -25,16 +25,18 @@ Lưu ý: Sinh viên lưu ý đọc kỹ các ghi chú trong từng sheet tương
 Tags:
 
 ## Các tin khác
-02/11/2026
+02/12/2026
 
-### Seminar "Bioinformatics with AI: what changes, what doesn’t – a metabolic-disease multi-omics story"
+### [CƠ HỘI GIAO LƯU HỌC THUẬT QUỐC TẾ] CHƯƠNG TRÌNH NGHIÊN CỨU MÙA HÈ LẦN THỨ 17 - SRP 2027 TẠI ĐẠI HỌC TSUKUBA (NHẬT BẢN)
+01/12/2026
 
-### Seminar học thuật "Growing wheat in vertical farms"
+### Đăng ký tham quan gian hàng Hội chợ khoa học - BioXplore năm 2026
+28/11/2026
 
-### BUỔI GIỚI THIỆU VÀ PHỎNG VẤN VỚI ĐẠI HỌC THANH HOA, ĐÀI LOAN
-30/10/2026
+### KẾT QUẢ SINH VIÊN NHẬN HỌC BỔNG QUỸ VƯỢT KHÓ NĂM 2026
+23/11/2026
 
-### BUỔI SEMINAR HỌC THUẬT VÀ GIỚI THIỆU ĐẠI HỌC QUỐC GIA CHONNAM, HÀN QUỐC
-27/10/2026
+### THƯ MỜI THAM DỰ LỄ KỶ NIỆM 20 NĂM THÀNH LẬP VÀ TRAO HỌC BỔNG QUỸ VƯỢT KHÓ
+19/11/2026
 
-### 20 NĂM CÙNG SINH VIÊN VƯỢT KHÓ
+### HỘI THI VĂN NGHỆ VIÊN CHỨC - NGƯỜI LAO ĐỘNG NĂM 2026 ĐỂ LẠI NHIỀU KỶ NIỆM KHÓ QUÊN

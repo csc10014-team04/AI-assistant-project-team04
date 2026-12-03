@@ -3,8 +3,8 @@ source_url: https://www.math.hcmus.edu.vn/dao-tao-dai-hoc/chuong-trinh-chuan
 site: math
 site_name: Khoa Toán - Tin học
 title: "Khoa Toán - Tin học - Chương trình chuẩn"
-fetched_at: 2026-11-09T00:18:30+07:00
-sha256: 1a0dd179063e74a193ee944eb101066df3c716fc48a75200367a71693cbbbe31
+fetched_at: 2026-12-03T08:55:57+07:00
+sha256: d41733193fbbbbdcd7341760326b9deaff47579d7a8005753f5ef93827180ad2
 ---
 
 # Khoa Toán - Tin học - Chương trình chuẩn
@@ -12,6 +12,8 @@ sha256: 1a0dd179063e74a193ee944eb101066df3c716fc48a75200367a71693cbbbe31
 # Chương trình chuẩn
 
 # Giới thiệu chương trình chuẩn
+Chi tiết
+Cập nhật lần cuối: 06 Tháng 7 2026
 Khoa Toán - Tin học
 Chương trình chuẩn là loại hình đào tạo đại trà của Khoa Toán – Tin học, cung cấp nền tảng Toán học, Khoa học tính toán, Khoa học máy tính, Thống kê và Khoa học dữ liệu, đồng thời phát triển năng lực phân tích, tư duy logic và khả năng ứng dụng trong thực tiễn.
 Sinh viên Chương trình chuẩn được xem xét chuyển sang Chương trình tăng cường tiếng Anh nếu có điểm trúng tuyển tương đương.

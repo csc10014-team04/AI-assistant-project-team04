@@ -3,8 +3,8 @@ source_url: https://www.math.hcmus.edu.vn/gioi-thieu/mot-so-tu-lieu-ve-khoa/20-t
 site: math
 site_name: Khoa Toán - Tin học
 title: "Khoa Toán - Tin học - Người cán bộ quân quản năm xưa"
-fetched_at: 2026-11-09T00:21:46+07:00
-sha256: 89600443ed37a9c87a166d93e0eb9fa8096b54b975782a1f5739e7d6ff515813
+fetched_at: 2026-12-03T08:56:50+07:00
+sha256: 6be7b05e2e14d3e1bbbb0d5aca8c0de4e56ef2cbdfa9d41fb2e8a12ac2a82988
 ---
 
 # Khoa Toán - Tin học - Người cán bộ quân quản năm xưa
@@ -12,6 +12,8 @@ sha256: 89600443ed37a9c87a166d93e0eb9fa8096b54b975782a1f5739e7d6ff515813
 # Tư liệu về Khoa
 
 # Người cán bộ quân quản năm xưa
+Chi tiết
+Cập nhật lần cuối: 20 Tháng 3 2020
 NGƯỜI CÁN BỘ QUÂN QUẢN NĂM XƯA
 Cẩm Sương ( ghi theo lời kể của GS.TSKH. Nguyễn Cang )
 Từ Nam ra Bắc….

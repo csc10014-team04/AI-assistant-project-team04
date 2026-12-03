@@ -3,13 +3,18 @@ source_url: https://fbb.hcmus.edu.vn/suc-khoe-va-co-cuoc-song-tot.html
 site: fbb
 site_name: Khoa Sinh học - Công nghệ Sinh học
 title: "Sức khỏe và có cuộc sống tốt"
-fetched_at: 2026-11-09T00:19:55+07:00
-sha256: fa673ea8b7949d07cbdc8183746cd5521b59aaed353781748eef286c9e99cbdc
+fetched_at: 2026-12-03T08:55:38+07:00
+sha256: 76373b1a0e7d00a42d0997eafcf3476ad917818de7118c55364272ba2b549302
 ---
 
 # Sức khỏe và có cuộc sống tốt
 
 # Sức khỏe và có cuộc sống tốt
+- Tổng quan về ngành
+- Tin từ khoa
+- Tin từ các đơn vị trong khoa
+- Tin hoạt động
+- Cựu sinh viên
 Tin xem nhiều
 11/08/2025
 
@@ -22,9 +27,19 @@ Tin xem nhiều
 25/01/2026
 
 ### THỜI KHÓA BIỂU HỌC KỲ 2/2025-2026 CHƯƠNG TRÌNH CHUẨN
-25/01/2025
+13/08/2026
 
-### THỜI KHOÁ BIỂU HỌC KỲ 2/2024-2025 CHƯƠNG TRÌNH CHUẨN
+### THỜI KHÓA BIỂU HỌC KỲ 1/2026-2027 CHƯƠNG TRÌNH ĐỀ ÁN
+28/11/2026
+
+### KẾT QUẢ SINH VIÊN NHẬN HỌC BỔNG QUỸ VƯỢT KHÓ NĂM 2026
+23/11/2026
+
+### THƯ MỜI THAM DỰ LỄ KỶ NIỆM 20 NĂM THÀNH LẬP VÀ TRAO HỌC BỔNG QUỸ VƯỢT KHÓ
+Hai mươi năm trước, với mong muốn tiếp sức cho những sinh viên có hoàn cảnh khó khăn nhưng giàu ý chí vươn lên, một số cựu sinh viên khóa SH92-93 đã chung tay thành lập Quỹ Vượt Khó dành cho sinh viên ngành Sinh học và Công nghệ Sinh học, ...
+19/11/2026
+
+### HỘI THI VĂN NGHỆ VIÊN CHỨC - NGƯỜI LAO ĐỘNG NĂM 2026 ĐỂ LẠI NHIỀU KỶ NIỆM KHÓ QUÊN
 27/10/2026
 
 ### 20 NĂM CÙNG SINH VIÊN VƯỢT KHÓ
@@ -36,15 +51,3 @@ Năm 2026 đánh dấu một cột mốc đặc biệt – 20 năm Quỹ Vượt
 
 ### LỄ TRAO HỌC BỔNG MAI TRẦN NGỌC TIẾNG NĂM 2026: TIẾP SỨC SINH VIÊN VƯỢT KHÓ, NUÔI DƯỠNG ĐAM MÊ KHOA HỌC
 Sáng ngày 12/10/2026, Khoa Sinh học – Công nghệ Sinh học, Trường Đại học Khoa học tự nhiên, ĐHQG-HCM đã tổ chức Lễ trao Học bổng Mai Trần Ngọc Tiếng (MTNT) năm 2026, nhằm ghi nhận những nỗ lực trong học tập, tinh thần vượt khó và ...
-06/10/2026
-
-### Thông báo về Học bổng Quỹ Vượt Khó năm học 2026 - 2027
-Quỹ Vượt Khó (QVK) của cựu sinh viên Khoa Sinh học - Công nghệ Sinh học, Trường Đại học Khoa học tự nhiên, ĐHQG-HCM được thành lập từ năm 2006. Học Bổng Vượt Khó đã góp một phần không nhỏ để hỗ trợ các em sinh viên ...
-13/09/2026
-
-### THƯ NGỎ CÙNG TIẾP SỨC CHO SINH VIÊN QUA HỌC BỔNG MAI TRẦN NGỌC TIẾNG 2026
-Hơn 16 năm qua, Quỹ học bổng Mai Trần Ngọc Tiếng (MTNT) đã trở thành một hoạt động thường niên giàu ý nghĩa của Khoa Sinh học - Công nghệ Sinh học, đồng hành cùng các thế hệ sinh viên trên hành trình học tập và trưởng thành. ...
-04/09/2026
-
-### THÔNG BÁO XÉT CẤP QUỸ HỌC BỔNG MAI TRẦN NGỌC TIẾNG NĂM HỌC 2026-2027
-Quỹ Học bổng Mai Trần Ngọc Tiếng (MTNT) là một hoạt động thường niên có ý nghĩa của Khoa Sinh học - Công nghệ Sinh học, Trường Đại học Khoa học tự nhiên, ĐHQG-HCM. Trong hơn 16 năm qua, Quỹ đã đồng hành và hỗ trợ nhiều thế ...

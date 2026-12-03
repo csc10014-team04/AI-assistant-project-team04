@@ -3,8 +3,8 @@ source_url: https://www.math.hcmus.edu.vn/nghien-cuu/cong-trinh-nghien-cuu
 site: math
 site_name: Khoa Toán - Tin học
 title: "Khoa Toán - Tin học - Công trình nghiên cứu"
-fetched_at: 2026-11-09T00:22:01+07:00
-sha256: 4571614e64fd08fbcece296f259e96cd5feb42a15c28240636f437802a9d4871
+fetched_at: 2026-12-03T08:57:04+07:00
+sha256: 33321817c1cdec093fb7c69974e921e09f7d27ccf8508d9671448f87cdf03ebd
 ---
 
 # Khoa Toán - Tin học - Công trình nghiên cứu
@@ -12,6 +12,8 @@ sha256: 4571614e64fd08fbcece296f259e96cd5feb42a15c28240636f437802a9d4871
 # Công trình nghiên cứu
 
 # Danh sách công bố khoa học
+Chi tiết
+Cập nhật lần cuối: 05 Tháng 7 2026
 Khoa Toán - Tin học
 Các thành tựu nghiên cứu của Khoa Toán – Tin học được công bố trên các tạp chí khoa học, báo cáo tại hội nghị, tham gia vào các đề tài khoa học và đóng góp cho giảng dạy, thực tiễn cũng như cộng đồng học thuật.
 Tập hợp các danh sách công bố khoa học của cán bộ Khoa, được sắp xếp theo năm hoặc năm học để thuận tiện tra cứu.

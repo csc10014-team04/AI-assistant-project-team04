@@ -13,10 +13,66 @@
       "seed_urls": [
         "https://hcmus.edu.vn/",
         "https://hcmus.edu.vn/category/dao-tao/dai-hoc/chuong-trinh-dao-tao-dai-hoc/",
-        "https://hcmus.edu.vn/category/dao-tao/dai-hoc/thong-tin-danh-cho-sinh-vien/"
+        "https://hcmus.edu.vn/category/dao-tao/dai-hoc/thong-tin-danh-cho-sinh-vien/",
+        "https://hcmus.edu.vn/quy-che-dao-tao-trinh-do-dai-hoc-nam-2026/",
+        "https://hcmus.edu.vn/quy-che-dao-tao-trinh-do-dai-hoc/",
+        "https://hcmus.edu.vn/thong-bao-nop-hoc-phi-hoc-ky-1-2026-2027-chuong-trinh-de-an/",
+        "https://hcmus.edu.vn/thong-bao-thu-hoc-phi-hoc-ky-2-nam-hoc-2025-2026-doi-voi-sinh-vien-trinh-do-dai-hoc-cac-chuong-trinh-theo-de-an/",
+        "https://hcmus.edu.vn/chuong-trinh-dao-tao-trinh-do-dai-hoc-khoa-2024/"
       ],
       "content_selector": "#middle",
       "max_fetches": 24
+    },
+    {
+      "id": "stsv",
+      "name": "Sổ tay sinh viên HCMUS",
+      "base_url": "https://stsv.hcmus.edu.vn/",
+      "max_pages": 20,
+      "follow": "site",
+      "max_depth": 1,
+      "seed_urls": [
+        "https://stsv.hcmus.edu.vn/",
+        "https://stsv.hcmus.edu.vn/chinh-sach-hoc-vu",
+        "https://stsv.hcmus.edu.vn/quy-dinh-diem-so-xep-loai-2",
+        "https://stsv.hcmus.edu.vn/chuan-dau-ra-ngoai-ngu",
+        "https://stsv.hcmus.edu.vn/tot-nghiep",
+        "https://stsv.hcmus.edu.vn/hoc-phi-hoc-bong",
+        "https://stsv.hcmus.edu.vn/quy-che-diem-ren-luyen",
+        "https://stsv.hcmus.edu.vn/he-thong-diem-ren-luyen",
+        "https://stsv.hcmus.edu.vn/quy-che-thi",
+        "https://stsv.hcmus.edu.vn/quy-che-khen-thuong-ky-luat",
+        "https://stsv.hcmus.edu.vn/quy-che-sinh-vien",
+        "https://stsv.hcmus.edu.vn/chuong-trinh-dao-tao",
+        "https://stsv.hcmus.edu.vn/ke-hoach-nam-hoc",
+        "https://stsv.hcmus.edu.vn/thu-tuc-hanh-chinh",
+        "https://stsv.hcmus.edu.vn/thuc-tap-ket-noi-doanh-nghiep"
+      ],
+      "max_fetches": 60
+    },
+    {
+      "id": "tuyensinh",
+      "name": "Cổng Tuyển sinh HCMUS",
+      "base_url": "https://tuyensinh.hcmus.edu.vn/",
+      "max_pages": 10,
+      "follow": "site",
+      "max_depth": 1,
+      "seed_urls": [
+        "https://tuyensinh.hcmus.edu.vn/hoc-phi/"
+      ],
+      "max_fetches": 30
+    },
+    {
+      "id": "ctda",
+      "name": "Chương trình Đề án CNTT HCMUS",
+      "base_url": "https://www.ctda.hcmus.edu.vn/vi/",
+      "max_pages": 10,
+      "follow": "site",
+      "max_depth": 1,
+      "seed_urls": [
+        "https://www.ctda.hcmus.edu.vn/vi/",
+        "https://www.ctda.hcmus.edu.vn/vi/2025/10/thong-bao-dang-ky-hoc-phan-khoa-luan-thuc-tap-va-thuc-tap-du-an-tot-nghiep-khoa-2022/"
+      ],
+      "max_fetches": 30
     },
     {
       "id": "fit",

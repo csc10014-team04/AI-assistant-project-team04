@@ -3,13 +3,15 @@ source_url: https://www.math.hcmus.edu.vn/gioi-thieu/hoi-dong-khoa
 site: math
 site_name: Khoa Toán - Tin học
 title: "Khoa Toán - Tin học - Hội đồng Khoa"
-fetched_at: 2026-11-09T00:21:36+07:00
-sha256: 480571f283c4cd50713c66b8ef9e4699ef377589b0e2cf435de01d361c2fc0d6
+fetched_at: 2026-12-03T08:56:40+07:00
+sha256: 30d208b3a7642e6767df3a96021f6f7b832505784a4c06a9c6489b1e58733231
 ---
 
 # Khoa Toán - Tin học - Hội đồng Khoa
 
 # Hội đồng Khoa
+Chi tiết
+Cập nhật lần cuối: 30 Tháng 6 2026
 Khoa Toán - Tin học
 Hội đồng khoa do Hiệu trưởng quyết định thành lập để tư vấn cho Trưởng khoa trong việc triển khai thực hiện các nhiệm vụ của Khoa; tư vấn cho Trưởng khoa trong đổi mới quản lý, đào tạo và nghiên cứu khoa học, chuyển giao công nghệ.
 Hội đồng Khoa của Khoa Toán - Tin học được thành lập theo Quyết định số 551/QĐ-KHTN, ngày 05 tháng 4 năm 2023. Hội đồng gồm Ban Chủ nhiệm Khoa, Trưởng các Bộ môn, các giảng viên có trình độ tiến sĩ trở lên và chuyên gia ngoài Khoa.

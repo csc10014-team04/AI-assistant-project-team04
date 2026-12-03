@@ -3,8 +3,8 @@ source_url: https://www.math.hcmus.edu.vn/gioi-thieu
 site: math
 site_name: Khoa Toán - Tin học
 title: "Khoa Toán - Tin học - Giới thiệu"
-fetched_at: 2026-11-09T00:18:26+07:00
-sha256: 3e99e3e839dd2b75e689c527feec2622bf3a2a982120491e942159f869b9ce14
+fetched_at: 2026-12-03T08:55:53+07:00
+sha256: 01af14953d506870a57af22ddd4b1c2efa24bb190b70cffb0e4272397434dca5
 ---
 
 # Khoa Toán - Tin học - Giới thiệu
@@ -12,6 +12,8 @@ sha256: 3e99e3e839dd2b75e689c527feec2622bf3a2a982120491e942159f869b9ce14
 # Giới thiệu
 
 # Giới thiệu về Khoa Toán - Tin học
+Chi tiết
+Cập nhật lần cuối: 06 Tháng 7 2026
 Khoa Toán - Tin học
 Khoa Toán – Tin học, Trường Đại học Khoa học tự nhiên, Đại học Quốc gia Thành phố Hồ Chí Minh, là đơn vị có bề dày truyền thống trong đào tạo và nghiên cứu Toán học tại khu vực phía Nam, đồng thời phát triển mạnh các lĩnh vực Toán ứng dụng, Toán tin, Khoa học dữ liệu và Thống kê.
 70 Nhân sự chuyên môn 07 Bộ môn 01 Trung tâm 07 Nhân sự hỗ trợ

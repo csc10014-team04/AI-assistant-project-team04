@@ -3,12 +3,13 @@ source_url: https://fbb.hcmus.edu.vn/co-hoi-nghe-nghiep-nganh-sinh-hoc-cnsh.html
 site: fbb
 site_name: Khoa Sinh học - Công nghệ Sinh học
 title: "Co hoi nghe nghiep nganh Sinh hoc - CNSH"
-fetched_at: 2026-11-09T00:19:43+07:00
-sha256: d7f766cfa24d97a47637d992e3b2f69dad759f7c540135241fcbcc0527b28a8a
+fetched_at: 2026-12-03T08:54:51+07:00
+sha256: 9bb6f307320d1a2e881813d4dc36136089e8fa87e64fcfd0845bf994830df508
 ---
 
 # Co hoi nghe nghiep nganh Sinh hoc - CNSH
 
+# Người học
 Cơ hội nghề nghiệp ngành Sinh học - CNSH
 - Tất cả
 - Tin tuyển dụng
