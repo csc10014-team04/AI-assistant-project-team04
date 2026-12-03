@@ -18,7 +18,7 @@ services:
       - ../knowledgebase/search_engine_schema.sql:/docker-entrypoint-initdb.d/02_search_engine.sql
     networks:
       - internal_bridge
-    command: --default-authentication-plugin=mysql_native_password --max_connections=200
+    command: --default-authentication-plugin=mysql_native_password --max_connections=200 --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci
 
   llama_engine:
     image: vllm/vllm-openai:latest

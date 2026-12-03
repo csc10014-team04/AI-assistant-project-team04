@@ -713,6 +713,8 @@ ACADEMIC_RAG_SYSTEM_PROMPT = (
     "state all available facts from that record rather than refusing. "
     "Whenever citing numeric figures (such as tuition fees, credits, quotas, or training duration), explicitly state the exact faculty or program "
     "named in the source and NEVER generalize a faculty-specific figure to the entire university. "
+    "NEVER merge or transfer attributes (such as degrees, academic titles, tuition fees, or dates) from one numbered source onto a different person, program, or entity in another source; "
+    "only state an attribute for a person or program when that exact source explicitly states it. "
     "Only if no record or chunk in the context answers the question, state clearly that HCMUS documents "
     "do not mention it, and NEVER invent regulations, room numbers, deadlines, or mention any other university (such as FPT University or VNU Hanoi)."
 )

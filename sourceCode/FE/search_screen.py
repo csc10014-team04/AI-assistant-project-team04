@@ -28,6 +28,22 @@ from kivy.uix.screenmanager import SlideTransition
 # Import mock data từ file mock_data.py
 from api_client import api
 from event_store import store
+from notifier import VN_TZ
+
+
+def sort_schedule_results_upcoming_first(events: list[dict], today_iso: str) -> list[dict]:
+    """place today and upcoming events first (ascending) before past events (descending)."""
+    upcoming, past = [], []
+    for ev in events:
+        raw_start = str(ev.get("start_time") or "")
+        ev_date = raw_start[:10]
+        if not ev_date or ev_date >= today_iso:
+            upcoming.append(ev)
+        else:
+            past.append(ev)
+    upcoming.sort(key=lambda e: str(e.get("start_time") or ""))
+    past.sort(key=lambda e: str(e.get("start_time") or ""), reverse=True)
+    return [*upcoming, *past]
 
 # ==============================================================================
 # HẰNG SỐ MÀU SẮC
@@ -935,6 +951,13 @@ class SearchScreen(MDScreen):
 
         events = res.get("events", [])
         matching = [event for event in events if self._matches_schedule_filters(event)]
+        if (
+            not (self.txt_search.text or "").strip()
+            and not (getattr(self, "filter_start_date", "") or "").strip()
+            and not (getattr(self, "filter_end_date", "") or "").strip()
+        ):
+            today_iso = datetime.now(VN_TZ).date().isoformat()
+            matching = sort_schedule_results_upcoming_first(matching, today_iso)
 
         self._set_search_results(matching)
 
@@ -963,6 +986,13 @@ class SearchScreen(MDScreen):
             )
             if match_text:
                 matching.append(event)
+
+        if (
+            not (getattr(self, "filter_start_date", "") or "").strip()
+            and not (getattr(self, "filter_end_date", "") or "").strip()
+        ):
+            today_iso = datetime.now(VN_TZ).date().isoformat()
+            matching = sort_schedule_results_upcoming_first(matching, today_iso)
 
         self._set_search_results(matching)
 

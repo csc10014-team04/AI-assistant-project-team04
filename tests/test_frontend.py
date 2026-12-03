@@ -177,3 +177,31 @@ def test_FE13_android_build_spec_declares_network_and_reminder_permissions():
 def test_FE14_backend_address_can_be_saved_on_the_device():
     src = (FE_DIR / "api_client.py").read_text(encoding="utf-8")
     assert "def set_base_url" in src and 'os.getenv("ASSISTANT_API_URL") or saved' in src
+
+
+def test_FE_calendar_label_top_aligned_and_search_upcoming_first():
+    import ast
+
+    cal_src = (FE_DIR / "calendar_screen.py").read_text(encoding="utf-8")
+    row_cls = next(
+        n for n in ast.parse(cal_src).body if isinstance(n, ast.ClassDef) and n.name == "WeekTimeSlotRow"
+    )
+    row_src = ast.get_source_segment(cal_src, row_cls) or ""
+    assert 'pos_hint={"top": 1}' in row_src and "text_size" in row_src
+
+    search_src = (FE_DIR / "search_screen.py").read_text(encoding="utf-8")
+    fn_node = next(
+        n for n in ast.parse(search_src).body
+        if isinstance(n, ast.FunctionDef) and n.name == "sort_schedule_results_upcoming_first"
+    )
+    scope: dict = {}
+    exec(compile(ast.Module([fn_node], []), "search_screen", "exec"), scope)
+    sorter = scope["sort_schedule_results_upcoming_first"]
+    events = [
+        {"title": "Old Nov", "start_time": "2026-11-02T08:00:00+07:00"},
+        {"title": "Future Dec", "start_time": "2026-12-05T10:00:00+07:00"},
+        {"title": "Today Dec", "start_time": "2026-12-03T15:00:00+07:00"},
+        {"title": "Old Mid Nov", "start_time": "2026-11-20T09:00:00+07:00"},
+    ]
+    ordered = sorter(events, "2026-12-03")
+    assert [e["title"] for e in ordered] == ["Today Dec", "Future Dec", "Old Mid Nov", "Old Nov"]
