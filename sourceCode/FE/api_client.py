@@ -86,15 +86,26 @@ CÁCH HOẠT ĐỘNG:
 
 class APIClient:
     # Hằng số mặc định
-    BASE_URL = "http://127.0.0.1:8080" 
+    BASE_URL = "http://127.0.0.1:8080"
+    ANDROID_DEFAULT_BASE_URL = "http://100.75.23.71:8080"
+
+    @classmethod
+    def _default_base_url(cls) -> str:
+        try:
+            from kivy.utils import platform
+            if platform == "android":
+                return cls.ANDROID_DEFAULT_BASE_URL
+        except Exception:
+            pass
+        return cls.BASE_URL
 
     def __init__(self):
         # Thuộc tính instance giúp truy cập qua self.base_url
         # in APIClient.__init__ replace the hard-coded address (8000 is the AI engine, the backend is 8080):
         self.store = JsonStore(os.getenv("FE_SESSION_FILE") or str(FE_DIR / "auth_session.json"))
-        # order: environment variable (desktop) > address saved in the app (phones have no env vars) > localhost
+        # order: environment variable (desktop) > address saved in the app (phones have no env vars) > platform default
         saved = self.store.get("settings").get("base_url") if self.store.exists("settings") else None
-        self.base_url = (os.getenv("ASSISTANT_API_URL") or saved or "http://127.0.0.1:8080").rstrip("/")
+        self.base_url = (os.getenv("ASSISTANT_API_URL") or saved or self._default_base_url()).rstrip("/")
 
         # Phục hồi token từ bộ nhớ cục bộ nếu có
         self.access_token = None
@@ -163,8 +174,10 @@ class APIClient:
         """
         if not stored_value or not isinstance(stored_value, str):
             return None, False
-        if stored_value.startswith(secure_store.PREFIX):
+        if stored_value.startswith(secure_store.KEYSTORE_PREFIX):
             return secure_store.unseal(stored_value), False
+        if stored_value.startswith(secure_store.PREFIX):
+            return secure_store.unseal(stored_value), secure_store.keystore_active()
         if not stored_value.startswith(cls._TOKEN_ENC_PREFIX):
             return stored_value, True
         try:
@@ -415,11 +428,13 @@ class APIClient:
             _retried_auth=True,
         )
 
-    def _request(self, endpoint, method="GET", payload=None, on_success=None, on_failure=None, on_error=None, timeout=None, _retried_auth=False):
+    def _request(self, endpoint, method="GET", payload=None, on_success=None, on_failure=None, on_error=None, timeout=None, _retried_auth=False, extra_headers=None):
         """Hàm cốt lõi xử lý gửi HTTP Request"""
         url = f"{self.base_url}{endpoint}"
         req_body = json.dumps(payload) if payload is not None else None
         headers = self.get_headers()
+        if extra_headers:
+            headers.update(extra_headers)
         # Bỏ header Content-Type nếu request không có body (GET, DELETE) để tránh lỗi một số HTTP server
         if req_body is None and "Content-Type" in headers:
             del headers["Content-Type"]
@@ -966,9 +981,17 @@ class APIClient:
         self._request(f"/api/v1/proposals/{proposal_id}", method="GET",
                       on_success=on_success, on_failure=on_failure, on_error=on_error)
 
-    def confirm_proposal(self, proposal_id, on_success, on_failure, on_error):
-        self._request(f"/api/v1/proposals/{proposal_id}/confirm", method="POST",
-                      on_success=on_success, on_failure=on_failure, on_error=on_error)
+    def confirm_proposal(self, proposal_id, on_success, on_failure, on_error, idempotency_key=None):
+        import uuid
+        key = str(idempotency_key or uuid.uuid4().hex)
+        self._request(
+            f"/api/v1/proposals/{proposal_id}/confirm",
+            method="POST",
+            on_success=on_success,
+            on_failure=on_failure,
+            on_error=on_error,
+            extra_headers={"Idempotency-Key": key},
+        )
 
     def reject_proposal(self, proposal_id, on_success, on_failure, on_error):
         self._request(f"/api/v1/proposals/{proposal_id}/reject", method="POST",

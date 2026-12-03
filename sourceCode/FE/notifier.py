@@ -195,7 +195,7 @@ def _default_timer(delay_seconds, callback):
         return t
 
 
-def _android_notify(title: str, message: str) -> bool:
+def _android_notify(title: str, message: str, event_id: int | None = None) -> bool:
     """
     Gửi system notification qua Android NotificationManager + NotificationChannel (API 26+).
     Dùng jnius trực tiếp để tránh plyer fail silently trên p4a.
@@ -237,6 +237,8 @@ def _android_notify(title: str, message: str) -> bool:
         builder.setContentText(str(message))
         builder.setAutoCancel(True)
 
+        notif_id = alarm_queue.notification_id_for(event_id)
+
         # Tạo PendingIntent mở lại app khi bấm vào notification
         Intent = autoclass("android.content.Intent")
         PendingIntent = autoclass("android.app.PendingIntent")
@@ -247,15 +249,12 @@ def _android_notify(title: str, message: str) -> bool:
             launch_intent.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
             pi = PendingIntent.getActivity(
                 activity,
-                0,
+                notif_id,
                 launch_intent,
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE,
             )
             builder.setContentIntent(pi)
 
-        # Dùng event_id làm notification id để có thể cancel sau
-        import time
-        notif_id = int(time.time()) & 0xFFFF
         nm.notify(notif_id, builder.build())
         return True
     except Exception as exc:
@@ -263,13 +262,13 @@ def _android_notify(title: str, message: str) -> bool:
         return False
 
 
-def _default_notify(title: str, message: str) -> None:
+def _default_notify(title: str, message: str, event_id: int | None = None) -> None:
     """
     Gửi system notification: thử Android native trước, fallback sang plyer, cuối cùng print.
     """
     from kivy.utils import platform
     if platform == "android":
-        if _android_notify(title, message):
+        if _android_notify(title, message, event_id=event_id):
             return
     # Fallback: plyer (desktop hoặc khi jnius không có)
     try:
@@ -442,7 +441,10 @@ class ReminderScheduler:
         shown_by_service = self._take_over_from_service(event_id)
         # Báo thông báo hệ thống qua plyer bằng tiếng Anh đồng bộ với giao diện
         if not shown_by_service:
-            self.notify("Upcoming Event", msg_text)
+            if self.notify is _default_notify:
+                _default_notify("Upcoming Event", msg_text, event_id=event_id)
+            else:
+                self.notify("Upcoming Event", msg_text)
 
         # Báo cáo việc đã chuyển giao thông báo tới người dùng (delivery audit)
         # (an alarm the service showed is reported with its real time by report_service_deliveries)
@@ -595,9 +597,71 @@ def _device_queue() -> str | None:
     return _get_alarm_queue_path()
 
 
+def _build_service_pending_intent(activity, event_id: int):
+    from jnius import autoclass  # type: ignore
+
+    Intent = autoclass("android.content.Intent")
+    PendingIntent = autoclass("android.app.PendingIntent")
+    service_cls = autoclass("org.team04.universityassistant.ServiceNotification_service")
+    intent = Intent(activity, service_cls)
+    req_code = alarm_queue.notification_id_for(event_id)
+    flags = PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+    try:
+        BuildVersion = autoclass("android.os.Build$VERSION")
+        if BuildVersion.SDK_INT >= 26:
+            return PendingIntent.getForegroundService(activity, req_code, intent, flags)
+    except Exception:
+        pass
+    return PendingIntent.getService(activity, req_code, intent, flags)
+
+
+def _schedule_android_alarm_manager(event_id: int, fire_epoch_ms: int) -> None:
+    """Arm Android AlarmManager (RTC_WAKEUP) to wake the reminder service even in Doze mode."""
+    try:
+        from jnius import autoclass  # type: ignore
+
+        PythonActivity = autoclass("org.kivy.android.PythonActivity")
+        activity = PythonActivity.mActivity
+        if activity is None:
+            return
+        Context = autoclass("android.content.Context")
+        AlarmManager = autoclass("android.app.AlarmManager")
+        BuildVersion = autoclass("android.os.Build$VERSION")
+        am = activity.getSystemService(Context.ALARM_SERVICE)
+        pi = _build_service_pending_intent(activity, event_id)
+        can_exact = True
+        if BuildVersion.SDK_INT >= 31:
+            try:
+                can_exact = bool(am.canScheduleExactAlarms())
+            except Exception:
+                can_exact = False
+        if can_exact:
+            am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, int(fire_epoch_ms), pi)
+        else:
+            am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, int(fire_epoch_ms), pi)
+    except Exception as exc:
+        print(f"[REMINDER] AlarmManager schedule failed: {exc}")
+
+
+def _cancel_android_alarm_manager(event_id: int) -> None:
+    try:
+        from jnius import autoclass  # type: ignore
+
+        PythonActivity = autoclass("org.kivy.android.PythonActivity")
+        activity = PythonActivity.mActivity
+        if activity is None:
+            return
+        Context = autoclass("android.content.Context")
+        am = activity.getSystemService(Context.ALARM_SERVICE)
+        pi = _build_service_pending_intent(activity, event_id)
+        am.cancel(pi)
+    except Exception as exc:
+        print(f"[REMINDER] AlarmManager cancel failed: {exc}")
+
+
 def android_alarm(event_id: int, fire_epoch_ms: int, title: str) -> bool:
     """
-    Android only: ghi alarm vào alarm_queue.json và đảm bảo background service đang chạy,
+    Android only: ghi alarm vào alarm_queue.json, đặt AlarmManager RTC_WAKEUP và khởi động service,
     để notification fire kể cả khi app bị đóng. Trả về False khi chạy trên PC.
     """
     try:
@@ -613,7 +677,10 @@ def android_alarm(event_id: int, fire_epoch_ms: int, title: str) -> bool:
             "message": f"{title} - upcoming event reminder",
         })
 
-        # 2. Khởi động background service (nếu chưa chạy, p4a sẽ start mới; nếu đang chạy thì no-op)
+        # 2. Đặt AlarmManager RTC_WAKEUP để đánh thức service khi máy ở chế độ Doze
+        _schedule_android_alarm_manager(event_id, fire_epoch_ms)
+
+        # 3. Khởi động background service (nếu chưa chạy, p4a sẽ start mới; nếu đang chạy thì no-op)
         try:
             from android import AndroidService  # type: ignore
             svc = AndroidService("University Life Assistant", "Reminder service active")
@@ -629,12 +696,15 @@ def android_alarm(event_id: int, fire_epoch_ms: int, title: str) -> bool:
 
 def cancel_android_alarm(event_id: int) -> bool:
     """
-    Hủy alarm: xóa khỏi alarm_queue.json để background service không fire nữa.
+    Hủy alarm: xóa khỏi alarm_queue.json và hủy AlarmManager PendingIntent.
     Trả về False khi chạy trên PC hoặc khi event_id không có trong queue.
     """
     try:
         queue = _device_queue()
-        return False if queue is None else alarm_queue.remove(queue, event_id)
+        if queue is None:
+            return False
+        _cancel_android_alarm_manager(event_id)
+        return alarm_queue.remove(queue, event_id)
     except Exception as exc:
         print(f"[REMINDER] cancel_android_alarm failed: {exc}")
         return False

@@ -60,3 +60,22 @@ def test_FB07_offline_parser_handles_time_ranges_and_clock_times(text, title, mi
 ])
 def test_FB08_offline_parser_strips_english_dates_tod_and_boilerplate(text, expected_title):
     assert fallback.parse_request(text)["title"] == expected_title
+
+
+def test_FB09_compute_offline_free_slots_respects_events_sleep_and_deadlines():
+    events = [
+        {"start_time": "2026-11-10T08:00:00+07:00", "end_time": "2026-11-10T10:00:00+07:00", "kind": "CLASS"},
+        {"start_time": "2026-11-10T14:00:00+07:00", "end_time": "2026-11-10T14:00:00+07:00", "kind": "DEADLINE"},
+    ]
+    slots = fallback.compute_offline_free_slots(
+        events,
+        "2026-11-10T06:30:00+07:00",
+        "2026-11-10T23:30:00+07:00",
+        60,
+        sleep_start="23:30",
+        sleep_end="06:30",
+        min_break_minutes=15,
+    )
+    assert len(slots) == 2
+    assert slots[0]["start_time"].endswith("06:30:00+07:00") and slots[0]["end_time"].endswith("07:45:00+07:00")
+    assert slots[1]["start_time"].endswith("10:15:00+07:00") and slots[1]["end_time"].endswith("23:30:00+07:00")

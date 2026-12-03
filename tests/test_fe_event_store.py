@@ -81,7 +81,7 @@ def test_ES07_listeners_are_told_when_the_events_change():
 def test_ES08_screens_read_the_store_and_never_the_mock_list_directly():
     for name in ("calendar_screen.py", "search_screen.py"):
         src = (FE_DIR / name).read_text(encoding="utf-8")
-        assert "store.events" in src and "from mock_data import" not in src and "mock_events" not in src, name
+        assert ("store.events" in src or "store.by_date()" in src) and "from mock_data import" not in src and "mock_events" not in src, name
     assert 'event.get("important"' not in (FE_DIR / "search_screen.py").read_text(encoding="utf-8")  # field is is_important
 
 
@@ -117,3 +117,27 @@ def test_ST03_status_server_has_its_own_health_endpoint(status_app):
     from fastapi.testclient import TestClient
 
     assert TestClient(status_app.app).get("/health").json() == {"status": "ok"}
+
+
+def test_ES04_by_date_and_suggestions_by_date_cache_and_calendar_uses_them():
+    import sys
+    from datetime import date
+
+    sys.path.insert(0, str(FE_DIR))
+    import event_store
+
+    s = event_store.EventStore()
+    s.set_events([
+        {"id": 1, "title": "Math", "start_time": "2026-11-10T08:00:00+07:00", "end_time": "2026-11-10T09:00:00+07:00", "kind": "CLASS"},
+    ], demo=False)
+    s.suggestions = [
+        {"id": None, "title": "Study", "start_time": "2026-11-10T14:00:00+07:00", "end_time": "2026-11-10T15:00:00+07:00", "kind": "SUGGESTED", "proposal_id": 9},
+    ]
+    assert s.by_date() is s.by_date()
+    assert s.suggestions_by_date() is s.suggestions_by_date()
+    assert len(s.by_date()[date(2026, 11, 10)]) == 1
+    assert len(s.suggestions_by_date()[date(2026, 11, 10)]) == 1
+
+    cal_src = (FE_DIR / "calendar_screen.py").read_text(encoding="utf-8")
+    assert "store.refresh(api)" not in cal_src.split("def on_menu_or_back")[1].split("def render_month_view")[0]
+    assert "suggestions_by_date()" in cal_src

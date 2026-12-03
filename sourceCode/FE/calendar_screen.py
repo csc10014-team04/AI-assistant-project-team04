@@ -1062,9 +1062,9 @@ class CalendarHomeScreen(MDScreen):
             self.content_sm.transition.direction = 'right'
             self.content_sm.current = "month_view"
             self.btn_menu.icon = "menu"
-            # Vẽ lại lịch tháng ngay từ cache và đồng bộ lại từ server để phản ánh mọi thay đổi vừa thực hiện ở lịch tuần
+            # Vẽ lại lịch tháng ngay từ cache; chỉ tải thêm từ server nếu tháng hiển thị nằm ngoài khoảng đã cache
             self.render_month_view()
-            Clock.schedule_once(lambda dt: store.refresh(api), 0.05)
+            Clock.schedule_once(lambda dt: self._ensure_loaded_for(datetime(self.display_year, self.display_month, 1).date()), 0.05)
         # Nếu đang ở chế độ xem tháng (icon là menu), tiến hành mở SideBarMenu
         else:
             self.side_menu.open()
@@ -1076,7 +1076,7 @@ class CalendarHomeScreen(MDScreen):
             self.content_sm.transition.direction = 'left'
             self.content_sm.current = "week_view"
             self.btn_menu.icon = "arrow-left"
-            Clock.schedule_once(lambda dt: store.refresh(api), 0.05)
+            Clock.schedule_once(lambda dt: self._ensure_loaded_for(self.current_week_start), 0.05)
 
     def render_month_view(self):
         self.update_top_title()
@@ -1084,13 +1084,9 @@ class CalendarHomeScreen(MDScreen):
         month_days = cal.monthdatescalendar(self.display_year, self.display_month)
         flat_days = [day_date for week in month_days for day_date in week]
 
-        # [TÍNH TOÁN DỮ LIỆU] Nhóm toàn bộ mốc thời gian sự kiện theo ngày
-        events_by_date = {}
-        for ev in [*store.events, *store.suggestions]:
-            ev_date = datetime.fromisoformat(ev["start_time"]).date()
-            if ev_date not in events_by_date:
-                events_by_date[ev_date] = []
-            events_by_date[ev_date].append(ev)
+        # [TÍNH TOÁN DỮ LIỆU] Tra cứu O(1) theo ngày từ cache của EventStore
+        events_by_date = store.by_date()
+        suggestions_by_date = store.suggestions_by_date()
 
         # Đẩy dữ liệu hiển thị vào Node
         for i, node in enumerate(self.day_nodes):
@@ -1099,7 +1095,7 @@ class CalendarHomeScreen(MDScreen):
                 node.update_data(day_date, day_date.month == self.display_month, day_date == self.today)
                 
                 # Gọi hàm set_events để Node vẽ các vạch ngang
-                day_events = events_by_date.get(day_date, [])
+                day_events = events_by_date.get(day_date, []) + suggestions_by_date.get(day_date, [])
                 node.set_events(day_events)
             else:
                 node.opacity = 0
@@ -1128,36 +1124,33 @@ class CalendarHomeScreen(MDScreen):
             
         deadlines_by_col = {c: [] for c in range(7)}
 
-        # --- LỌC & XỬ LÝ CHUYỂN ĐỔI DỮ LIỆU ---
-        # suggestions first, so real events are drawn on top of them
-        for raw_ev in [*store.suggestions, *store.events]:
-            start_dt = datetime.fromisoformat(raw_ev["start_time"])
-            end_dt = datetime.fromisoformat(raw_ev["end_time"])
+        # --- LỌC & XỬ LÝ CHUYỂN ĐỔI DỮ LIỆU (chỉ duyệt 7 ngày của tuần hiện tại qua index) ---
+        events_by_date = store.by_date()
+        suggestions_by_date = store.suggestions_by_date()
+        for col_index in range(7):
+            col_date = self.current_week_start + timedelta(days=col_index)
+            # suggestions first, so real events are drawn on top of them
+            for raw_ev in [*suggestions_by_date.get(col_date, []), *events_by_date.get(col_date, [])]:
+                start_dt = datetime.fromisoformat(raw_ev["start_time"])
+                end_dt = datetime.fromisoformat(raw_ev["end_time"])
 
-            # Tính vị trí cột dựa trên khoảng cách giữa ngày sự kiện và ngày bắt đầu tuần (Thứ 2) của UI
-            col_index = (start_dt.date() - self.current_week_start).days
+                # Tính toán giờ và thời lượng để vẽ UI
+                start_h = start_dt.hour
+                start_m = start_dt.minute
+                duration = int((end_dt - start_dt).total_seconds() / 60)
 
-            # [QUAN TRỌNG NHẤT]: Bỏ qua sự kiện nếu ngày của nó không nằm trong tuần hiện tại (0 -> 6)
-            if not (0 <= col_index <= 6):
-                continue
+                # Gắn các thông số tính toán được
+                processed_ev = raw_ev.copy()
+                processed_ev["col"] = col_index
+                processed_ev["start_h"] = start_h
+                processed_ev["start_m"] = start_m
+                processed_ev["duration"] = duration
 
-            # Tính toán giờ và thời lượng để vẽ UI
-            start_h = start_dt.hour
-            start_m = start_dt.minute
-            duration = int((end_dt - start_dt).total_seconds() / 60)
-
-            # Gắn các thông số tính toán được
-            processed_ev = raw_ev.copy()
-            processed_ev["col"] = col_index
-            processed_ev["start_h"] = start_h
-            processed_ev["start_m"] = start_m
-            processed_ev["duration"] = duration
-
-            # Gom deadline theo cột ngày hoặc vẽ lên Timeline
-            if processed_ev["kind"] == "DEADLINE":
-                deadlines_by_col[col_index].append(processed_ev)
-            else:
-                self.event_overlay.add_widget(EventBlock(event_data=processed_ev, col_index=col_index))
+                # Gom deadline theo cột ngày hoặc vẽ lên Timeline
+                if processed_ev["kind"] == "DEADLINE":
+                    deadlines_by_col[col_index].append(processed_ev)
+                else:
+                    self.event_overlay.add_widget(EventBlock(event_data=processed_ev, col_index=col_index))
 
         # Hiển thị DeadlineBanner theo quy tắc 1 deadline vs nhiều deadlines
         for col, dls in deadlines_by_col.items():

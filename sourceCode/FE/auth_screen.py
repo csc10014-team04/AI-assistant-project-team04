@@ -196,6 +196,9 @@ class ServerConfigModal(ModalView):
             self.err_lbl.text_color = RED_COLOR
             self.err_lbl.text = "URL start with http:// or https://"
             return None
+        if new_url.startswith("http://") and not new_url.startswith(("http://127.0.0.1", "http://localhost", "http://10.0.2.2")):
+            self.err_lbl.text_color = [0.85, 0.45, 0, 1]
+            self.err_lbl.text = "Note: HTTP is unencrypted; use HTTPS for production."
         return new_url
 
     def _test_connection(self, *args):

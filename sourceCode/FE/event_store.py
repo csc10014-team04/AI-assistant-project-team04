@@ -63,11 +63,14 @@ class EventStore:
         self.cached_start: date | None = None
         self.cached_end: date | None = None
         self._listeners: list = []
+        self._events_by_date_cache: tuple[object, int, dict[date, list[dict]]] | None = None
+        self._suggestions_by_date_cache: tuple[object, int, dict[date, list[dict]]] | None = None
 
     # ---- content ----------------------------------------------------------------------------
     def set_events(self, raw_events: list[dict], demo: bool = False) -> None:
         cleaned = [e for e in (normalize(r) for r in raw_events) if e]
         self.events = sorted(cleaned, key=lambda e: e["start_time"])
+        self._events_by_date_cache = None
         self.is_demo = demo
         for listener in list(self._listeners):
             listener()
@@ -78,13 +81,32 @@ class EventStore:
         self.cached_start = None
         self.cached_end = None
         self.suggestions = []
+        self._suggestions_by_date_cache = None
         self.set_events(list(mock_events), demo=True)
+
+    @staticmethod
+    def _group_by_date(items: list[dict]) -> dict[date, list[dict]]:
+        grouped: dict[date, list[dict]] = defaultdict(list)
+        for e in items:
+            grouped[datetime.fromisoformat(e["start_time"]).date()].append(e)
+        return grouped
 
     def by_date(self) -> dict[date, list[dict]]:
         """events grouped by the local date they start on (O(1) lookup per calendar cell)."""
-        grouped: dict[date, list[dict]] = defaultdict(list)
-        for e in self.events:
-            grouped[datetime.fromisoformat(e["start_time"]).date()].append(e)
+        cache = self._events_by_date_cache
+        if cache is not None and cache[0] is self.events and cache[1] == len(self.events):
+            return cache[2]
+        grouped = self._group_by_date(self.events)
+        self._events_by_date_cache = (self.events, len(self.events), grouped)
+        return grouped
+
+    def suggestions_by_date(self) -> dict[date, list[dict]]:
+        """pending AI suggestions grouped by local start date."""
+        cache = self._suggestions_by_date_cache
+        if cache is not None and cache[0] is self.suggestions and cache[1] == len(self.suggestions):
+            return cache[2]
+        grouped = self._group_by_date(self.suggestions)
+        self._suggestions_by_date_cache = (self.suggestions, len(self.suggestions), grouped)
         return grouped
 
     def on_change(self, callback) -> None:

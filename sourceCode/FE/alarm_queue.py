@@ -125,3 +125,13 @@ def forget_delivered(queue_path: str, event_id: int, fire_at_epoch: float) -> No
     with _locked(queue_path):
         path = _delivered_path(queue_path)
         _write(path, [item for item in _read(path) if not _same(item, event_id, fire_at_epoch)])
+
+
+def notification_id_for(event_id: int | None = None) -> int:
+    """Return a consistent positive 15-bit Android notification ID for both app and service."""
+    if event_id is not None and not isinstance(event_id, bool):
+        try:
+            return int(event_id) & 0x7FFF
+        except (TypeError, ValueError):
+            pass
+    return int(time.time()) & 0x7FFF

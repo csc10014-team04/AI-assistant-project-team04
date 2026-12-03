@@ -559,7 +559,7 @@ class SearchScreen(MDScreen):
     # --- POPUP BỘ LỌC ---
     def open_filter_modal(self, *args):
         from event_modals import DatePickerModal
-        from api_client import VN_TZ
+        from notifier import VN_TZ
         self.filter_modal = ModalView(
             size_hint=(0.92, None), height=dp(440),
             background_color=[0, 0, 0, 0.5], auto_dismiss=True

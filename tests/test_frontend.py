@@ -177,3 +177,51 @@ def test_FE13_android_build_spec_declares_network_and_reminder_permissions():
 def test_FE14_backend_address_can_be_saved_on_the_device():
     src = (FE_DIR / "api_client.py").read_text(encoding="utf-8")
     assert "def set_base_url" in src and 'os.getenv("ASSISTANT_API_URL") or saved' in src
+
+
+def test_FE15_android_default_backend_url_and_search_filter_vn_tz(monkeypatch):
+    import sys
+    import kivy.utils
+    sys.path.insert(0, str(FE_DIR))
+    import api_client
+
+    monkeypatch.setattr(kivy.utils, "platform", "android", raising=False)
+    assert api_client.APIClient._default_base_url() == "http://100.75.23.71:8080"
+    monkeypatch.setattr(kivy.utils, "platform", "win", raising=False)
+    assert api_client.APIClient._default_base_url() == "http://127.0.0.1:8080"
+
+    search_src = (FE_DIR / "search_screen.py").read_text(encoding="utf-8")
+    assert "from api_client import VN_TZ" not in search_src
+    assert "from notifier import VN_TZ" in search_src
+
+
+def test_FE16_chat_batch_sync_and_saf_background_streaming():
+    chat_src = (FE_DIR / "chat_screen.py").read_text(encoding="utf-8")
+    assert "def _sync_active_cards_batch" in chat_src
+    assert "list_pending_proposals" in chat_src
+
+    modals_src = (FE_DIR / "event_modals.py").read_text(encoding="utf-8")
+    saf_block = modals_src.split("def _on_saf_result")[1].split("def _on_plyer_file_selected")[0]
+    assert "threading.Thread(" in saf_block
+    assert "b & 0xFF" in saf_block
+    assert "jnius.detach()" in saf_block
+
+
+def test_FE17_security_idempotency_alarm_manager_attach_and_requirements():
+    sec_src = (FE_DIR / "secure_store.py").read_text(encoding="utf-8")
+    assert "AndroidKeyStore" in sec_src and "AES/GCM/NoPadding" in sec_src
+
+    api_src = (FE_DIR / "api_client.py").read_text(encoding="utf-8")
+    assert "Idempotency-Key" in api_src
+
+    chat_src = (FE_DIR / "chat_screen.py").read_text(encoding="utf-8")
+    assert "[DEBUG PROPOSAL TIME DATA]" not in chat_src
+    assert "btn_attach" in chat_src and "compute_offline_free_slots" in chat_src
+
+    notif_src = (FE_DIR / "notifier.py").read_text(encoding="utf-8")
+    assert "setExactAndAllowWhileIdle" in notif_src and "_cancel_android_alarm_manager" in notif_src
+
+    sidebar_src = (FE_DIR / "side_bar_menu.py").read_text(encoding="utf-8")
+    assert "natural_language_preference" in sidebar_src
+
+    assert (FE_DIR / "requirements-frontend.txt").is_file()

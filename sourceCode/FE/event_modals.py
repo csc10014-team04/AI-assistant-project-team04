@@ -1,5 +1,6 @@
 import os
 import re
+import threading
 from datetime import datetime, date, time, timedelta
 from kivy.uix.modalview import ModalView
 from kivy.uix.widget import Widget
@@ -1840,23 +1841,32 @@ class ImportStep1Modal(ModalView):
         if uri is None:
             return
 
-        # Copy content URI → file tạm trong app private dir để open() bình thường
-        Clock.schedule_once(lambda dt: self._copy_uri_and_select(uri), 0)
+        # Copy content URI → file tạm trên worker thread để không làm đơ UI
+        self.lbl_file.text = "Loading selected file..."
+        self.lbl_file.theme_text_color = "Primary"
+        self.btn_analyze.disabled = True
+        threading.Thread(
+            target=self._copy_uri_and_select,
+            args=(uri,),
+            daemon=True,
+        ).start()
 
     def _copy_uri_and_select(self, uri):
         """
-        Đọc nội dung file từ content URI qua ContentResolver,
-        ghi vào file tạm trong app private dir, rồi gọi select_path().
+        Đọc nội dung file từ content URI qua ContentResolver trên background thread,
+        stream ra file tạm trong app private dir, rồi gọi select_path() trên main thread.
         """
+        stream = None
+        cursor = None
         try:
             from jnius import autoclass  # type: ignore
             PythonActivity = autoclass("org.kivy.android.PythonActivity")
             activity = PythonActivity.mActivity
+            if activity is None:
+                raise RuntimeError("Android activity unavailable")
             cr = activity.getContentResolver()
 
             # Lấy tên file gốc từ metadata
-            DocumentsContract = autoclass("android.provider.DocumentsContract")
-            Cursor = autoclass("android.database.Cursor")
             OpenableColumns = autoclass("android.provider.OpenableColumns")
 
             original_name = "imported_schedule"
@@ -1865,32 +1875,54 @@ class ImportStep1Modal(ModalView):
                 if cursor is not None and cursor.moveToFirst():
                     idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
                     if idx >= 0:
-                        original_name = cursor.getString(idx)
-                    cursor.close()
+                        candidate = cursor.getString(idx)
+                        if candidate:
+                            original_name = os.path.basename(str(candidate)) or original_name
             except Exception:
                 pass
+            finally:
+                if cursor is not None:
+                    try:
+                        cursor.close()
+                    except Exception:
+                        pass
 
-            # Đọc bytes qua InputStream
+            # Stream bytes theo từng chunk ra file tạm (chuyển signed Java byte -> 0..255)
             stream = cr.openInputStream(uri)
-            buf = []
-            byte_arr = [0] * 4096
-            while True:
-                n = stream.read(byte_arr)
-                if n < 0:
-                    break
-                buf.extend(byte_arr[:n])
-            stream.close()
+            if stream is None:
+                raise RuntimeError("Cannot open selected file stream")
 
-            # Ghi ra file tạm
             tmp_dir = activity.getFilesDir().getAbsolutePath()
             tmp_path = os.path.join(tmp_dir, original_name)
+            byte_arr = [0] * 8192
             with open(tmp_path, "wb") as f:
-                f.write(bytes(buf))
+                while True:
+                    n = stream.read(byte_arr)
+                    if n < 0:
+                        break
+                    if n > 0:
+                        f.write(bytes(b & 0xFF for b in byte_arr[:n]))
 
-            self.select_path(tmp_path)
+            Clock.schedule_once(lambda dt, p=tmp_path: self.select_path(p), 0)
         except Exception as exc:
-            self.lbl_file.text = f"Error reading file: {exc}"
-            self.lbl_file.theme_text_color = "Error"
+            err_msg = str(exc)
+
+            def _show_err(_dt, msg=err_msg):
+                self.lbl_file.text = f"Error reading file: {msg}"
+                self.lbl_file.theme_text_color = "Error"
+
+            Clock.schedule_once(_show_err, 0)
+        finally:
+            if stream is not None:
+                try:
+                    stream.close()
+                except Exception:
+                    pass
+            try:
+                import jnius
+                jnius.detach()
+            except Exception:
+                pass
 
     def _on_plyer_file_selected(self, selection):
         """Fallback callback từ plyer.filechooser."""
