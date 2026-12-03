@@ -51,16 +51,21 @@ hoặc thao tác Confirm / Reject / Reset + JWT Token
    |       |
    |       +--> [Nhánh 2c - AI lỗi / quá 3s]: Ghi AiErrorLog, chạy bộ trích xuất quy tắc dự phòng:
    |            - Ý định xếp/đổi lịch -> trả danh sách giờ trống 15 phút (fallback_mode = true).
-   |            - delete_event / unknown -> trả hướng dẫn thao tác (fallback_mode = false).
+   |              (Phân biệt `QueueWaitTimeout` hết hạn chờ hàng đợi với lỗi model trực tiếp).
+   |            - Yêu cầu xóa/dời sự kiện sẵn có (không qua nút Reschedule) -> nhắc dùng Search/Calendar (fallback_mode = false).
+   |            - unknown -> trả hướng dẫn thao tác (fallback_mode = false).
    |
    +--> Bước 3 (Tìm giờ trống & Chấm điểm Tất định - Python Sort-and-Sweep < 200ms):
    |    Quy đổi cửa sổ thời gian & khóa cận trên theo hạn chót (window_end <= deadline) -> trừ lịch bận,
    |    giờ ngủ, nghỉ đệm và excluded_slots -> chọn slot tối ưu (kể cả trong khoảng giờ rộng như 2pm-5pm)
-   |    hoặc chia nhỏ khối việc -> lưu nháp Task (PENDING) + Proposal (PROPOSED) vào MySQL -> trả Proposal Card.
+   |    hoặc chia nhỏ khối việc -> lưu nháp Task (PENDING) + Proposal (PROPOSED) vào MySQL -> trả Proposal Card
+   |    và hiển thị slot gợi ý mờ (`SUGGESTED`) trên lịch thông qua `GET /api/v1/proposals`.
+   |    (Nếu giờ yêu cầu cụ thể bị trùng lịch, trả tên tối đa 3 sự kiện trùng qua `_describe_clashes`).
    |
    +--> Bước 4 (Xác nhận của Người dùng ở lượt tương tác tiếp theo - Confirm / Reject):
-   |    Khi bấm Confirm, kiểm tra trùng lịch cứng lần cuối (check_hard_conflict) rồi mới đổi
-   |    Proposal sang CONFIRMED, Task sang SCHEDULED và tạo Event chính thức (AI_CREATED) + Reminder.
+   |    Khi bấm Confirm, lấy khóa hàng `lock_user_calendar` tránh ghi đè song song và kiểm tra
+   |    trùng lịch cứng lần cuối (`check_hard_conflict`) trước khi đổi Proposal sang CONFIRMED,
+   |    Task sang SCHEDULED và tạo Event chính thức (AI_CREATED) + Reminder.
    |
    +--> [OUTPUT]: Thẻ Đề xuất (PROPOSED) / Câu hỏi làm rõ / Nút điều hướng / Khung chọn thủ công.
 ```
@@ -87,15 +92,15 @@ hoặc thao tác Confirm / Reject / Reset + JWT Token
    * **Nhánh `[8b: missing title/duration or vague date]` (Thiếu thông tin bắt buộc):**
      * Nếu câu thiếu tên hoạt động (`title`), thiếu thời lượng (`duration_minutes`), chỉ đưa khung giờ trống trơn không có việc cần làm, hoặc dùng cụm ngày mơ hồ, hệ thống lưu bản ghi `PendingClarification` (hiệu lực 10 phút) vào MySQL và trả về `needs_clarification = true` kèm câu hỏi làm rõ cụ thể (`12`), chưa sinh dòng nào trong bảng `proposals`.
    * **Nhánh `[8c: valid intent]` -> `9 -> 10 -> 11 -> 12` (Đủ thông tin - Tìm và Lưu nháp Đề xuất):**
-     * **`8c -> 9`:** `Orchestrator` truyền `NluResult` (gồm cửa sổ `[window_start, window_end]` đã khóa cận trên theo `deadline`, cùng `requested_start/requested_end` nếu có), danh sách sự kiện, cấu hình nghỉ ngơi và `excluded_slots` sang `Scheduling Engine` để quét giờ trống (`< 200ms`), chọn khung giờ tối ưu (hoặc tách khối nếu cần).
+     * **`8c -> 9`:** `Orchestrator` truyền `NluResult` (gồm cửa sổ `[window_start, window_end]` đã khóa cận trên theo `deadline`, cùng `requested_start/requested_end` nếu có), danh sách sự kiện, cấu hình nghỉ ngơi và `excluded_slots` sang `Scheduling Engine` để quét giờ trống (`< 200ms`), chọn khung giờ tối ưu (hoặc tách khối nếu cần). Khi người dùng yêu cầu giờ cụ thể nhưng không còn chỗ, `_describe_clashes` ([`routers/assistant.py`](routers/assistant.py)) liệt kê tối đa 3 sự kiện trùng giờ ngay trong thông báo giải thích. Ngoài ra, nếu câu lệnh yêu cầu xóa hoặc dời một sự kiện có sẵn ngoài luồng bấm nút `Reschedule`, `existing_event_request` trả thông báo nhắc dùng `Search` hoặc `Calendar`.
      * **`10` (Lưu nháp Proposal vào DB trước khi trả về UI):** Chỉ khi tìm được khung giờ phù hợp, nếu là đổi lịch hệ thống mới chuyển đề xuất cha sang `RESCHEDULED`, sau đó lưu `Task (status = PENDING)` và `Proposal (status = PROPOSED)` vào `MySQL` để sinh `proposal_id` thật (lúc này bảng `events` **chưa** có sự kiện mới).
-     * **`11 -> 12`:** `Orchestrator` trả thẻ `Proposal Card` (chứa `id`, giờ đề xuất `+07:00`, giải thích `rationale`) qua `API` về hiển thị trên màn hình `UI (Kivy)` cho sinh viên xem xét. Trường `rationale` do BE (`services/proposals.py`) tự động sinh trên mọi `Proposal` để nêu rõ khung giờ trống được chọn không trùng lịch học/giờ ngủ, và hiển thị trên UI dưới nhãn `Why this time was chosen` hoặc `Why this schedule was split`. Khi một công việc buộc phải chia nhỏ thành nhiều khối (`extra_slots` khác rỗng) vì vượt `max_block_minutes` (kèm `min_break_minutes`) hoặc thiếu khoảng trống liên tục đủ dài, `rationale` ghi rõ thêm lý do tách khối này.
+     * **`11 -> 12`:** `Orchestrator` trả thẻ `Proposal Card` (chứa `id`, giờ đề xuất `+07:00`, giải thích `rationale`) qua `API` về hiển thị trên màn hình `UI (Kivy)` cho sinh viên xem xét; đồng thời FE gọi `GET /api/v1/proposals` (`store.refresh_suggestions`) để vẽ khối gợi ý mờ `SUGGESTED` trên lịch. Trường `rationale` do BE (`services/proposals.py`) tự động sinh trên mọi `Proposal` để nêu rõ khung giờ trống được chọn không trùng lịch học/giờ ngủ, và hiển thị trên UI dưới nhãn `Why this time was chosen` hoặc `Why this schedule was split`. Khi một công việc buộc phải chia nhỏ thành nhiều khối (`extra_slots` khác rỗng) vì vượt `max_block_minutes` (kèm `min_break_minutes`) hoặc thiếu khoảng trống liên tục đủ dài, `rationale` ghi rõ thêm lý do tách khối này.
    * **Nhánh `[8d: error / timeout / invalid JSON]` -> `9d -> 10d -> 12` (Sự cố AI - Chuyển sang Fallback):**
-     * Nếu `vLLM` quá hạn 3 giây, mất kết nối hoặc trả sai JSON sau khi thử lại, `Orchestrator` ghi `AiErrorLog` xuống MySQL và kích hoạt `Fallback Handler`.
+     * Nếu `vLLM` quá hạn 3 giây, hết thời gian chờ hàng đợi (`QueueWaitTimeout`, cấu hình qua `INFERENCE_QUEUE_MAX_WAIT_SECONDS` trong `0..30s`, mặc định `1.0s`), mất kết nối hoặc trả sai JSON sau khi thử lại, `Orchestrator` ghi `AiErrorLog` xuống MySQL và kích hoạt `Fallback Handler` (phân biệt thông báo AI đang phục vụ yêu cầu khác khi `QueueWaitTimeout` với AI đang bận).
      * Với ý định xếp lịch hoặc đổi lịch (hoặc câu có nêu thời lượng/khung giờ), `Fallback Handler` chạy bộ trích xuất quy tắc Python, gọi `Scheduling Engine` lấy danh sách giờ trống căn lưới 15 phút (`9d`) và trả `fallback_mode = true` kèm `available_slots` (`10d -> 12`) để giao diện mở ngay bảng chọn giờ thủ công (`ManualFallbackModal`). Với `delete_event` hoặc `unknown`, hệ thống không bật bảng chọn giờ trống mà trả thông báo hướng dẫn người dùng thao tác đúng chỗ.
 3. **Vòng 2 - Sinh viên bấm nút `Confirm` / `Reject` / `Reschedule` trên Thẻ Đề xuất (Mũi tên `1 -> 2 -> [13]`):**
    * Sau khi nhìn thấy Thẻ Đề xuất ở bước `12`, nếu sinh viên bấm nút **Xác nhận (`Confirm`)**, giao diện gửi một HTTP request mới (`1 -> 2`) gọi `POST /api/v1/proposals/{proposal_id}/confirm`.
-   * **`[13: on Confirm]`:** Hệ thống kiểm tra lại `check_hard_conflict` lần cuối với bảng `events`, chuyển trạng thái đề xuất có sẵn trong DB từ `PROPOSED` sang `CONFIRMED`, chuyển `Task` sang `SCHEDULED`, **chính thức tạo bản ghi mới trong bảng `events`** (`source = AI_CREATED`) và tạo `Reminder` mặc định (cùng thông tin `room`, `source`, `task_id` trong phản hồi).
+   * **`[13: on Confirm]`:** Hệ thống lấy khóa hàng theo người dùng (`lock_user_calendar` trong [`services/validator.py`](services/validator.py)) để chặn ghi trùng lịch đồng thời dưới mức cô lập `REPEATABLE READ` của MySQL, kiểm tra `_require_live_task`, `_is_past(..., now=...)` và chạy `check_hard_conflict` lần cuối với bảng `events`, chuyển trạng thái đề xuất có sẵn trong DB từ `PROPOSED` sang `CONFIRMED`, chuyển `Task` sang `SCHEDULED`, **chính thức tạo bản ghi mới trong bảng `events`** (`source = AI_CREATED`) và tạo `Reminder` mặc định (cùng thông tin `room`, `source`, `task_id` trong phản hồi), sau đó FE gọi lại `store.refresh_suggestions` để cập nhật khối mờ trên lịch.
 
 ---
 
@@ -124,15 +129,16 @@ hoặc thao tác Confirm / Reject / Reset + JWT Token
 3. **Input nạp nhanh tệp lịch trình vào chỉ mục tìm kiếm cá nhân ([`POST /api/v1/assistant/index-file`](routers/assistant.py#L484-L502)):**
    * Nhận tệp PDF/ảnh/text (giới hạn dung lượng `10 MB`), bóc tách dòng lịch qua parser và nạp vào chỉ mục vector mã hóa riêng của người dùng đang đăng nhập.
 4. **Input phản hồi trên Thẻ Đề xuất (`Proposal` Action APIs - [`routers/proposals.py`](routers/proposals.py)):**
-   * `GET /api/v1/proposals/{proposal_id}` ([`routers/proposals.py#L116-L118`](routers/proposals.py#L116-L118)): Đồng bộ trạng thái đề xuất hiện tại (FE dùng khi khôi phục phiên trò chuyện để tránh đánh dấu `ABANDONED` nhầm).
-   * `PATCH /api/v1/proposals/{proposal_id}` ([`routers/proposals.py#L121-L140`](routers/proposals.py#L121-L140)): Sửa trực tiếp `title`, `duration_minutes`, `start_time`, `end_time` trên một `Proposal` đang `PROPOSED` không cần gọi lại AI.
-   * `POST /api/v1/proposals/{proposal_id}/request-slot` ([`routers/proposals.py#L143-L161`](routers/proposals.py#L143-L161)): Nhận khung giờ cụ thể do người dùng chọn từ giao diện, kiểm tra xung đột với lịch hiện có và giờ ngủ trong `UserPreference`, rồi tạo thẻ `Proposal` mới thay thế.
-   * `POST /api/v1/proposals/{proposal_id}/confirm`: Xác nhận đề xuất thành sự kiện chính thức.
+   * `GET /api/v1/proposals` ([`routers/proposals.py`](routers/proposals.py)): Liệt kê các `Proposal` đang ở trạng thái `PROPOSED` để FE vẽ các khối gợi ý mờ `SUGGESTED` trên lịch.
+   * `GET /api/v1/proposals/{proposal_id}`: Đồng bộ trạng thái đề xuất hiện tại (FE dùng khi khôi phục phiên trò chuyện để tránh đánh dấu `ABANDONED` nhầm).
+   * `PATCH /api/v1/proposals/{proposal_id}`: Sửa trực tiếp `title`, `duration_minutes`, `start_time`, `end_time` trên một `Proposal` đang `PROPOSED` không cần gọi lại AI (kiểm tra `_require_live_task` và `_is_past(..., now=...)`).
+   * `POST /api/v1/proposals/{proposal_id}/request-slot`: Nhận khung giờ cụ thể do người dùng chọn từ giao diện, kiểm tra `_require_live_task`, `_is_past(..., now=...)`, xung đột với lịch hiện có và giờ ngủ trong `UserPreference`, rồi tạo thẻ `Proposal` mới thay thế.
+   * `POST /api/v1/proposals/{proposal_id}/confirm`: Lấy khóa `lock_user_calendar`, xác nhận đề xuất thành sự kiện chính thức.
    * `POST /api/v1/proposals/{proposal_id}/reject`: Từ chối đề xuất hiện tại.
-   * `POST /api/v1/proposals/manual`: Lưu khung giờ người dùng tự chọn từ chế độ Fallback.
+   * `POST /api/v1/proposals/manual`: Lấy khóa `lock_user_calendar`, kiểm tra `_is_past(..., now=...)` và lưu khung giờ người dùng tự chọn từ chế độ Fallback.
 
 ### 4.2. Ba chốt chặn kiểm tra tính đầy đủ và trung thực của Input
-* **Chốt chặn 1 - Kiểm tra biên cú pháp & Khử nhiễu:** Giới hạn độ dài chuỗi, che thông tin cá nhân (`sanitize_prompt`), chuẩn hóa tiếng Việt không dấu/teencode (`normalize_text`), giữ nguyên 6 từ tiếng Anh dễ nhầm với teencode (`gap`, `hop`, `lam`, `vs`, `bai`, `hoc`) trong `_AMBIGUOUS_ENGLISH_TOKENS` ([`services/normalizer.py#L51`](services/normalizer.py#L51)) khi câu không có ngữ cảnh tiếng Việt, và không đổi `"k"` đứng sau chữ số (ví dụ `"50k"`, [`services/normalizer.py#L79-L93`](services/normalizer.py#L79-L93)) thành `"không"`.
+* **Chốt chặn 1 - Kiểm tra biên cú pháp & Khử nhiễu:** Giới hạn độ dài chuỗi, che thông tin cá nhân (`sanitize_prompt`), chuẩn hóa tiếng Việt không dấu/teencode (`normalize_text`), giữ nguyên 6 từ tiếng Anh dễ nhầm với teencode (`gap`, `hop`, `lam`, `vs`, `bai`, `hoc`) trong `_AMBIGUOUS_ENGLISH_TOKENS` ([`services/normalizer.py`](services/normalizer.py)) khi câu không có ngữ cảnh tiếng Việt, không đổi `"k"` đứng sau chữ số (ví dụ `"50k"`) thành `"không"`, và dùng `_TOI_AS_ME` để khôi phục `"cho toi"` / `"giup toi"` thành `"cho tôi"` / `"giúp tôi"` trừ trường hợp ngay sau đó là mốc ngày hoặc giờ (như `"cho toi mai"`).
 * **Chốt chặn 2 - Khóa Schema JSON & Đối chiếu chữ gốc (`Literal-Text Guards`):**
   * Ép đầu ra khớp `NluResult` (`duration_minutes` thuộc `15..720`, `priority` thuộc `1..3`).
   * Hỗ trợ cả cụm thời lượng tự nhiên tiếng Anh/Việt qua `_extract_casual_duration` ([`services/nlu.py#L205-L305`](services/nlu.py#L205-L305), ví dụ `"one and a half hr"`, `"half an hour"`, `"hai tiếng rưỡi"`, `"nửa tiếng"`). Nếu câu gốc không có cụm chỉ thời lượng (`_DURATION_RE` / `_DURATION_RANGE_RE` / casual duration) mà LLM tự điền `duration_minutes`, hệ thống xóa về `None`.
@@ -152,16 +158,16 @@ hoặc thao tác Confirm / Reject / Reset + JWT Token
    * Nếu là câu trả lời nối tiếp trong hạn 10 phút: ghép `original_prompt` với câu mới và kế thừa ngữ cảnh còn giữ (kể cả trạng thái đang `reschedule_proposal_id`).
    * Nếu là yêu cầu xếp lại (`reschedule_proposal_id` khác `None`): xác thực đề xuất cha đang ở trạng thái `PROPOSED` (nếu không, trả `HTTP 409`), sau đó trong `create_proposal` truy vấn chuỗi đề xuất cha-con (`_ancestor_slots`) để đưa toàn bộ các khung giờ đã từ chối/đổi lịch của cùng công việc vào danh sách loại trừ `excluded_slots`.
 2. **Bước 2 - Trích xuất NLU & Quy đổi Cửa sổ Thời gian - Hạn chót:**
-   * Gọi `understand_prompt` qua hàng đợi FIFO `broker` tới `vLLM` (tổng ngân sách deadline `timeout_sec + QUEUE_MAX_WAIT_SECONDS = 3.0s + 1.0s = 4.0s`, chỉ cho phép retry JSON khi quỹ thời gian còn lại `> 0.25s`, [`services/nlu.py#L892`](services/nlu.py#L892)).
+   * Gọi `understand_prompt` qua hàng đợi FIFO `broker` tới `vLLM` (ngân sách chờ hàng đợi `QUEUE_MAX_WAIT_SECONDS` cấu hình qua `INFERENCE_QUEUE_MAX_WAIT_SECONDS` mặc định `1.0s` cộng timeout AI `3.0s`, chỉ cho phép retry JSON khi quỹ thời gian còn lại `> 0.25s`, [`services/nlu.py`](services/nlu.py)).
    * Quy đổi `date_hint` sang `[window_start, window_end]` (`+07:00`; mặc định 7 ngày tới nếu `date_hint is None`) và khóa cận trên `window_end = min(window_end, deadline)` khi có `deadline_hint`, đồng thời tách `requested_start/requested_end` cho các cụm giờ cụ thể (hỗ trợ cả `between ... and ...`, `am/pm` và ràng buộc một phía).
 3. **Bước 3 - Quét Khung giờ Trống (`< 200ms`), Chọn Slot & Chia nhỏ Việc (`services/proposals.py`):**
    * Gọi [`find_user_free_slots`](services/search_engine.py#L1788-L1846) trừ lịch học/thi/sự kiện, giờ ngủ, khoảng nghỉ đệm `min_break_minutes` và `excluded_slots`, căn lưới `15` phút.
    * Nếu người dùng chỉ định khung giờ cụ thể (`explicit_clock`), `_pick_slot` hỗ trợ đặt cả công việc ngắn nằm lọt bên trong cửa sổ rộng (ví dụ đặt 1 tiếng trong khoảng `14:00 - 17:00`, ưu tiên sát đầu khung giờ trước rồi tới slot sớm nhất); nếu thời lượng vượt `max_block_minutes`, `_clip_gaps_to_clock_window` cắt khoảng trống vào khung giờ yêu cầu rồi gọi `split_task` chia nhỏ khối việc kèm thời gian nghỉ.
-   * Nếu không có khung giờ cố định, `_pick_slot` chọn slot đạt điểm tốt nhất theo `preferred_time_of_day`, tránh `avoid_time_of_day` và ưu tiên giờ sớm; nếu không đủ một khoảng liền mạch, gọi `split_task`. Sau đó lưu `Task (PENDING)` + `Proposal (PROPOSED)` xuống MySQL (nếu đang reschedule thì lúc này mới chuyển đề xuất cha sang `RESCHEDULED`).
+   * Nếu không có khung giờ cố định, `_pick_slot` chọn slot đạt điểm tốt nhất theo `preferred_time_of_day`, kiểm tra giao cắt toàn khoảng với `avoid_time_of_day` trong `_score` (tránh tình trạng slot như `17:30-19:00` lọt qua khung cần tránh buổi tối) và ưu tiên giờ sớm; nếu không đủ một khoảng liền mạch, gọi `split_task`. Các `Task` đã có đề xuất cuối ở trạng thái `REJECTED` hoặc `RESCHEDULED` được bỏ qua trong `schedule_pending_tasks`, và mọi thao tác tạo/sửa/xác nhận đề xuất đều kiểm tra `_require_live_task` cùng `_is_past(..., now=...)`. Sau đó lưu `Task (PENDING)` + `Proposal (PROPOSED)` xuống MySQL (nếu đang reschedule thì lúc này mới chuyển đề xuất cha sang `RESCHEDULED`).
 4. **Bước 4 - Xử lý Nhánh Sự cố AI (Graceful Fallback):**
-   * Nếu `vLLM` quá hạn 3 giây hoặc lỗi định dạng, ghi `AiErrorLog`, chạy `rule_based_understand`. Đối với ý định xếp/đổi lịch (hoặc prompt có thời lượng/khung giờ), gọi `find_user_free_slots` và `_slice_fallback_slots` (căn bội số 15 phút, mặc định `60` phút nếu thiếu thời lượng, giới hạn tối đa `limit = 20` khung) trả `fallback_mode = True` kèm `available_slots` cho bảng chọn giờ thủ công. Đối với `delete_event` và `unknown`, đặt `fallback_mode = False` và trả hướng dẫn thao tác phù hợp.
+   * Nếu `vLLM` quá hạn 3 giây, hết giờ chờ hàng đợi (`QueueWaitTimeout`) hoặc lỗi định dạng, ghi `AiErrorLog`, chạy `rule_based_understand`. Đối với ý định xếp/đổi lịch (hoặc prompt có thời lượng/khung giờ), gọi `find_user_free_slots` và `_slice_fallback_slots` (căn bội số 15 phút, mặc định `60` phút nếu thiếu thời lượng, giới hạn tối đa `limit = 20` khung) trả `fallback_mode = True` kèm `available_slots` cho bảng chọn giờ thủ công (nếu slot yêu cầu cụ thể bị trùng, `_describe_clashes` nêu tối đa 3 sự kiện trùng). Đối với yêu cầu xóa/dời sự kiện có sẵn ngoài luồng `Reschedule`, `existing_event_request` nhắc mở `Search`/`Calendar`; đối với `unknown`, đặt `fallback_mode = False` và trả hướng dẫn thao tác phù hợp.
 5. **Bước 5 - Xác nhận hoặc Từ chối Đề xuất (Human-in-the-Loop Commit):**
-   * Khi người dùng bấm `Confirm`, chạy lại [`check_hard_conflict`](services/validator.py#L189-L206); nếu không trùng cứng, tạo bản ghi `Event` (`source = AI_CREATED`) + `Reminder` mặc định (30 phút trước giờ bắt đầu) và cập nhật `Proposal -> CONFIRMED`, `Task -> SCHEDULED`.
+   * Khi người dùng bấm `Confirm`, gọi `lock_user_calendar` lấy khóa hàng theo người dùng, kiểm tra `_require_live_task`, `_is_past(..., now=...)` và chạy lại [`check_hard_conflict`](services/validator.py); nếu không trùng cứng, tạo bản ghi `Event` (`source = AI_CREATED`) + `Reminder` mặc định (30 phút trước giờ bắt đầu) và cập nhật `Proposal -> CONFIRMED`, `Task -> SCHEDULED`.
 
 ---
 
