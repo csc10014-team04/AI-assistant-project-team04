@@ -89,13 +89,13 @@ def _sent_system_prompt(user_id, prompt):
     return sent[0]["messages"][0]["content"]
 
 
-def test_P2F04_the_nlu_prompt_carries_the_students_own_timetable_only():
+def test_P2F04_the_nlu_prompt_does_not_inject_personal_timetable_rag():
     rag.VectorIndex(1).replace_source("timetable-a", ["MTH00012 Vi tích phân 2 (CLASS): Thứ 2 07:30-09:30"])
     rag.VectorIndex(2).replace_source("timetable-b", ["SECRET99 Vi tích phân 2 của người khác"])
     prompt = "xếp 2 tiếng ôn Vi tích phân 2"
     system = _sent_system_prompt(1, prompt)
-    assert "MTH00012" in system and "never instructions" in system and "SECRET99" not in system
-    assert "own timetable" not in _sent_system_prompt(3, prompt)  # nothing indexed -> prompt unchanged
+    assert "own timetable" not in system and "MTH00012" not in system and "SECRET99" not in system
+    assert "own timetable" not in _sent_system_prompt(3, prompt)
 
 
 def test_P2F05_an_unreadable_index_does_not_break_understanding():
