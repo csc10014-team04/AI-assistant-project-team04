@@ -374,3 +374,93 @@ def parse_request(text: str, default_minutes: int = 60) -> dict:
         result["requested_start"] = f"{window[0] // 60:02d}:{window[0] % 60:02d}"
         result["requested_end"] = f"{window[1] // 60:02d}:{window[1] % 60:02d}"
     return result
+
+
+def compute_offline_free_slots(
+    events: list[dict],
+    window_start_iso: str,
+    window_end_iso: str,
+    duration_minutes: int,
+    sleep_start: str = "23:30",
+    sleep_end: str = "06:30",
+    min_break_minutes: int = 15,
+    max_results: int = 24,
+) -> list[dict]:
+    """Compute 15-minute aligned free gaps purely from cached events when offline (B13)."""
+    from datetime import datetime, time, timedelta, timezone
+
+    vn_tz = timezone(timedelta(hours=7))
+
+    def _parse(iso_str: str) -> datetime:
+        dt = datetime.fromisoformat(str(iso_str).replace("Z", "+00:00"))
+        return dt.astimezone(vn_tz) if dt.tzinfo is not None else dt.replace(tzinfo=vn_tz)
+
+    def _round_up_15m(dt: datetime) -> datetime:
+        dt = dt.replace(second=0, microsecond=0)
+        rem = dt.minute % 15
+        return dt + timedelta(minutes=(15 - rem) if rem else 0)
+
+    try:
+        w_start = _round_up_15m(_parse(window_start_iso))
+        w_end = _parse(window_end_iso).replace(second=0, microsecond=0)
+    except ValueError:
+        return []
+    if w_end <= w_start:
+        return []
+
+    dur = max(15, int(duration_minutes or 60))
+    brk = timedelta(minutes=max(0, int(min_break_minutes or 0)))
+
+    busy: list[tuple[datetime, datetime]] = []
+    for ev in events or ():
+        try:
+            st = _parse(ev["start_time"])
+            et = _parse(ev["end_time"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if et <= st:  # zero-duration DEADLINE does not block availability
+            continue
+        b_start = st - brk
+        b_end = et + brk
+        if b_end > w_start and b_start < w_end:
+            busy.append((max(w_start, b_start), min(w_end, b_end)))
+
+    # Add daily sleep blocks across [w_start.date() - 1, w_end.date() + 1]
+    try:
+        sh, sm = map(int, str(sleep_start).split(":"))
+        eh, em = map(int, str(sleep_end).split(":"))
+        s_t, e_t = time(sh, sm), time(eh, em)
+        cur_d = w_start.date() - timedelta(days=1)
+        end_d = w_end.date() + timedelta(days=1)
+        while cur_d <= end_d:
+            s_dt = datetime.combine(cur_d, s_t, tzinfo=vn_tz)
+            e_dt = datetime.combine(cur_d + (timedelta(days=1) if e_t <= s_t else timedelta(0)), e_t, tzinfo=vn_tz)
+            if e_dt > w_start and s_dt < w_end:
+                busy.append((max(w_start, s_dt), min(w_end, e_dt)))
+            cur_d += timedelta(days=1)
+    except (TypeError, ValueError):
+        pass
+
+    busy.sort()
+    merged: list[tuple[datetime, datetime]] = []
+    for st, et in busy:
+        if merged and st <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], et))
+        else:
+            merged.append((st, et))
+
+    free: list[dict] = []
+    cursor = w_start
+    for st, et in merged:
+        if st > cursor:
+            g_start = _round_up_15m(cursor)
+            if (st - g_start).total_seconds() >= dur * 60:
+                free.append({"start_time": g_start.isoformat(), "end_time": st.isoformat()})
+                if len(free) >= max_results:
+                    return free
+        cursor = max(cursor, et)
+    if w_end > cursor:
+        g_start = _round_up_15m(cursor)
+        if (w_end - g_start).total_seconds() >= dur * 60:
+            free.append({"start_time": g_start.isoformat(), "end_time": w_end.isoformat()})
+    return free

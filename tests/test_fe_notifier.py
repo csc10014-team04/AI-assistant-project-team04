@@ -93,3 +93,15 @@ def test_NT08_android_alarm_is_a_safe_noop_off_device_and_api_reports_use_device
     assert notifier.android_alarm(1, 0, "x") is False
     src = (FE_DIR / "api_client.py").read_text(encoding="utf-8")
     assert "report_reminder_scheduled" in src and "_device_time" in src  # body is required by the server
+
+
+def test_NT09_notification_id_matches_between_app_and_service():
+    import alarm_queue  # noqa: E402
+
+    assert alarm_queue.notification_id_for(42) == 42
+    assert alarm_queue.notification_id_for(0x10005) == (0x10005 & 0x7FFF)
+    assert 0 <= alarm_queue.notification_id_for(None) <= 0x7FFF
+    notifier_src = (FE_DIR / "notifier.py").read_text(encoding="utf-8")
+    service_src = (FE_DIR / "service" / "main.py").read_text(encoding="utf-8")
+    assert "alarm_queue.notification_id_for(event_id)" in notifier_src
+    assert "alarm_queue.notification_id_for(event_id)" in service_src

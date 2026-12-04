@@ -1027,6 +1027,13 @@ class SideBarMenu(ModalView):
         )
         self.menu_list.add_widget(self.btn_max_duration)
 
+        # 4. Tùy chọn bằng ngôn ngữ tự nhiên (B4)
+        self.tf_nl_pref = MDTextField(
+            MDTextFieldHintText(text="Rule (e.g. no classes after 22:00)"),
+            mode="outlined",
+        )
+        self.menu_list.add_widget(self.tf_nl_pref)
+
         # Trạng thái lưu
         self.lbl_pref_status = MDLabel(
             text="",
@@ -1210,6 +1217,9 @@ class SideBarMenu(ModalView):
             "max_block_minutes": int(self.max_continuous_minutes),
             "study_program": getattr(self, "study_program", "CLC"),
         }
+        nl_rule = (self.tf_nl_pref.text or "").strip() if hasattr(self, "tf_nl_pref") else ""
+        if nl_rule:
+            payload["natural_language_preference"] = nl_rule
         local_record = dict(payload)
         local_record["sleep_schedule"] = f"{start_txt} - {end_txt}"
         pref_key = f"user_preferences_{api.user_id or 'guest'}"

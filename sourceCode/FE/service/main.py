@@ -126,7 +126,7 @@ def _fire_alarm(queue_path: str, alarm: dict) -> None:
     event_id = alarm.get("event_id", 0)
     title = alarm.get("title", "Event Reminder")
     message = alarm.get("message", "Upcoming event")
-    notif_id = int(event_id) & 0x7FFF  # giữ trong phạm vi int Android
+    notif_id = alarm_queue.notification_id_for(event_id)
 
     if not _send_notification(title, message, notif_id):
         # not shown, so it must not be reported as delivered
