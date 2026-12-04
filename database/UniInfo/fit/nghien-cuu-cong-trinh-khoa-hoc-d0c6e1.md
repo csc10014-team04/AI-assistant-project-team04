@@ -3,8 +3,8 @@ source_url: https://www.fit.hcmus.edu.vn/nghien-cuu/cong-trinh-khoa-hoc
 site: fit
 site_name: Khoa Công nghệ Thông tin
 title: "Công trình NCKH - Khoa Công Nghệ Thông Tin - Trường ĐH KHTN, ĐHQG-HCM"
-fetched_at: 2026-11-09T00:52:42+07:00
-sha256: e3fefd3b9b97ad30e842d3bf9e7c2e8d369d2535c3c7d49e46f980c64e10b847
+fetched_at: 2026-12-03T08:53:32+07:00
+sha256: c793add2a473d4b8df86b7c98f464945c15145fbfccc5a84fedddd981ba23869
 ---
 
 # Công trình NCKH - Khoa Công Nghệ Thông Tin - Trường ĐH KHTN, ĐHQG-HCM
@@ -26,25 +26,55 @@ Năm thực hiện: 2016 - 2018
 - Tên đề tài: Phát triển các phương pháp ẩn luật trong khai thác dữ liệu đảm bảo tính riêng tư Chủ nhiệm: PGS. TS. Lê Hoài Bắc Cơ quan tài trợ: Nafosted – Quỹ Phát triển khoa học & công nghệ Quốc gia Năm thực hiện: 2019 - 2022
 Tên đề tài: Phát triển các phương pháp ẩn luật trong khai thác dữ liệu đảm bảo tính riêng tư
 Năm thực hiện: 2019 - 2022
-- Tên đề tài: Giải pháp AI tạo sinh đa phương để sáng tạo nội dung thị giác Chủ nhiệm: TS. Lê Trung Nghĩa Cơ quan tài trợ: Nafosted – Quỹ Phát triển khoa học & công nghệ Quốc gia
+- Tên đề tài: Giải pháp AI tạo sinh đa phương để sáng tạo nội dung thị giác Chủ nhiệm: TS. Lê Trung Nghĩa Cơ quan tài trợ: Nafosted – Quỹ Phát triển khoa học & công nghệ Quốc gia Năm thực hiện: 2024 - 2026
 Tên đề tài: Giải pháp AI tạo sinh đa phương để sáng tạo nội dung thị giác
 Chủ nhiệm: TS. Lê Trung Nghĩa
-- Năm thực hiện: 2024 - 2026 Tên đề tài: Một số Mô hình Máy học Khả diễn giải Chủ nhiệm: GS. TS. Lê Hoài Bắc Cơ quan tài trợ: Nafosted – Quỹ Phát triển khoa học & công nghệ Quốc gia
 Năm thực hiện: 2024 - 2026
+- Tên đề tài: Một số Mô hình Máy học Khả diễn giải Chủ nhiệm: GS. TS. Lê Hoài Bắc Cơ quan tài trợ: Nafosted – Quỹ Phát triển khoa học & công nghệ Quốc gia Năm thực hiện: 2024 - 2027
 Tên đề tài: Một số Mô hình Máy học Khả diễn giải
 Chủ nhiệm: GS. TS. Lê Hoài Bắc
+Năm thực hiện: 2024 - 2027
+- Tên đề tài: Phương pháp biểu diễn và suy luận trên đồ thị tri thức đa phương thức cho hiểu ngữ cảnh và truy vấn thông tin Chủ nhiệm: TS. Lê Ngọc Thành Cơ quan tài trợ: Nafosted – Quỹ Phát triển khoa học & công nghệ Quốc gia Năm thực hiện: 2025 - 2028
+Tên đề tài: Phương pháp biểu diễn và suy luận trên đồ thị tri thức đa phương thức cho hiểu ngữ cảnh và truy vấn thông tin
+Chủ nhiệm: TS. Lê Ngọc Thành
+Năm thực hiện: 2025 - 2028
+- Tên đề tài: Trí tuệ nhân tạo đáng tin cậy cho hệ thống xếp hạng: Nền tảng và ứng dụng Chủ nhiệm: TS. Lê Trung Hoàng Cơ quan tài trợ: Nafosted – Quỹ Phát triển khoa học & công nghệ Quốc gia Năm thực hiện: 2025 - 2028
+Tên đề tài: Trí tuệ nhân tạo đáng tin cậy cho hệ thống xếp hạng: Nền tảng và ứng dụng
+Chủ nhiệm: TS. Lê Trung Hoàng
 ĐỀ TÀI CHÍNH PHỦ
-- Tên đề tài: Nâng cao tính chính xác của độ tương đồng sở thích trong hệ thống tư vấn lọc cộng tác dựa trên láng giềng Chủ nhiệm: PGS.TS. Lê Nguyễn Hoài Nam Cơ quan tài trợ: Chính phủ Năm thực hiện: 2024
+- Tên đề tài: Nâng cao tính chính xác của độ tương đồng sở thích trong hệ thống tư vấn lọc cộng tác dựa trên láng giềng Chủ nhiệm: PGS.TS. Lê Nguyễn Hoài Nam Cơ quan tài trợ: Chính phủ Năm thực hiện: 2024 - 2026
 Tên đề tài: Nâng cao tính chính xác của độ tương đồng sở thích trong hệ thống tư vấn lọc cộng tác dựa trên láng giềng
 Chủ nhiệm: PGS.TS. Lê Nguyễn Hoài Nam
 Cơ quan tài trợ: Chính phủ
-Năm thực hiện: 2024
-- Tên đề tài: Nghiên cứu, thiết kế và xây dựng giải pháp tương tác thực tại hỗn hợp cho nhóm cộng tác bất đối xứng Chủ nhiệm: TS. Lê Khánh Duy Cơ quan tài trợ: Chính phủ Năm thực hiện: 2024
+- Tên đề tài: Nghiên cứu, thiết kế và xây dựng giải pháp tương tác thực tại hỗn hợp cho nhóm cộng tác bất đối xứng Chủ nhiệm: TS. Lê Khánh Duy Cơ quan tài trợ: Chính phủ Năm thực hiện: 2024 - 2026
 Tên đề tài: Nghiên cứu, thiết kế và xây dựng giải pháp tương tác thực tại hỗn hợp cho nhóm cộng tác bất đối xứng
 Chủ nhiệm: TS. Lê Khánh Duy
-- Tên đề tài: Toán lý thuyết và ứng dụng trong công nghệ mật mã và trí tuệ nhân tạo Chủ nhiệm: TS. Cấn Trần Thành Trung Cơ quan tài trợ: Chính phủ Năm thực hiện: 2024
+- Tên đề tài: Toán lý thuyết và ứng dụng trong công nghệ mật mã và trí tuệ nhân tạo Chủ nhiệm: TS. Cấn Trần Thành Trung Cơ quan tài trợ: Chính phủ Năm thực hiện: 2024 - 2026
 Tên đề tài: Toán lý thuyết và ứng dụng trong công nghệ mật mã và trí tuệ nhân tạo
 Chủ nhiệm: TS. Cấn Trần Thành Trung
+- Tên đề tài: Hệ thống hỏi đáp hình ảnh trên tiếng Việt thông qua cơ chế ánh xạ Việt-Anh tích hợp truy vấn mô hình ngôn ngữ lớn Chủ nhiệm: TS. Lê Thanh Tùng Cơ quan tài trợ: Chính phủ Năm thực hiện: 2025
+Tên đề tài: Hệ thống hỏi đáp hình ảnh trên tiếng Việt thông qua cơ chế ánh xạ Việt-Anh tích hợp truy vấn mô hình ngôn ngữ lớn
+Chủ nhiệm: TS. Lê Thanh Tùng
+Năm thực hiện: 2025
+- Tên đề tài: Mô hình trí tuệ nhân tạo khả diễn cho bài toán phân loại văn bản và hỏi đáp Chủ nhiệm: TS. Nguyễn Tiến Huy Cơ quan tài trợ: Chính phủ Năm thực hiện: 2025
+Tên đề tài: Mô hình trí tuệ nhân tạo khả diễn cho bài toán phân loại văn bản và hỏi đáp
+Chủ nhiệm: TS. Nguyễn Tiến Huy
+- Tên đề tài: Nghiên cứu phương pháp tích hợp đồ thị tri thức hướng thời gian vào mô hình hỏi đáp cho tiếng Việt Chủ nhiệm: TS. Nguyễn Hồng Bửu Long Cơ quan tài trợ: Chính phủ Năm thực hiện: 2025
+Tên đề tài: Nghiên cứu phương pháp tích hợp đồ thị tri thức hướng thời gian vào mô hình hỏi đáp cho tiếng Việt
+Chủ nhiệm: TS. Nguyễn Hồng Bửu Long
+- Tên đề tài: Mô hình gán nhãn tự động ảnh đăng tin bất động sản tại thị trường Việt Nam Chủ nhiệm: TS. Võ Hoài Việt Cơ quan tài trợ: Chính phủ Năm thực hiện: 2025
+Tên đề tài: Mô hình gán nhãn tự động ảnh đăng tin bất động sản tại thị trường Việt Nam
+Chủ nhiệm: TS. Võ Hoài Việt
+- Tên đề tài: Hệ thống hỗ trợ phân tích và quản lý multimedia phục vụ kiểm tra tính xác thực nội dung Chủ nhiệm: ThS. Đỗ Trọng Lễ Cơ quan tài trợ: Chính phủ Năm thực hiện: 2025
+Tên đề tài: Hệ thống hỗ trợ phân tích và quản lý multimedia phục vụ kiểm tra tính xác thực nội dung
+Chủ nhiệm: ThS. Đỗ Trọng Lễ
+- Tên đề tài: Giải thích phản thực trong XAI Chủ nhiệm: GS.TS. Lê Hoài Bắc Cơ quan tài trợ: Chính phủ Năm thực hiện: 2025 - 2026
+Tên đề tài: Giải thích phản thực trong XAI
+Chủ nhiệm: GS.TS. Lê Hoài Bắc
+Năm thực hiện: 2025 - 2026
+- Tên đề tài: Xây dựng mô hình trí tuệ nhân tạo phát sinh cảnh với cơ chế tương tác dòng thời gian Chủ nhiệm: ThS. Huỳnh Viết Thám Cơ quan tài trợ: Chính phủ Năm thực hiện: 2025 - 2026
+Tên đề tài: Xây dựng mô hình trí tuệ nhân tạo phát sinh cảnh với cơ chế tương tác dòng thời gian
+Chủ nhiệm: ThS. Huỳnh Viết Thám
 ĐỀ TÀI CẤP BỘ
 - Tên đề tài: Ứng dụng tổng hợp tiếng nói Tiếng việt trên điện thoại thông minh dành cho người khiếm thị Chủ nhiệm: PGS.TS. Vũ Hải Quân Cơ quan tài trợ: Bộ Khoa học và Công nghệ Năm thực hiện: 2014
 Tên đề tài: Ứng dụng tổng hợp tiếng nói Tiếng việt trên điện thoại thông minh dành cho người khiếm thị
@@ -90,6 +120,8 @@ Cơ quan tài trợ: Sở Khoa học & Công nghệ
 Năm thực hiện: 2022 - 2023
 - Tên đề tài: Đào tạo nhân lực trình độ quốc tế ngành Trí tuệ nhân tạo Chủ nhiệm: TS. Nguyễn Văn Vũ Cơ quan tài trợ: Sở Khoa học & Công nghệ Năm thực hiện: 2022 - 2023
 Tên đề tài: Đào tạo nhân lực trình độ quốc tế ngành Trí tuệ nhân tạo
+- Tên đề tài: Nghiên cứu xây dựng hệ thống dịch tự động Hán - Nôm sang chữ quốc ngữ giai đoạn 2 Chủ nhiệm: PGS.TS. Đinh Điền Cơ quan tài trợ: Sở Khoa học & Công nghệ Năm thực hiện: 2025 - 2026
+Tên đề tài: Nghiên cứu xây dựng hệ thống dịch tự động Hán - Nôm sang chữ quốc ngữ giai đoạn 2
 ĐỀ TÀI CẤP ĐẠI HỌC QUỐC GIA
 
 #### ĐỀ ÁN
@@ -97,6 +129,14 @@ Tên đề tài: Đào tạo nhân lực trình độ quốc tế ngành Trí tu
 Tên đề tài: Nghiên cứu và xây dựng chat-bot thông minh hỗ trợ tư vấn tuyển sinh đại học
 Chủ nhiệm: ThS. Cao Xuân Nam
 Cơ quan tài trợ: Đại học Quốc gia - Hồ Chí Minh
+Năm thực hiện: 2024
+- Tên đề tài: Xây dựng và triển khai nền tảng phục vụ công tác quản lý khoa học và công nghệ tại ĐHQG-HCM Chủ nhiệm: PGS.TS. Nguyễn Văn Vũ Cơ quan tài trợ: Đại học Quốc gia - Hồ Chí Minh Năm thực hiện: 2025
+Tên đề tài: Xây dựng và triển khai nền tảng phục vụ công tác quản lý khoa học và công nghệ tại ĐHQG-HCM
+
+#### ĐỀ TÀI LOẠI A
+- Tên đề tài: Phát triển mô hình học sâu đa phương thức hỗ trợ chẩn đoán và điều trị bệnh lý về xương Chủ nhiệm: PGS.TS. Lý Quốc Ngọc Cơ quan tài trợ: Đại học Quốc gia - Hồ Chí Minh Năm thực hiện: 2025 - 2028
+Tên đề tài: Phát triển mô hình học sâu đa phương thức hỗ trợ chẩn đoán và điều trị bệnh lý về xương
+Chủ nhiệm: PGS.TS. Lý Quốc Ngọc
 
 #### ĐỀ TÀI LOẠI B
 - Tên đề tài: Nghiên cứu thiết kế và hiện thực một số lõi IP chuyên dụng cho mã hóa / giải mã thực hiện trên FPGA Chủ nhiệm: PGS.TS. Nguyễn Đình Thúc Cơ quan tài trợ: Đại học Quốc gia - Hồ Chí Minh Năm thực hiện: 2012 - 2014
@@ -117,7 +157,6 @@ Tên đề tài: Chứng thực an toàn với thiết bị di động và thi�
 Năm thực hiện: 2015
 - Tên đề tài: Dịch vụ thông minh hỗ trợ giám sát và thống kê trong hoạt động của người dựa trên thông tin thị giác Chủ nhiệm: PGS.TS. Lý Quốc Ngọc Cơ quan tài trợ: Đại học Quốc gia - Hồ Chí Minh Năm thực hiện: 2018
 Tên đề tài: Dịch vụ thông minh hỗ trợ giám sát và thống kê trong hoạt động của người dựa trên thông tin thị giác
-Chủ nhiệm: PGS.TS. Lý Quốc Ngọc
 Năm thực hiện: 2018
 - Tên đề tài: Nghiên cứu xây dựng hạ tầng dữ liệu phục vụ hợp tác giữa ĐHQG-HCM với doanh nghiệp và địa phương Chủ nhiệm: TS. Nguyễn Văn Vũ Cơ quan tài trợ: Đại học Quốc gia - Hồ Chí Minh Năm thực hiện: 2022
 Tên đề tài: Nghiên cứu xây dựng hạ tầng dữ liệu phục vụ hợp tác giữa ĐHQG-HCM với doanh nghiệp và địa phương
@@ -129,6 +168,10 @@ Tên đề tài: Khai thác đa nguồn dữ liệu để nâng cao hiệu quả
 Năm thực hiện: 2026 - 2028
 - Tên đề tài: Liên kết tham chiếu của người dùng và câu mô tả để tạo sinh hình ảnh sử dụng mô hình sinh đa thể thức dựa trên học sâu Chủ nhiệm: TS. Lê Trung Nghĩa Cơ quan tài trợ: Đại học Quốc gia - Hồ Chí Minh Năm thực hiện: 2026 - 2028
 Tên đề tài: Liên kết tham chiếu của người dùng và câu mô tả để tạo sinh hình ảnh sử dụng mô hình sinh đa thể thức dựa trên học sâu
+- Tên đề tài: Nghiên cứu và xây dựng các tác nhân trí tuệ nhân tạo cho kiểm thử tự động phần mềm Chủ nhiệm: PGS.TS. Nguyễn Văn Vũ Cơ quan tài trợ: Đại học Quốc gia - Hồ Chí Minh Năm thực hiện: 2026 - 2028
+Tên đề tài: Nghiên cứu và xây dựng các tác nhân trí tuệ nhân tạo cho kiểm thử tự động phần mềm
+- Tên đề tài: Nghiên cứu, thiết kế, xây dựng các giải pháp tương tác đa mô hình cho các môi trường tập luyện sử dụng thực tại mở rộng Chủ nhiệm: TS. Lê Khánh Duy Cơ quan tài trợ: Đại học Quốc gia - Hồ Chí Minh Năm thực hiện: 2026 - 2028
+Tên đề tài: Nghiên cứu, thiết kế, xây dựng các giải pháp tương tác đa mô hình cho các môi trường tập luyện sử dụng thực tại mở rộng
 
 #### ĐỀ TÀI LOẠI C
 - Tên đề tài: Ước lượng băng thông hiện hành trong trường hợp router thực thi cơ chế đa hàng đợi Chủ nhiệm: TS. Trần Trung Dũng Cơ quan tài trợ: Đại học Quốc gia - Hồ Chí Minh Năm thực hiện: 2013
@@ -157,6 +200,13 @@ Tên đề tài: Phân tích và phát hiện ảnh thiên tai giả mạo tạo
 - Tên đề tài: Tích hợp mạng chú ý đồ thị với nhúng phức cho dự đoán các mối quan hệ trong đồ thị tri thức Chủ nhiệm: ThS. Lê Ngọc Thành Cơ quan tài trợ: Đại học Quốc gia - Hồ Chí Minh Năm thực hiện: 2024
 Tên đề tài: Tích hợp mạng chú ý đồ thị với nhúng phức cho dự đoán các mối quan hệ trong đồ thị tri thức
 Chủ nhiệm: ThS. Lê Ngọc Thành
+- Tên đề tài: Mô hình trí tuệ nhân tạo phát hiện và phân đoạn khối u (polys) trong ảnh nội soi Chủ nhiệm: ThS. Nguyễn Hải Đăng Cơ quan tài trợ: Đại học Quốc gia - Hồ Chí Minh Năm thực hiện: 2024 - 2026
+Tên đề tài: Mô hình trí tuệ nhân tạo phát hiện và phân đoạn khối u (polys) trong ảnh nội soi
+Chủ nhiệm: ThS. Nguyễn Hải Đăng
+- Tên đề tài: Đồng bộ cử động môi và giọng nói của người nói cho bài toán dịch video đa ngôn ngữ Chủ nhiệm: ThS. Cao Xuân Nam Cơ quan tài trợ: Đại học Quốc gia - Hồ Chí Minh Năm thực hiện: 2025 - 2026
+Tên đề tài: Đồng bộ cử động môi và giọng nói của người nói cho bài toán dịch video đa ngôn ngữ
+- Tên đề tài: Một cách tiếp cận có thể giải thích được hướng tới các hệ thống gợi ý đáng tin cậy Chủ nhiệm: TS. Lê Trung Hoàng Cơ quan tài trợ: Đại học Quốc gia - Hồ Chí Minh Năm thực hiện: 2025 - 2026
+Tên đề tài: Một cách tiếp cận có thể giải thích được hướng tới các hệ thống gợi ý đáng tin cậy
 ĐỀ TÀI CẤP TRƯỜNG
 - Tên đề tài: Biểu diễn ảnh đối tượng với đặc trưng thị giác cấp thấp Chủ nhiệm: ThS. Trương Phước Hưng Cơ quan tài trợ: Trường Đại học Khoa học Tự nhiên Năm thực hiện: 2014 - 2016
 Tên đề tài: Biểu diễn ảnh đối tượng với đặc trưng thị giác cấp thấp
@@ -195,11 +245,13 @@ Chủ nhiệm: CN. Võ Nam Thục Đoan
 Năm thực hiện: 2020 - 2021
 - Tên đề tài: Nhận dạng hoạt động người trong môi trường không ràng buộc dựa vào mạng học sâu Chủ nhiệm: TS. Võ Hoài Việt Cơ quan tài trợ: Trường Đại học Khoa học Tự nhiên Năm thực hiện: 2020 - 2023
 Tên đề tài: Nhận dạng hoạt động người trong môi trường không ràng buộc dựa vào mạng học sâu
-Chủ nhiệm: TS. Võ Hoài Việt
 Năm thực hiện: 2020 - 2023
 - Tên đề tài: Cải tiến dịch máy mạng neural Anh-Việt sử dụng cây cú pháp Chủ nhiệm: ThS. Nguyễn Hồng Bửu Long Cơ quan tài trợ: Trường Đại học Khoa học Tự nhiên Năm thực hiện: 2021
 Tên đề tài: Cải tiến dịch máy mạng neural Anh-Việt sử dụng cây cú pháp
 Chủ nhiệm: ThS. Nguyễn Hồng Bửu Long
+- Tên đề tài: Xây dựng khung nghiên cứu đánh giá năng lực AI của học sinh thông qua mô hình Project-Based Learning trong dạy học STE(A)M Chủ nhiệm: TS. Trương Phước Hưng Cơ quan tài trợ: Trường Đại học Khoa học Tự nhiên Năm thực hiện: 2025
+Tên đề tài: Xây dựng khung nghiên cứu đánh giá năng lực AI của học sinh thông qua mô hình Project-Based Learning trong dạy học STE(A)M
+Chủ nhiệm: TS. Trương Phước Hưng
 CHUYỂN GIAO CÔNG NGHỆ
 - Tên hợp đồng: CLB Robot LEGO Mindstorms 2017 Cá nhân thực hiện: PGS.TS. Vũ Hải Quân Đơn vị hợp tác: US Consulate General HCMC Năm thực hiện: 3/2017 - 12/2017
 Tên hợp đồng: CLB Robot LEGO Mindstorms 2017
@@ -280,6 +332,27 @@ Năm thực hiện: 2023 -2025
 Tên hợp đồng: Tech Dreamers - Inspiring STEAM Excellence
 Cá nhân thực hiện: ThS. Cao Xuân Nam
 Năm thực hiện: 10/2024 - 8/2025
+- Tên hợp đồng: Xây dựng ChatBot AI cục bộ hỗ trợ rà soát và phân loại dữ liệu nội bộ Cá nhân thực hiện: ThS. Phạm Hoàng Hải Đơn vị hợp tác: Công ty Cổ phần Kite Metric Năm thực hiện: 06/2025 – 08/2025
+Tên hợp đồng: Xây dựng ChatBot AI cục bộ hỗ trợ rà soát và phân loại dữ liệu nội bộ
+Cá nhân thực hiện: ThS. Phạm Hoàng Hải
+Đơn vị hợp tác: Công ty Cổ phần Kite Metric
+Năm thực hiện: 06/2025 – 08/2025
 - Tên hợp đồng: STEM & STATS: Shaping Future Innovators with U.S. Technology Cá nhân thực hiện: ThS. Cao Xuân Nam Đơn vị hợp tác: US Consulate General HCMC Năm thực hiện: 11/2025 - 8/2026
 Tên hợp đồng: STEM & STATS: Shaping Future Innovators with U.S. Technology
 Năm thực hiện: 11/2025 - 8/2026
+- Tên hợp đồng: Thực hiện và triển khai dự án nền tảng thư viện số Cá nhân thực hiện: TS. Lê Khánh Duy Đơn vị hợp tác: Công ty Cổ phần SANTANI Năm thực hiện: 12/2025 - 12/2026
+Tên hợp đồng: Thực hiện và triển khai dự án nền tảng thư viện số
+Đơn vị hợp tác: Công ty Cổ phần SANTANI
+Năm thực hiện: 12/2025 - 12/2026
+- Tên hợp đồng: Giải pháp phần mềm nền tảng Web sử dụng trí tuệ nhân tạo phát hiện xe ô tô trong các góc nhìn trên thiết bị cuối Cá nhân thực hiện: ThS. Nguyễn Hải Đăng Năm thực hiện: 02/2026 – 05/2026
+Tên hợp đồng: Giải pháp phần mềm nền tảng Web sử dụng trí tuệ nhân tạo phát hiện xe ô tô trong các góc nhìn trên thiết bị cuối
+Năm thực hiện: 02/2026 – 05/2026
+- Tên hợp đồng: Hệ thống phần mềm ứng dụng trí tuệ nhân tạo hỗ trợ giám định tổn thất xe cơ giới tự động phục vụ quy trình bảo hiểm Cá nhân thực hiện: ThS. Huỳnh Viết Thám Năm thực hiện: 07/2026 – 10/2026
+Tên hợp đồng: Hệ thống phần mềm ứng dụng trí tuệ nhân tạo hỗ trợ giám định tổn thất xe cơ giới tự động phục vụ quy trình bảo hiểm
+Cá nhân thực hiện: ThS. Huỳnh Viết Thám
+Năm thực hiện: 07/2026 – 10/2026
+- Tên hợp đồng: Phân tích hình ảnh theo bối cảnh sự kiện thực tế Cá nhân thực hiện: TS. Lê Trung Nghĩa Đơn vị hợp tác: Viện nghiên cứu dữ liệu lớn (VNCDLL) - VinIF Năm thực hiện: 2025 – 2026
+Tên hợp đồng: Phân tích hình ảnh theo bối cảnh sự kiện thực tế
+Cá nhân thực hiện: TS. Lê Trung Nghĩa
+Đơn vị hợp tác: Viện nghiên cứu dữ liệu lớn (VNCDLL) - VinIF
+Năm thực hiện: 2025 – 2026

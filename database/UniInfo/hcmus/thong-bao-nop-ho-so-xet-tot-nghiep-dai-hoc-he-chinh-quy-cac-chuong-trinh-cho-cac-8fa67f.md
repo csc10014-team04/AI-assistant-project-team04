@@ -3,8 +3,8 @@ source_url: https://hcmus.edu.vn/thong-bao-nop-ho-so-xet-tot-nghiep-dai-hoc-he-c
 site: hcmus
 site_name: Trường Đại học Khoa học Tự nhiên, ĐHQG-HCM
 title: "Thông báo nộp hồ sơ xét tốt nghiệp đại học hệ chính quy các chương trình cho các đợt công bố danh sách tốt nghiệp tháng 9, 10 và 11 năm 2025 - Trường Đại học Khoa học tự nhiên, ĐHQG-HCM"
-fetched_at: 2026-11-09T01:13:31+07:00
-sha256: 358e93f6c36b7e8bdd99e4366e5062a5cfd2d2ef54a1e4f2470d426af1a4baf7
+fetched_at: 2026-12-03T08:46:14+07:00
+sha256: 70ee79cea1401506211b544ba4615f755df61c43f158043b1df07568e5b6ce14
 ---
 
 # Thông báo nộp hồ sơ xét tốt nghiệp đại học hệ chính quy các chương trình cho các đợt công bố danh sách tốt nghiệp tháng 9, 10 và 11 năm 2025 - Trường Đại học Khoa học tự nhiên, ĐHQG-HCM
@@ -115,4 +115,4 @@ KT. HIỆU TRƯỞNG
 PHÓ HIỆU TRƯỞNG
 Nguyễn Trung Nhân
 Thông báo
-Views: 29.878
+Views: 29.962

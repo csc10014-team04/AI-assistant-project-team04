@@ -3,8 +3,8 @@ source_url: https://hcmus.edu.vn/chuong-trinh-dao-tao-trinh-do-dai-hoc-khoa-2024
 site: hcmus
 site_name: Trường Đại học Khoa học Tự nhiên, ĐHQG-HCM
 title: "Chương trình đào tạo trình độ đại học Khóa 2024 - Trường Đại học Khoa học tự nhiên, ĐHQG-HCM"
-fetched_at: 2026-11-09T01:13:41+07:00
-sha256: 19fc7849dfd241820253ce7c94372ad6f30a2db0dd34b040491b9d979957ebd5
+fetched_at: 2026-12-03T08:45:46+07:00
+sha256: 3ebf25e3e1de4b1e8cbe3fa99272130271e20aef3bc93c3bbec7628614b43110
 ---
 
 # Chương trình đào tạo trình độ đại học Khóa 2024 - Trường Đại học Khoa học tự nhiên, ĐHQG-HCM
@@ -44,4 +44,4 @@ CTDT_TOAN_Tai nang 2024 new
 CTDT HOA tai nang 2024
 CTDT_CNTT_Tai nang 2024
 CTDT_CN Ban dan-Tai nang 2024
-Views: 28.435
+Views: 29.776

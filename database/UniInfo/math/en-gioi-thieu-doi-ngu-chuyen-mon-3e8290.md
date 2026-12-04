@@ -3,13 +3,15 @@ source_url: https://www.math.hcmus.edu.vn/en/gioi-thieu/doi-ngu-chuyen-mon
 site: math
 site_name: Khoa Toán - Tin học
 title: "Faculty of Mathematics and Computer Science - Đội ngũ chuyên môn"
-fetched_at: 2026-11-09T00:21:17+07:00
-sha256: 8d63c6fa0c7161549f4daf58644fadc82b67dba0ec174e5aeffc891e5ecbc31b
+fetched_at: 2026-12-03T08:56:20+07:00
+sha256: a224f78ad924f92cb4a992eea98daeee9cf932fd8ee32f80fabae9fb9684c61d
 ---
 
 # Faculty of Mathematics and Computer Science - Đội ngũ chuyên môn
 
 # Đội ngũ chuyên môn
+Details
+Last Updated: 02 November 2026
 Khoa Toán - Tin học
 Danh sách đội ngũ chuyên môn của Khoa Toán – Tin học bao gồm Giảng viên cao cấp, Giảng viên chính, Giảng viên, Nghiên cứu viên, Trợ giảng.
 Đội ngũ chuyên môn của Khoa gồm giảng viên, giảng viên cao cấp và trợ giảng thuộc 7 bộ môn. Các bộ môn đảm nhiệm hoạt động giảng dạy, nghiên cứu khoa học, hướng dẫn người học và phát triển học phần.

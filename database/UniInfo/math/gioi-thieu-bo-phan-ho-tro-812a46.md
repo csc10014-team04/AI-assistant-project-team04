@@ -3,13 +3,15 @@ source_url: https://www.math.hcmus.edu.vn/gioi-thieu/bo-phan-ho-tro
 site: math
 site_name: Khoa Toán - Tin học
 title: "Khoa Toán - Tin học - Bộ phận hỗ trợ"
-fetched_at: 2026-11-09T00:21:38+07:00
-sha256: 4e5adc8951b91de20ed07aebbc1afd31c8073ab7861903394c115803a6ef5d11
+fetched_at: 2026-12-03T08:56:42+07:00
+sha256: f75ba75e8179850c3fa7606493b1af1f2802e869c9a1b39ab57e69d030230797
 ---
 
 # Khoa Toán - Tin học - Bộ phận hỗ trợ
 
 # Bộ phận hỗ trợ
+Chi tiết
+Cập nhật lần cuối: 02 Tháng 11 2026
 Khoa Toán - Tin học
 Đội ngũ nhân sự hỗ trợ của Văn phòng Khoa Toán – Tin học là đầu mối tiếp nhận, hướng dẫn và phối hợp xử lý các công việc liên quan đến hành chính, giáo vụ, người học, đảm bảo chất lượng, đối ngoại, tuyển sinh và kỹ thuật.
 Văn phòng Khoa phối hợp hỗ trợ giảng viên, sinh viên, học viên, phụ huynh, đối tác và khách liên hệ trong các hoạt động của Khoa.

@@ -3,8 +3,8 @@ source_url: https://fbb.hcmus.edu.vn/hm-clause-internship-program-1777367720.htm
 site: fbb
 site_name: Khoa Sinh học - Công nghệ Sinh học
 title: "HM.CLAUSE INTERNSHIP PROGRAM"
-fetched_at: 2026-11-09T00:18:59+07:00
-sha256: 68658fd1070627ac1bc6b5730f130914ca5fdb8c8cf6a1fe32b3cc1c34fe770a
+fetched_at: 2026-12-03T08:54:44+07:00
+sha256: 71f8e771fa3e60183a1c643ec95fafbbb8286a2e121b87484c1ba29180bc8a80
 ---
 
 # HM.CLAUSE INTERNSHIP PROGRAM
@@ -13,7 +13,7 @@ Tin từ khoa
 
 # HM.CLAUSE INTERNSHIP PROGRAM
 Thứ 3, 28/04/2026, 16:14 GMT+7
-1548 Lượt xem
+1780 Lượt xem
 I. Proposed Internship Title / Role: Crop Cultivation
 Number of Interns Needed: 1
 Preferred Start Date: 1 st June
@@ -80,16 +80,18 @@ IV . Proposed Internship Title / Role: Seed Market Development
 Tags:
 
 ## Các tin khác
-02/11/2026
+02/12/2026
 
-### Seminar "Bioinformatics with AI: what changes, what doesn’t – a metabolic-disease multi-omics story"
+### [CƠ HỘI GIAO LƯU HỌC THUẬT QUỐC TẾ] CHƯƠNG TRÌNH NGHIÊN CỨU MÙA HÈ LẦN THỨ 17 - SRP 2027 TẠI ĐẠI HỌC TSUKUBA (NHẬT BẢN)
+01/12/2026
 
-### Seminar học thuật "Growing wheat in vertical farms"
+### Đăng ký tham quan gian hàng Hội chợ khoa học - BioXplore năm 2026
+28/11/2026
 
-### BUỔI GIỚI THIỆU VÀ PHỎNG VẤN VỚI ĐẠI HỌC THANH HOA, ĐÀI LOAN
-30/10/2026
+### KẾT QUẢ SINH VIÊN NHẬN HỌC BỔNG QUỸ VƯỢT KHÓ NĂM 2026
+23/11/2026
 
-### BUỔI SEMINAR HỌC THUẬT VÀ GIỚI THIỆU ĐẠI HỌC QUỐC GIA CHONNAM, HÀN QUỐC
-27/10/2026
+### THƯ MỜI THAM DỰ LỄ KỶ NIỆM 20 NĂM THÀNH LẬP VÀ TRAO HỌC BỔNG QUỸ VƯỢT KHÓ
+19/11/2026
 
-### 20 NĂM CÙNG SINH VIÊN VƯỢT KHÓ
+### HỘI THI VĂN NGHỆ VIÊN CHỨC - NGƯỜI LAO ĐỘNG NĂM 2026 ĐỂ LẠI NHIỀU KỶ NIỆM KHÓ QUÊN

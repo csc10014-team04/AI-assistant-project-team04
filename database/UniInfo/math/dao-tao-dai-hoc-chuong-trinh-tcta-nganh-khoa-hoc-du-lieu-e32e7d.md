@@ -3,8 +3,8 @@ source_url: https://www.math.hcmus.edu.vn/dao-tao-dai-hoc/chuong-trinh-tcta/ngan
 site: math
 site_name: Khoa Toán - Tin học
 title: "Khoa Toán - Tin học - Ngành Khoa học dữ liệu"
-fetched_at: 2026-11-09T00:18:48+07:00
-sha256: 6735a81072d70c300ebda9951fabe281a4c9338d1a3d2ce8f2ff0e7ba945988d
+fetched_at: 2026-12-03T08:56:15+07:00
+sha256: e69425990065160e1929c235297bf8c874adaff29ea7e9adf250957c009f72d5
 ---
 
 # Khoa Toán - Tin học - Ngành Khoa học dữ liệu
@@ -12,6 +12,8 @@ sha256: 6735a81072d70c300ebda9951fabe281a4c9338d1a3d2ce8f2ff0e7ba945988d
 # Ngành Khoa học dữ liệu
 
 # Giới thiệu chương trình tăng cường tiếng Anh ngành Khoa học dữ liệu
+Chi tiết
+Cập nhật lần cuối: 18 Tháng 9 2026
 Chương trình tăng cường tiếng Anh
 Đào tạo cử nhân có nền tảng về Toán học, Xác suất, Thống kê, Máy học và Trí tuệ nhân tạo. Sinh viên được trang bị năng lực thu thập, xử lý, phân tích dữ liệu và xây dựng các mô hình, hệ thống thông minh.
 Tra cứu chương trình Các định hướng Cơ hội nghề nghiệp Tra cứu học phần

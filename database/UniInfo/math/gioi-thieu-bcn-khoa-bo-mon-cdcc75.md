@@ -3,8 +3,8 @@ source_url: https://www.math.hcmus.edu.vn/gioi-thieu/bcn-khoa-bo-mon
 site: math
 site_name: Khoa Toán - Tin học
 title: "Khoa Toán - Tin học - Ban chủ nhiệm Khoa và Bộ môn"
-fetched_at: 2026-11-09T00:18:22+07:00
-sha256: 49d239bbaf2a9fb43766400e0fa6ca5edd11114943ab25d1fb2091343c32adc4
+fetched_at: 2026-12-03T08:55:49+07:00
+sha256: efb1e1c4359e067fab01dcc702c0d09b6d14699bc590da207b97c91c14833587
 ---
 
 # Khoa Toán - Tin học - Ban chủ nhiệm Khoa và Bộ môn
@@ -12,6 +12,8 @@ sha256: 49d239bbaf2a9fb43766400e0fa6ca5edd11114943ab25d1fb2091343c32adc4
 # Ban chủ nhiệm Khoa và Bộ môn
 
 # Ban chủ nhiệm Khoa và các bộ môn
+Chi tiết
+Cập nhật lần cuối: 06 Tháng 7 2026
 Khoa Toán - Tin học
 Thông tin Ban Chủ nhiệm Khoa và đội ngũ Trưởng bộ môn, Phó Trưởng bộ môn.
 Ban Chủ nhiệm Khoa giữ vai trò điều hành chung, định hướng phát triển đào tạo đại học - sau đại học, nghiên cứu khoa học, quan hệ hợp tác và đảm bảo chất lượng đào tạo của Khoa.

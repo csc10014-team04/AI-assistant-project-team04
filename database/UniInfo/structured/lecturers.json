@@ -231,16 +231,6 @@
   },
   {
     "site_id": "fit",
-    "full_name": "Nguyễn Tuấn Nam",
-    "academic_title": "TS.",
-    "department": null,
-    "position": null,
-    "bio": "TS. Nguyễn Tuấn Nam hiện là Giảng viên Bộ môn Mạng máy tính & Viễn thông, Khoa Công nghệ Thông tin, ĐHKHTN. Ông tốt nghiệp tiến sĩ ngành Khoa học Máy tính tại trường University of California ở Los Angeles (UCLA), USA năm 2009. Môn học / lĩnh vực: Computer Network; Cryptography; Security.",
-    "profile_url": null,
-    "source_url": "https://www.fit.hcmus.edu.vn/gioi-thieu/thong-tin-doi-ngu"
-  },
-  {
-    "site_id": "fit",
     "full_name": "Lê Trung Nghĩa",
     "academic_title": "TS.",
     "department": null,
@@ -931,6 +921,16 @@
   },
   {
     "site_id": "fit",
+    "full_name": "Đặng Hoài Thương",
+    "academic_title": "ThS.",
+    "department": null,
+    "position": null,
+    "bio": null,
+    "profile_url": null,
+    "source_url": "https://www.fit.hcmus.edu.vn/gioi-thieu/thong-tin-doi-ngu"
+  },
+  {
+    "site_id": "fit",
     "full_name": "Huỳnh Thụy Bảo Trân",
     "academic_title": "ThS.",
     "department": null,
@@ -1182,16 +1182,6 @@
   {
     "site_id": "fit",
     "full_name": "Vũ Đỗ Huy Cường",
-    "academic_title": "TS.",
-    "department": null,
-    "position": null,
-    "bio": null,
-    "profile_url": null,
-    "source_url": "https://www.fit.hcmus.edu.vn/gioi-thieu/thong-tin-doi-ngu"
-  },
-  {
-    "site_id": "fit",
-    "full_name": "Trần Kim Chi",
     "academic_title": "TS.",
     "department": null,
     "position": null,
@@ -1821,6 +1811,16 @@
   },
   {
     "site_id": "fit",
+    "full_name": "Trần Kim Chi",
+    "academic_title": "ThS.",
+    "department": null,
+    "position": null,
+    "bio": null,
+    "profile_url": null,
+    "source_url": "https://www.fit.hcmus.edu.vn/gioi-thieu/thong-tin-doi-ngu"
+  },
+  {
+    "site_id": "fit",
     "full_name": "Nguyễn Thị Thùy Dung",
     "academic_title": "ThS.",
     "department": null,
@@ -2281,16 +2281,6 @@
   },
   {
     "site_id": "fit",
-    "full_name": "Đặng Hoài Thương",
-    "academic_title": "ThS.",
-    "department": null,
-    "position": null,
-    "bio": null,
-    "profile_url": null,
-    "source_url": "https://www.fit.hcmus.edu.vn/gioi-thieu/thong-tin-doi-ngu"
-  },
-  {
-    "site_id": "fit",
     "full_name": "Trương Hữu Ngân Thy",
     "academic_title": "ThS.",
     "department": null,
@@ -2561,6 +2551,16 @@
   },
   {
     "site_id": "fit",
+    "full_name": "Đỗ Thị Kim Hương",
+    "academic_title": "ThS.",
+    "department": null,
+    "position": null,
+    "bio": null,
+    "profile_url": null,
+    "source_url": "https://www.fit.hcmus.edu.vn/gioi-thieu/thong-tin-doi-ngu"
+  },
+  {
+    "site_id": "fit",
     "full_name": "Trần Huy Quang",
     "academic_title": "ThS.",
     "department": null,
@@ -2631,16 +2631,6 @@
   },
   {
     "site_id": "fit",
-    "full_name": "Đỗ Thị Kim Hương",
-    "academic_title": "CN.",
-    "department": null,
-    "position": null,
-    "bio": null,
-    "profile_url": null,
-    "source_url": "https://www.fit.hcmus.edu.vn/gioi-thieu/thong-tin-doi-ngu"
-  },
-  {
-    "site_id": "fit",
     "full_name": "Lê Nguyễn Minh Khoa",
     "academic_title": "CN.",
     "department": null,
@@ -2698,6 +2688,16 @@
     "bio": null,
     "profile_url": null,
     "source_url": "https://www.fit.hcmus.edu.vn/gioi-thieu/thong-tin-doi-ngu"
+  },
+  {
+    "site_id": "fit",
+    "full_name": "Nguyễn Tuấn Nam",
+    "academic_title": "TS.",
+    "department": null,
+    "position": null,
+    "bio": "TS. Nguyễn Tuấn Nam hiện là Giảng viên Bộ môn Mạng máy tính & Viễn thông, Khoa Công nghệ Thông tin, ĐHKHTN. Ông tốt nghiệp tiến sĩ ngành Khoa học Máy tính tại trường University of California ở Los Angeles (UCLA), USA năm 2009. Môn học / lĩnh vực: Computer Network; Cryptography; Security.",
+    "profile_url": null,
+    "source_url": "https://www.fit.hcmus.edu.vn/sau-dai-hoc/giang-vien"
   },
   {
     "site_id": "math",

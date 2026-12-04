@@ -3,8 +3,8 @@ source_url: https://www.math.hcmus.edu.vn/dao-tao-dai-hoc/chuong-trinh-tcta/ngan
 site: math
 site_name: Khoa Toán - Tin học
 title: "Khoa Toán - Tin học - Ngành Toán tin"
-fetched_at: 2026-11-09T00:18:44+07:00
-sha256: 768023c811d1191fce35587a4b586f020266c8aa6bc8c544a89071a1f0ac531d
+fetched_at: 2026-12-03T08:56:11+07:00
+sha256: ba76491aad5253b11672c6a6d55e3ff2ddeebe33036e0d487331ab74d6a25dff
 ---
 
 # Khoa Toán - Tin học - Ngành Toán tin
@@ -12,6 +12,8 @@ sha256: 768023c811d1191fce35587a4b586f020266c8aa6bc8c544a89071a1f0ac531d
 # Ngành Toán tin
 
 # Giới thiệu chương trình tăng cường tiếng Anh ngành Toán tin
+Chi tiết
+Cập nhật lần cuối: 18 Tháng 9 2026
 Chương trình tăng cường tiếng Anh
 Đào tạo cử nhân có nền tảng kết hợp giữa Toán học, Khoa học tính toán và Khoa học máy tính. Sinh viên được trang bị năng lực lập trình, thiết kế thuật toán, xử lý dữ liệu và phát triển các ứng dụng trong trí tuệ nhân tạo, khoa học dữ liệu, kỹ thuật phần mềm và các lĩnh vực công nghệ hiện đại.
 Tra cứu chương trình Các chuyên ngành Cơ hội nghề nghiệp Tra cứu học phần

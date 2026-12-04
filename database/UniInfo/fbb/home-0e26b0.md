@@ -3,13 +3,28 @@ source_url: http://fbb.hcmus.edu.vn
 site: fbb
 site_name: Khoa Sinh học - Công nghệ Sinh học
 title: "Khoa Sinh học - Công nghệ Sinh học, Trường Đại học Khoa học tự nhiên, ĐHQG-HCM"
-fetched_at: 2026-11-09T00:19:05+07:00
-sha256: 50176371aecda2ae02f7cc775eb9c1c17b07cff8cff7690caf622945b7ef69f0
+fetched_at: 2026-12-03T08:54:53+07:00
+sha256: 00aeed6dbbafb9f1e3f1d91f7c7a0a6a7651f4d401f364023edf6d2a1fae6576
 ---
 
 # Khoa Sinh học - Công nghệ Sinh học, Trường Đại học Khoa học tự nhiên, ĐHQG-HCM
 
 # Logo Khoa SH-CNSH
+- Giới thiệu
+- Tin tức
+- Sinh học
+- Công nghệ Sinh học
+- Sinh học - Tăng cường tiếng Anh
+- Công nghệ Sinh học - Tăng cường tiếng Anh
+- Đào tạo sau đại học
+- Nghiên cứu - Hợp tác
+- Tuyển sinh
+- Bộ môn
+- Phòng thí nghiệm
+- Văn phòng Khoa
+- Người học
+- Website cũ
+- SLSB 2026
 Since
 1953
 Chào mừng đến với
@@ -27,12 +42,6 @@ Tìm hiểu thêm
 ## Chương trình đào tạo
 
 ### Đào tạo đại học
-
-### Đào tạo sau đại học
-
-## Tuyển sinh
-
-### Giới thiệu
 
 ## KHOA HỌC - ĐỐI NGOẠI
 09.2026
@@ -73,19 +82,17 @@ Tìm hiểu thêm
 ### THÔNG BÁO VỀ SINH HOẠT CÔNG DÂN CUỐI KHOÁ - CHUYÊN ĐỀ B DÀNH CHO KHOÁ 2022
 
 ### HM.CLAUSE INTERNSHIP PROGRAM
+04/11/2026
 
-## Người học
-21/09/2026
+### CHƯƠNG TRÌNH TUYỂN DỤNG HEINEKEN VIETNAM NEXTGEN 2027-SUPPLY CHAIN
+05/11/2026
 
-### OUCRU IS RECRUITING
-01/10/2026
-
-### CÔNG TY TNHH CÔNG NGHỆ MÔI TRƯỜNG TRẦN NGUYỄN TUYỂN DỤNG
-16/10/2026
-
-### TUYỂN NGHIÊN CỨU SINH TIẾN SĨ TỪ ĐẠI HỌC OXFORD
+### Boston Biopharma Research Center tuyển dụng
 22/10/2026
 
 ### Tuyển dụng nhân viên nghiên cứu trình độ Thạc sĩ và Tiến sĩ làm việc tại Viện Tế bào gốc
+03/11/2026
+
+### Gene Solutions is hiring
 
 ## Doanh nghiệp đối tác

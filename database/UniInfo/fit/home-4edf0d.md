@@ -3,8 +3,8 @@ source_url: https://www.fit.hcmus.edu.vn/
 site: fit
 site_name: Khoa Công nghệ Thông tin
 title: "Trang chủ - Khoa Công Nghệ Thông Tin - Trường ĐH KHTN, ĐHQG-HCM"
-fetched_at: 2026-11-09T01:04:40+07:00
-sha256: 8b2dd517cdd1cc0f42820195299276992abe463a19f22218295ccec46214465b
+fetched_at: 2026-12-03T08:25:33+07:00
+sha256: eb2b086a982ae1dd589305423e61e1808b352a591083ef075f4e1b905638cfee
 ---
 
 # Trang chủ - Khoa Công Nghệ Thông Tin - Trường ĐH KHTN, ĐHQG-HCM
@@ -42,39 +42,39 @@ Giảng viên
 ## Tin tức & Sự kiện
 Hội thảo - Hội nghị
 
-###### Cập nhật lịch trình bày Hội nghị Khoa học Trường Đại học Khoa học tự nhiên, ĐHQG-HCM lần thứ XV năm 2026 - Tiểu ban Công nghệ Thông tin và Truyền thông
-NCKH - Luận án Tiến sĩ
-
-###### Chúc mừng Nghiên cứu sinh Hồ Thị Hoàng Vy hoàn thành bảo vệ luận án Tiến sĩ cấp Cơ sở đào tạo
-Thông báo chung
-
-###### Đăng ký tham quan công ty VNG ngày 26/11
-
-###### Đăng ký tham dự Hội thảo "AI trong doanh nghiệp: Từ xu hướng đến thực tế"
+###### Tổng kết Buổi giới thiệu Học bổng Thạc sỹ và Nghiên cứu sinh Fulbright năm học 2028-2029
 Thông báo sau đại học
 
-###### DSHV đăng ký bảo vệ luận văn/ đồ án tốt nghiệp đợt cuối tháng 12/2026
+###### Mời tham dự buổi bảo vệ LATS cấp CSĐT của NCS Hồ Thị Thanh Tuyến (14g00, 07/12/2026, Phòng F102)
 
-###### Danh sách sinh viên tham dự Hội thảo: Xây dựng CV nổi bật và chinh phục phỏng vấn kỹ thuật
+###### Tổng kết Seminar How do classifiers interact? Exact attribution for plurality-voting ensembles
+Thông báo chung
 
-###### Đăng ký tham dự Hội thảo: Xây dựng CV nổi bật và chinh phục phỏng vấn kỹ thuật
+###### Danh sách sinh viên tham gia Hội thảo “Từ giảng đường đến doanh nghiệp: Góc nhìn thực tế qua các dự án công nghệ thông tin"
 
-###### Danh sách sinh viên tham quan công ty OPSWAT ngày 12/11
-Thông tin học bổng
+###### Đăng ký tham gia Buổi giới thiệu Học bổng Thạc sỹ và Nghiên cứu sinh Fulbright năm học 2028-2029
 
-###### QUỸ HỌC BỔNG CỰU SINH VIÊN – TIẾP NỐI HÀNH TRÌNH, LAN TỎA GIÁ TRỊ SẺ CHIA
+###### Đăng ký tham dự Hội thảo “Từ giảng đường đến doanh nghiệp: Góc nhìn thực tế qua các dự án công nghệ thông tin"
 
-###### LỄ TRAO HỌC BỔNG CỰU SINH VIÊN VÀ TRAO TẶNG MÁY TÍNH NĂM 2026
+###### Thông báo lịch thi lớp bổ túc kiến thức ngành Khoa học máy tính, Hệ thống thông tin, Trí tuệ nhân tạo khoá tháng 8/2026
 
-###### Mời đăng ký tham gia Hội nghị Khoa học Trường Đại học Khoa học tự nhiên, ĐHQG-HCM lần thứ XV năm 2026 - Tiểu ban Công nghệ Thông tin và Truyền thông
-NCKH - Tin tức
+###### Danh sách sinh viên tham quan công ty Saritasa Việt Nam ngày 2/12
 
-###### Từ mong muốn AI phục vụ con người đến giải pháp mô phỏng khiển máy bay không người lái của nhóm nghiên cứu Khoa Công nghệ thông tin
-Thành tích sinh viên
+###### Danh sách tham quan công ty GeoComply ngày 3/12
 
-###### Kết quả đạt giải Cuộc thi Olympic Tin học Sinh viên trường Đại học Khoa học tự nhiên năm 2026
+###### Chương trình tham quan VNG dành cho sinh viên Cử nhân tài năng ngày 1/12
 
-###### Mời tham dự buổi bảo vệ LATS cấp CSĐT của NCS Hồ Thị Hoàng Vy (13g30, 05/11/2026, Phòng F102)
+###### Đăng ký tham gia Seminar How do classifiers interact? Exact attribution for plurality-voting ensembles
+Thành tích NCKH
+
+###### Chúc mừng nhóm Sinh viên APCS có công bố trên Hội nghị uy tín rank B và nhận được giải thưởng Best Paper Runner-up Award của PRICAI năm 2026
+Tin tức thời sự CNTT
+
+###### Đào tạo AI: Xây dựng tư duy để làm chủ công nghệ
+
+###### Tổng kết Buổi giới thiệu về các chương trình học bổng trường Đại học Quốc gia Seoul (Hàn Quốc) dành cho Sinh viên Việt Nam
+
+###### Thông báo v/v báo cáo định kỳ tình hình hướng dẫn và kết quả học tập của nghiên cứu sinh năm 2026
 
 ## Chương trình đào tạo
 

@@ -3,8 +3,8 @@ source_url: https://www.math.hcmus.edu.vn/dao-tao-dai-hoc/chuong-trinh-cntn
 site: math
 site_name: Khoa Toán - Tin học
 title: "Khoa Toán - Tin học - Cử nhân tài năng"
-fetched_at: 2026-11-09T00:21:50+07:00
-sha256: e863eaf9006806c3283398ba9d887f3fcd6b1ecc86c77960638cc5c3229178a9
+fetched_at: 2026-12-03T08:56:54+07:00
+sha256: b3ee250dfab152fb77dc00d5e44c6b11cb740f6ab697cc8e3ef37fc5a9e854a0
 ---
 
 # Khoa Toán - Tin học - Cử nhân tài năng
@@ -12,6 +12,8 @@ sha256: e863eaf9006806c3283398ba9d887f3fcd6b1ecc86c77960638cc5c3229178a9
 # Cử nhân tài năng
 
 # Giới thiệu chương trình Cử nhân tài năng ngành Toán học
+Chi tiết
+Cập nhật lần cuối: 18 Tháng 9 2026
 Khoa Toán - Tin học | Chương trình đào tạo tài năng
 
 # Ngành Toán học

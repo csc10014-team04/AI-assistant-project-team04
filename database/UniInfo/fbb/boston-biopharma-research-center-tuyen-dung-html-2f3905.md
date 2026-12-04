@@ -3,8 +3,8 @@ source_url: https://fbb.hcmus.edu.vn/boston-biopharma-research-center-tuyen-dung
 site: fbb
 site_name: Khoa Sinh học - Công nghệ Sinh học
 title: "Boston Biopharma Research Center tuyển dụng"
-fetched_at: 2026-11-09T00:19:45+07:00
-sha256: a5bd50269071f1876003a8b6662058267ec4b4f8716ae96e0266396c8bc77ace
+fetched_at: 2026-12-03T08:54:47+07:00
+sha256: 117951795a20f93c03d0f589ff0e2095a637fb2791b16eaba380c8946941e161
 ---
 
 # Boston Biopharma Research Center tuyển dụng
@@ -13,7 +13,7 @@ Cơ hội nghề nghiệp ngành Sinh học - CNSH
 
 # Boston Biopharma Research Center tuyển dụng
 Thứ 5, 05/11/2026, 10:07 GMT+7
-75 Lượt xem
+421 Lượt xem
 
 ## Các tin khác
 04/11/2026

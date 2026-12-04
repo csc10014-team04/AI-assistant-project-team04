@@ -3,8 +3,8 @@ source_url: https://fbb.hcmus.edu.vn/thoi-khoa-bieu-hoc-ky-1/2025-2026-chuong-tr
 site: fbb
 site_name: Khoa Sinh học - Công nghệ Sinh học
 title: "THỜI KHÓA BIỂU HỌC KỲ 1/2025-2026 CHƯƠNG TRÌNH CHUẨN"
-fetched_at: 2026-11-09T00:18:51+07:00
-sha256: 81962ef9b23cc45149b550d66d8944df2a1a9a69c84bd473008011d40d13cecc
+fetched_at: 2026-12-03T08:54:35+07:00
+sha256: c872652f910a95494b7315b025880d775e2286e481327cbd5e944394df1e4f55
 ---
 
 # THỜI KHÓA BIỂU HỌC KỲ 1/2025-2026 CHƯƠNG TRÌNH CHUẨN
@@ -13,7 +13,7 @@ sha256: 81962ef9b23cc45149b550d66d8944df2a1a9a69c84bd473008011d40d13cecc
 
 # THỜI KHÓA BIỂU HỌC KỲ 1/2025-2026 CHƯƠNG TRÌNH CHUẨN
 Thứ 2, 11/08/2025, 16:21 GMT+7
-15080 Lượt xem
+15161 Lượt xem
 Thời khoá biểu dành cho sinh viên học kỳ 1/2025-2026 | Chương trình chuẩn
 Lưu ý: Sinh viên lưu ý đọc kỹ các ghi chú trong từng sheet tương ứng. Trước khi đăng ký học phần, sinh viên phải vào link xem lại cập nhật mới nhất.
 
