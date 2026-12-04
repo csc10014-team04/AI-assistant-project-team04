@@ -817,8 +817,13 @@ class ProposalCard(MDBoxLayout):
             orig_dur_mins = 60
         orig_title = str(self.proposal.get("task_title", self.proposal.get("title", "")))
 
-        has_extra_slots = bool(self.proposal.get("extra_slots"))
-        modal = ModalView(size_hint=(0.9, None), height=dp(575 if has_extra_slots else 540), auto_dismiss=False, background_color=[0, 0, 0, 0.55])
+        all_slots = [{"start_time": self.proposal.get("start_time"), "end_time": self.proposal.get("end_time")}] + list(
+            self.proposal.get("extra_slots") or []
+        )
+        has_extra_slots = len(all_slots) > 1
+        extra_box_h = min(132, 34 * (len(all_slots) + 1)) if has_extra_slots else 0
+        modal_h = min(700, 540 + (32 + extra_box_h if has_extra_slots else 0))
+        modal = ModalView(size_hint=(0.9, None), height=dp(modal_h), auto_dismiss=False, background_color=[0, 0, 0, 0.55])
         box = MDBoxLayout(
             orientation="vertical",
             padding=dp(16),
@@ -834,15 +839,61 @@ class ProposalCard(MDBoxLayout):
             halign="center",
             adaptive_height=True,
         ))
+        slot_checkboxes = []
+        cb_all = None
         if has_extra_slots:
             box.add_widget(MDLabel(
-                text="Note: Changing the time replaces split-session slots with a single requested slot.",
-                theme_text_color="Custom",
-                text_color=(0.75, 0.42, 0.0, 1),
-                font_style="Body",
-                role="small",
+                text="Slots to reschedule (unchecked blocks stay locked):",
+                font_style="Label",
+                role="medium",
+                bold=True,
                 adaptive_height=True,
             ))
+            slots_scroll = ScrollView(size_hint=(1, None), height=dp(extra_box_h))
+            slots_list = MDBoxLayout(orientation="vertical", size_hint_y=None, spacing=dp(2))
+            slots_list.bind(minimum_height=slots_list.setter("height"))
+
+            sync_guard = {"busy": False}
+            cb_all = MDCheckbox(active=True, size_hint=(None, None), size=(dp(32), dp(32)))
+            row_all = MDBoxLayout(orientation="horizontal", size_hint_y=None, height=dp(32), spacing=dp(6))
+            row_all.add_widget(cb_all)
+            row_all.add_widget(MDLabel(text="All slots", font_style="Body", role="medium", bold=True, valign="center"))
+            slots_list.add_widget(row_all)
+
+            def _on_all_active(_inst, val):
+                if sync_guard["busy"]:
+                    return
+                sync_guard["busy"] = True
+                for scb in slot_checkboxes:
+                    scb.active = val
+                sync_guard["busy"] = False
+
+            def _on_slot_active(_inst, _val):
+                if sync_guard["busy"]:
+                    return
+                sync_guard["busy"] = True
+                if cb_all is not None:
+                    cb_all.active = all(scb.active for scb in slot_checkboxes)
+                sync_guard["busy"] = False
+
+            cb_all.bind(active=_on_all_active)
+            for idx, sl in enumerate(all_slots):
+                try:
+                    s_dt = datetime.fromisoformat(sl["start_time"])
+                    e_dt = datetime.fromisoformat(sl["end_time"])
+                    slot_text = f"Slot {idx + 1}: {s_dt:%d/%m %H:%M}-{e_dt:%H:%M}"
+                except Exception:
+                    slot_text = f"Slot {idx + 1}"
+                scb = MDCheckbox(active=True, size_hint=(None, None), size=(dp(32), dp(32)))
+                scb.bind(active=_on_slot_active)
+                slot_checkboxes.append(scb)
+                srow = MDBoxLayout(orientation="horizontal", size_hint_y=None, height=dp(32), spacing=dp(6))
+                srow.add_widget(scb)
+                srow.add_widget(MDLabel(text=slot_text, font_style="Body", role="small", valign="center"))
+                slots_list.add_widget(srow)
+
+            slots_scroll.add_widget(slots_list)
+            box.add_widget(slots_scroll)
 
         box.add_widget(MDLabel(text="Title", font_style="Label", role="medium", bold=True, adaptive_height=True))
         tf_title = MDTextField(
@@ -1059,6 +1110,17 @@ class ProposalCard(MDBoxLayout):
                 _set_error("Duration must be between 15 and 720 minutes.")
                 return
 
+            def _selected_indices():
+                if not has_extra_slots:
+                    return None
+                return [i for i, scb in enumerate(slot_checkboxes) if scb.active]
+
+            selected = _selected_indices()
+            if has_extra_slots and not selected:
+                btn_primary.disabled = False
+                _set_error("Please select at least one slot to reschedule.")
+                return
+
             def _ok_slot(req, res):
                 btn_primary.disabled = False
                 self.disable_card("Rescheduled")
@@ -1068,17 +1130,25 @@ class ProposalCard(MDBoxLayout):
                 )
                 modal.dismiss()
 
+            slot_payload = {"title": clean_title, "start_time": start_dt.isoformat(), "end_time": end_dt.isoformat()}
+            if has_extra_slots and selected is not None and len(selected) < len(all_slots):
+                slot_payload["target_slot_indices"] = selected
             api.request_proposal_slot(
                 pid,
-                {"title": clean_title, "start_time": start_dt.isoformat(), "end_time": end_dt.isoformat()},
+                slot_payload,
                 on_success=_ok_slot,
                 on_failure=_fail,
                 on_error=_err,
             )
 
         def _on_ask_ai(*_):
+            selected = [i for i, scb in enumerate(slot_checkboxes) if scb.active] if has_extra_slots else None
+            if has_extra_slots and not selected:
+                _set_error("Please select at least one slot to reschedule.")
+                return
+            target_indices = selected if (has_extra_slots and len(selected) < len(all_slots)) else None
             modal.dismiss()
-            self.chat_screen.trigger_reschedule_mode(self)
+            self.chat_screen.trigger_reschedule_mode(self, target_slot_indices=target_indices)
 
         _sync_primary_btn()
         btn_primary.bind(on_release=_handle_primary)
@@ -1130,6 +1200,7 @@ class ChatAssistantScreen(MDScreen):
         super().__init__(**kwargs)
         self.md_bg_color = WHITE_COLOR
         self.active_reschedule_proposal = None
+        self.active_reschedule_slot_indices = None
         self._pending_reschedule_card = None
         self.active_cards = []
         self._reset_backend_context = False
@@ -1360,16 +1431,22 @@ class ChatAssistantScreen(MDScreen):
     def scroll_to_bottom(self, *args):
         self.chat_scroll.scroll_y = 0
 
-    def trigger_reschedule_mode(self, card_instance):
+    def trigger_reschedule_mode(self, card_instance, target_slot_indices=None):
         self.active_reschedule_proposal = card_instance
+        self.active_reschedule_slot_indices = list(target_slot_indices) if target_slot_indices else None
         title = card_instance.proposal.get('task_title', card_instance.proposal.get('title', 'event'))
-        self.lbl_reschedule.text = f"Requesting reschedule for: {title}"
+        if self.active_reschedule_slot_indices:
+            slots_label = ", ".join(f"Slot {idx + 1}" for idx in self.active_reschedule_slot_indices)
+            self.lbl_reschedule.text = f"Rescheduling {slots_label} for: {title}"
+        else:
+            self.lbl_reschedule.text = f"Requesting reschedule for: {title}"
         self.reschedule_banner.height = dp(35)
         self.reschedule_banner.opacity = 1
         self.txt_input.focus = True
 
     def _clear_reschedule_banner(self):
         self.active_reschedule_proposal = None
+        self.active_reschedule_slot_indices = None
         if hasattr(self, "reschedule_banner"):
             self.reschedule_banner.height = 0
             self.reschedule_banner.opacity = 0
@@ -1400,16 +1477,20 @@ class ChatAssistantScreen(MDScreen):
 
         # 1. Keep reschedule card alive until server returns a replacement proposal
         reschedule_id = None
+        reschedule_slot_indices = None
         self._pending_reschedule_card = None
         should_reset_ctx = self._reset_backend_context
         if self.active_reschedule_proposal:
             self._pending_reschedule_card = self.active_reschedule_proposal
             reschedule_id = self._pending_reschedule_card.proposal.get("id")
+            reschedule_slot_indices = self.active_reschedule_slot_indices
+            self.active_reschedule_slot_indices = None
             self._pending_reschedule_card.show_status("Requesting reschedule...")
             self.reschedule_banner.height = 0
             self.reschedule_banner.opacity = 0
             should_reset_ctx = False
         else:
+            self.active_reschedule_slot_indices = None
             for card in self.active_cards[:]:
                 card.disable_card("Canceled due to topic change")
 
@@ -1423,6 +1504,7 @@ class ChatAssistantScreen(MDScreen):
             on_error=self.on_api_error,
             reschedule_proposal_id=reschedule_id,
             reset_context=should_reset_ctx,
+            target_slot_indices=reschedule_slot_indices,
         )
 
     def _redirect_to(self, target_screen):

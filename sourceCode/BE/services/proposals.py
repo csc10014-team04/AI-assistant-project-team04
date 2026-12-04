@@ -342,6 +342,53 @@ def _ancestor_slots(db: Session, owner_id: int, proposal: Proposal) -> list[Time
     return out
 
 
+def _resolve_split_reschedule_targets(
+    parent_slots: list[TimeSlot],
+    target_slot_indices: list[int] | None,
+) -> tuple[list[TimeSlot], list[TimeSlot]]:
+    """split parent_slots into (to_reschedule, locked_to_keep); empty locked list means full reschedule."""
+    if len(parent_slots) <= 1 or not target_slot_indices:
+        return parent_slots, []
+    valid_indices = {idx for idx in target_slot_indices if 0 <= idx < len(parent_slots)}
+    if not valid_indices or len(valid_indices) == len(parent_slots):
+        return parent_slots, []
+    target_slots = [parent_slots[i] for i in sorted(valid_indices)]
+    locked_slots = [parent_slots[i] for i in range(len(parent_slots)) if i not in valid_indices]
+    return target_slots, locked_slots
+
+
+def _filter_ancestor_excluded(
+    ancestor_slots: list[TimeSlot],
+    nlu: NluResult,
+    window_start: datetime,
+    window_end: datetime,
+) -> list[TimeSlot]:
+    """drop refused ancestor slots that match an explicit clock range so users can reclaim a prior slot."""
+    if nlu.requested_start is None or nlu.requested_end is None:
+        return list(ancestor_slots)
+    try:
+        sh, sm = map(int, nlu.requested_start.split(":"))
+        eh, em = map(int, nlu.requested_end.split(":"))
+    except (ValueError, AttributeError):
+        return list(ancestor_slots)
+
+    explicit_windows: list[TimeSlot] = []
+    day = window_start.astimezone(VN_TZ).date()
+    end_day = window_end.astimezone(VN_TZ).date()
+    while day <= end_day:
+        ws = datetime.combine(day, time(sh, sm), tzinfo=VN_TZ)
+        we = datetime.combine(day, time(eh, em), tzinfo=VN_TZ)
+        if we <= ws:
+            we += timedelta(days=1)
+        explicit_windows.append(TimeSlot(ws, we))
+        day += timedelta(days=1)
+
+    return [
+        ex for ex in ancestor_slots
+        if not any(ex.overlaps(win) for win in explicit_windows)
+    ]
+
+
 def get_proposal(db: Session, owner_id: int, proposal_id: int) -> Proposal:
     """owner-scoped lookup (anti-IDOR): another user's id behaves exactly like a missing one."""
     proposal = db.scalar(select(Proposal).where(Proposal.id == proposal_id, Proposal.owner_id == owner_id))
@@ -387,6 +434,7 @@ def create_proposal(
     parent: Proposal | None = None,
     task: Task | None = None,
     extra_excluded: list[TimeSlot] | None = None,
+    target_slot_indices: list[int] | None = None,
 ) -> Proposal | None:
     """
     input: validated NLU result, the raw prompt, current time, optional parent proposal being rescheduled,
@@ -441,38 +489,52 @@ def create_proposal(
             db.add(kept_proposal)
             db.flush()
             return kept_proposal
-        if title_changed or duration_changed:
+        locked_slots: list[TimeSlot] = []
+        parent_slots = _slots_of(parent)
+        target_slots, locked_slots = _resolve_split_reschedule_targets(parent_slots, target_slot_indices)
+        if title_changed or duration_changed or locked_slots:
             task = None
             title = new_title or parent_title
-            duration = nlu.duration_minutes or parent.task.duration_minutes
+            if locked_slots:
+                duration = nlu.duration_minutes or sum(s.duration_minutes() for s in target_slots)
+            else:
+                duration = nlu.duration_minutes or parent.task.duration_minutes
         else:
             task = parent.task
             title, duration = task.title, task.duration_minutes
-        excluded = _ancestor_slots(db, owner_id, parent)
-        fallback_start = from_db_to_vn(parent.start_time).date()
+        raw_ancestor_excluded = _ancestor_slots(db, owner_id, parent)
+        fallback_start = from_db_to_vn(target_slots[0].start).date()
     elif task is not None:  # an existing pending task (priority queue)
         title, duration = task.title, task.duration_minutes
-        excluded, fallback_start = [], None
+        locked_slots, raw_ancestor_excluded, fallback_start = [], [], None
     else:
         title = (nlu.title or "Task").strip()[:255]
         duration = nlu.duration_minutes or 60
-        excluded, fallback_start = [], None
-    excluded = excluded + list(extra_excluded or [])
+        locked_slots, raw_ancestor_excluded, fallback_start = [], [], None
 
     if duration <= 0:
         raise ProposalError(422, "duration_minutes must be positive")
 
     window_start, window_end = _search_window(nlu, now_vn, fallback_start)
+    pref = db.scalar(select(UserPreference).where(UserPreference.user_id == owner_id))
+    cap = pref.max_block_minutes if pref else 180  # longest continuous work block the user accepts
+    min_break = pref.min_break_minutes if pref else 0
+    slot_step = pref.slot_step_minutes if pref else 15
+
+    ancestor_excluded = _filter_ancestor_excluded(raw_ancestor_excluded, nlu, window_start, window_end)
+    break_td = timedelta(minutes=min_break)
+    locked_buffers = [
+        TimeSlot(lk.start - break_td, lk.end + break_td) if min_break > 0 else lk
+        for lk in locked_slots
+    ]
+    excluded = ancestor_excluded + locked_buffers + list(extra_excluded or [])
+
     # One calendar scan supplies gaps for both continuous placement and task splitting.
     gap_floor = min(duration, MIN_BLOCK_MIN)
     gaps = find_user_free_slots(db, owner_id, window_start, window_end, gap_floor)
     daily_busy = _compute_daily_busy_minutes(db, owner_id, window_start, window_end)
     deadline_dt = datetime.combine(nlu.deadline, time(23, 59, 59), tzinfo=VN_TZ) if nlu.deadline is not None else None
     ref_date = window_start.date()
-    pref = db.scalar(select(UserPreference).where(UserPreference.user_id == owner_id))
-    cap = pref.max_block_minutes if pref else 180  # longest continuous work block the user accepts
-    min_break = pref.min_break_minutes if pref else 0
-    slot_step = pref.slot_step_minutes if pref else 15
     usable_gaps = _subtract(gaps, excluded)
     pieces: list[TimeSlot] | None = None
     explicit_clock = (
@@ -519,14 +581,16 @@ def create_proposal(
             pieces = split_task(usable_gaps, duration, cap, min_break=min_break, slot_step=slot_step)
     if not pieces:
         return None
-    chosen = pieces[0]
-    extra = [{"start_time": p.start.isoformat(), "end_time": p.end.isoformat()} for p in pieces[1:]] or None
+    final_pieces = sorted(locked_slots + pieces, key=lambda s: s.start)
+    chosen = final_pieces[0]
+    extra = [{"start_time": p.start.isoformat(), "end_time": p.end.isoformat()} for p in final_pieces[1:]] or None
+    total_duration = sum(p.duration_minutes() for p in final_pieces)
 
     if task is None:
         task = Task(
             owner_id=owner_id,
             title=title,
-            duration_minutes=duration,
+            duration_minutes=total_duration,
             priority=nlu.priority or 3,
             priority_source=PrioritySource.AI if nlu.priority else PrioritySource.DEFAULT,
             status=TaskStatus.PENDING,
@@ -534,22 +598,27 @@ def create_proposal(
         db.add(task)
         db.flush()
 
-    rationale = (
-        f"Free slot {chosen.start:%H:%M}-{chosen.end:%H:%M} on {chosen.start:%d/%m}, "
-        "avoiding classes and sleep hours."
-    )
-    if parent is None and nlu.date_assumed:
+    if locked_slots:
+        kept_str = ", ".join(f"{s.start:%H:%M}-{s.end:%H:%M}" for s in locked_slots)
+        moved_str = ", ".join(f"{s.start:%H:%M}-{s.end:%H:%M} ({s.start:%d/%m})" for s in pieces)
+        rationale = f"Kept {kept_str}; rescheduled selected block(s) to {moved_str}."
+    else:
         rationale = (
-            "No specific date was provided, so the best free slot within the next 7 days was selected. "
-            + rationale
+            f"Free slot {chosen.start:%H:%M}-{chosen.end:%H:%M} on {chosen.start:%d/%m}, "
+            "avoiding classes and sleep hours."
         )
-    if extra:
-        split_reason = (
-            f"it exceeds your {cap}-minute continuous work limit (with a {min_break}-minute break between blocks)"
-            if duration > cap
-            else "no single continuous free gap was long enough"
-        )
-        rationale = f"This {duration}-minute task was split into {len(pieces)} blocks because {split_reason}. " + rationale
+        if parent is None and nlu.date_assumed:
+            rationale = (
+                "No specific date was provided, so the best free slot within the next 7 days was selected. "
+                + rationale
+            )
+        if extra:
+            split_reason = (
+                f"it exceeds your {cap}-minute continuous work limit (with a {min_break}-minute break between blocks)"
+                if duration > cap
+                else "no single continuous free gap was long enough"
+            )
+            rationale = f"This {total_duration}-minute task was split into {len(final_pieces)} blocks because {split_reason}. " + rationale
     proposal = Proposal(
         owner_id=owner_id,
         task_id=task.id,
@@ -639,6 +708,7 @@ def request_proposal_slot(
     end_time: datetime,
     title: str | None = None,
     now: datetime | None = None,
+    target_slot_indices: list[int] | None = None,
 ) -> Proposal:
     """validate a user-requested replacement slot against calendar & sleep hours and emit a new proposal."""
     parent = get_proposal(db, owner_id, proposal_id)
@@ -657,13 +727,23 @@ def request_proposal_slot(
     req_slot = TimeSlot(new_start, new_end)
     _validate_slots_against_calendar(db, owner_id, [req_slot])
 
+    parent_slots = _slots_of(parent)
+    _, locked_slots = _resolve_split_reschedule_targets(parent_slots, target_slot_indices)
+    if any(req_slot.overlaps(lk) for lk in locked_slots):
+        raise ProposalError(409, "requested slot overlaps a kept block of the same proposal")
+
+    final_pieces = sorted(locked_slots + [req_slot], key=lambda s: s.start)
+    chosen = final_pieces[0]
+    extra = [{"start_time": p.start.isoformat(), "end_time": p.end.isoformat()} for p in final_pieces[1:]] or None
+    total_dur = sum(p.duration_minutes() for p in final_pieces)
+
     parent_title = (parent.task.title or "").strip()
     clean_title = _sanitize_proposal_title(title) if title is not None else parent_title
-    if clean_title.lower() != parent_title.lower() or actual_dur != parent.task.duration_minutes:
+    if clean_title.lower() != parent_title.lower() or total_dur != parent.task.duration_minutes:
         task = Task(
             owner_id=owner_id,
             title=clean_title,
-            duration_minutes=actual_dur,
+            duration_minutes=total_dur,
             priority=parent.task.priority,
             priority_source=parent.task.priority_source,
             status=TaskStatus.PENDING,
@@ -684,7 +764,12 @@ def request_proposal_slot(
         )
         overlaps_sleep = any(iv[0] < req_slot.end and iv[1] > req_slot.start for iv in sleep_intervals)
 
-    if overlaps_sleep:
+    if locked_slots:
+        kept_str = ", ".join(f"{s.start:%H:%M}-{s.end:%H:%M}" for s in locked_slots)
+        rationale = (
+            f"Kept {kept_str}; moved selected block to {new_start:%H:%M}-{new_end:%H:%M} on {new_start:%d/%m}."
+        )
+    elif overlaps_sleep:
         rationale = (
             f"Requested slot {new_start:%H:%M}-{new_end:%H:%M} on {new_start:%d/%m} "
             "has no calendar conflicts (note: overlaps your configured sleep hours)."
@@ -700,9 +785,9 @@ def request_proposal_slot(
         owner_id=owner_id,
         task_id=task.id,
         parent_id=parent.id,
-        start_time=to_db_utc(new_start),
-        end_time=to_db_utc(new_end),
-        extra_slots_json=None,
+        start_time=to_db_utc(chosen.start),
+        end_time=to_db_utc(chosen.end),
+        extra_slots_json=extra,
         rationale=rationale,
         source_prompt=f"Requested slot {new_start.isoformat()}..{new_end.isoformat()}",
         status=ProposalStatus.PROPOSED,

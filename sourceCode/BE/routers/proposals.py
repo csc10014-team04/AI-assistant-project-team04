@@ -68,6 +68,7 @@ class RequestProposalSlotRequest(BaseModel):
     title: str | None = Field(default=None, min_length=1, max_length=255)
     start_time: datetime
     end_time: datetime
+    target_slot_indices: list[int] | None = None
 
 
 def proposal_out(p: Proposal) -> ProposalOut:
@@ -164,6 +165,8 @@ def request_slot(
             body.start_time,
             body.end_time,
             body.title,
+            None,
+            body.target_slot_indices,
         )
     )
 
