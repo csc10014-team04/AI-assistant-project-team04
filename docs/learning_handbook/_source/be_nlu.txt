@@ -1,0 +1,216 @@
+=== sourceCode/BE/services/nlu.py
+**Vai trò.** Hiểu câu tiếng Việt/Anh thành ý định xếp lịch. Hai tầng: bộ luật regex xác định (cũng là fallback không "ảo giác") và LLM Llama qua API OpenAI-compatible, kèm hàng loạt "guard" chỉ giữ giá trị có thật trong câu. PIC: khoi.
+
+**Phụ thuộc:** `services.normalizer`, `privacy`, `llm_config`, `inference_queue`, `temporal`, `rag`, `ai_logging`, `telemetry`; `httpx`, `pydantic`. **Được dùng bởi:** `routers/assistant.py`, `routers/tasks.py`; đánh giá bằng `tools/eval_nlu.py`.
+
+**Pipeline `understand_prompt`:** sanitize PII -> normalize -> luật -> lấy ngữ cảnh thời khóa biểu cá nhân (RAG, tối đa 2 đoạn) -> system prompt + few-shot -> POST qua broker FIFO (timeout) -> trích JSON -> Pydantic (retry 1 lần) -> `_finalize` (guard + giải ngày) -> nếu lỗi: log 3 nơi, trả kết quả luật với `fallback_mode=True`.
+
+**Lưu ý kiến trúc cần xác nhận với nhóm:** AGENTS.md mục 10.4 nhắc không tự ý thêm RAG/ngữ cảnh cá nhân vào prompt NLU, trong khi mã hiện tại có `_personal_context` (ghi chú P2-2). Tài liệu chỉ nêu hiện trạng.
+
+**Kiến thức:** prompt engineering, few-shot, `response_format=json_object`, temperature 0, schema validation, hallucination, prompt injection (ngữ cảnh được dặn là dữ liệu), regex Unicode, `unicodedata`, timeout budget.
+
+**Test:** `tests/test_nlu_and_normalizer.py`, `tests/test_ai_layer.py`, `sourceCode/BE/tests/test_p2_ai.py`, `test_privacy_nlu.py`, dữ liệu `sourceCode/BE/tests/data/nlu_eval.jsonl`.
+
+--- NluResult
+M: Hợp đồng đầu ra của NLU.
+F: intent, title, thời lượng, ưu tiên, buổi muốn/tránh, date/deadline hint, cửa sổ ngày đã giải, khung giờ yêu cầu, cờ làm rõ/fallback.
+K: Pydantic model làm "guardrail" cho output LLM; `Literal`.
+E: Gán thuộc tính sau khi tạo không chạy lại validator (không bật `validate_assignment`).
+--- NluResult._validate_duration
+M: Giữ thời lượng hợp lệ 15..720.
+F: Ép số, làm tròn; ngoài khoảng/không đọc được thì `None` (không ném lỗi).
+K: `mode="before"`.
+E: Giá trị sai biến thành "thiếu thời lượng" và hệ thống hỏi lại.
+--- NluResult._validate_priority
+M: Chỉ nhận 1..3.
+F: Khác thì `None`.
+K: Lenient validation.
+E: Như trên.
+--- _word_to_int
+M: Đổi chữ số bằng lời (Anh/Việt) sang int.
+F: Tra bảng; "couple"=2, "few"=3.
+K: Lookup table.
+E: "sau" vừa là "sáu" không dấu vừa là "sau".
+--- _extract_casual_duration
+M: Bắt cách nói thông tục: "one and a half hr", "nửa tiếng", "hai tiếng".
+F: Thử lần lượt nhiều regex theo độ đặc thù; kiểm 15..720.
+K: Thứ tự ưu tiên pattern.
+E: Đổi thứ tự làm "1 and a half" thành 30 phút.
+--- _strip_clock_times
+M: Che các mốc giờ để số của chúng không bị đọc thành thời lượng.
+F: Lần lượt thay khoảng thời lượng, khoảng giờ, mốc một phía, mốc điểm bằng khoảng trắng.
+K: Masking trước khi trích xuất.
+E: "lúc 9h" bị hiểu là 9 tiếng nếu bỏ bước này.
+--- _has_explicit_duration
+M: Câu có nêu độ dài không.
+F: Kiểm khoảng thời lượng, rồi các mẫu trên chuỗi đã che.
+K: Predicate.
+E: Không đáng kể.
+--- _hour24
+M: Đổi giờ + buổi (am/pm/sáng/chiều/trưa/tối) sang 24h.
+F: Quy tắc riêng cho 12am/12pm và "trưa".
+K: Biểu diễn giờ tiếng Việt.
+E: "12 tối" giữ 12 theo mã hiện tại.
+--- parse_clock_window
+M: Đọc khoảng giờ "từ A đến B" ra (phút bắt đầu, phút kết thúc).
+F: Che khoảng thời lượng; khớp regex; suy buổi chiều khi mơ hồ; yêu cầu dài 15..720.
+K: Heuristic mơ hồ AM/PM.
+E: Khoảng qua nửa đêm trả `None`.
+--- parse_clock_constraint
+M: Thêm mốc một phía: "sau 3h", "before 5pm".
+F: Có khoảng hai phía thì dùng; nếu không, chỉ nhận mốc có `:`/h hoặc buổi; "trước" -> (06:00, X), "sau/lúc" -> (X, 23:00).
+K: Ràng buộc một phía.
+E: "at 4pm" được xem là "từ 16:00 trở đi", không phải đúng 16:00.
+--- extract_time_range_minutes
+M: Độ dài của khoảng giờ.
+F: `end-start` từ `parse_clock_window`.
+K: Không đáng kể.
+E: Không đáng kể.
+--- has_duration_phrase
+M: Câu có thông tin độ dài dưới dạng bất kỳ.
+F: Thời lượng tường minh hoặc khoảng giờ.
+K: Dùng để chặn LLM bịa thời lượng.
+E: Không đáng kể.
+--- extract_duration_minutes
+M: Trích số phút.
+F: Khoảng thời lượng (lấy cận trên) -> "rưỡi" -> thông tục -> giờ+phút -> số+đơn vị -> khoảng giờ.
+K: Cascade parser; dấu phẩy thập phân tiếng Việt.
+E: Đơn vị `m` có thể trùng ngữ cảnh khác (mét).
+--- _time_of_day_flags
+M: Tìm buổi muốn và buổi tránh.
+F: Tìm từ chỉ buổi; nếu 3 từ ngay trước có phủ định thì là "tránh".
+K: Negation scope đơn giản.
+E: "tối đa" chứa từ "tối" nên có thể bị hiểu là buổi tối.
+--- _extract_title
+M: Còn lại gì sau khi bỏ từ yêu cầu, thời lượng, ngày giờ chính là tên hoạt động.
+F: Nhiều lượt `re.sub`, bỏ ký tự đặc biệt, gọt giới từ đầu/cuối, cắt 255.
+K: Slot filling bằng loại trừ.
+E: Bỏ nhầm từ nằm trong tên hoạt động (ví dụ "book", "plan", "sang").
+--- _has_scheduling_verb
+M: Phân biệt lệnh xếp lịch với câu hỏi về lịch.
+F: Động từ tiếng Việt; mẫu "please schedule"; từ `schedule` nhưng không phải "what is my schedule".
+K: Intent disambiguation.
+E: Danh từ "plan" trong câu hỏi.
+--- rule_based_understand
+M: NLU thuần luật.
+F: Trích thời lượng, buổi, deadline, ngày; suy intent theo thứ tự xóa > dời > xếp > hỏi > unknown; ưu tiên 1 nếu có từ khẩn.
+K: Hệ luật làm baseline và fallback.
+E: Từ khóa trùng tên riêng ("Huy" bị đọc là "huỷ"); router có bù bằng `_has_scheduling_verb`.
+--- _extract_json_object
+M: Lấy khối JSON đầu-cuối trong câu trả lời model.
+F: Từ `{` đầu đến `}` cuối; `json.loads`; phải là object.
+K: Parse output LLM phòng thủ.
+E: Có hai object rời nhau sẽ lỗi parse.
+--- log_ai_error
+M: Thêm bản ghi `AiErrorLog`.
+F: `db=None` thì thôi; `add` + `flush` (caller commit); cắt output 4000.
+K: Flush so với commit.
+E: Request rollback sẽ mất log DB (file JSONL vẫn còn).
+--- _fold_for_guard
+M: Bỏ dấu tiếng Việt để so khớp văn bản.
+F: `đ`->`d`, NFKD, bỏ combining mark, gộp khoảng trắng.
+K: Chuẩn hóa Unicode.
+E: NFKD không tách `đ`, phải thay riêng.
+--- _count_literal_phrase_in_prompt
+M: Đếm cụm từ xuất hiện nguyên từ.
+F: So trên bản đã fold với biên `(?<!\w)...(?!\w)`.
+K: `re.escape`.
+E: So substring thường sẽ khớp "an" trong "ban".
+--- _literal_phrase_in_prompt
+M: Cụm từ có trong câu không.
+F: Đếm > 0.
+K: Grounding check.
+E: Không đáng kể.
+--- _contains_tod_word
+M: Cụm có chứa từ chỉ buổi không.
+F: Tách token, so danh sách.
+K: Loại date_hint lẫn buổi.
+E: "sang tuần" (chuyển sang) cũng chứa "sang".
+--- _prompt_supports_tod
+M: Câu có bằng chứng cho buổi mà LLM nói không.
+F: Từ gợi ý theo buổi hoặc số kèm am/pm.
+K: Anti-hallucination.
+E: Từ "am" tiếng Việt/Anh có thể gây dương tính giả.
+--- _title_grounded_in_prompt
+M: Tên do LLM đưa ra có bám câu gốc không.
+F: Ít nhất một token có nghĩa trùng.
+K: Grounding mức token.
+E: Ngưỡng một token khá lỏng.
+--- _finalize
+M: Hậu xử lý chung cho kết quả LLM và luật.
+F: Thời lượng theo chữ viết thắng model; kế thừa từ parent; guard title, intent, date, deadline; giải cửa sổ ngày và kẹp theo deadline; hỏi lại khi thiếu thời lượng/tên; guard priority và buổi; gắn khung giờ.
+K: Deterministic post-processing quanh LLM; "model đề xuất, luật quyết định".
+E: Thêm trường mới vào prompt mà không thêm guard cho phép giá trị bịa đi thẳng vào lịch.
+--- _personal_context
+M: Lấy đoạn thời khóa biểu liên quan của chính user.
+F: `rag.retrieve(k=2)`; mọi lỗi thì trả rỗng; sanitize từng đoạn.
+K: RAG theo tenant; nội dung truy hồi là dữ liệu không đáng tin.
+E: Thêm ngữ cảnh làm prompt dài, tăng latency.
+--- understand_prompt
+M: Điểm vào NLU; không bao giờ ném lỗi vì AI.
+F: Yêu cầu `reference_now` aware; normalize; kết quả luật; cấu hình endpoint/model/timeout (tôn trọng monkeypatch); chỉ gọi endpoint riêng tư (`assert_private_endpoint`); vòng gọi qua broker với ngân sách thời gian, retry 1 lần khi JSON/schema sai; xử lý riêng câu chỉ có khoảng giờ và "unknown"; timeout/queue -> TIMEOUT, mạng/HTTP/endpoint -> INFRA_CRASH; ghi log lỗi (JSONL + DB + call log).
+K: Timeout budget tổng, retry có điều kiện, exception hierarchy của httpx, dependency injection `client` để test.
+E: Hàm đồng bộ; model chậm hơn 3 s luôn rơi fallback (chỉnh `LLM_TIMEOUT_SECONDS`).
+--- understand_prompt._do_post
+M: Một lần POST trong broker.
+F: Tính timeout còn lại, gửi kèm header nếu có khóa.
+K: Closure.
+E: Timeout phải tính tại thời điểm tới lượt, không phải lúc xếp hàng.
+
+=== sourceCode/BE/services/normalizer.py
+**Vai trò.** Chuẩn hóa tiếng Việt không dấu, teencode, emoji, tục tĩu trước khi NLU. PIC: khoi. **Được dùng bởi:** `services/nlu.py`, `services/search_engine.py`.
+
+**Kiến thức:** Unicode NFC/NFD, `re.subn`, biên từ, thứ tự thay thế khóa dài trước, nhập nhằng ngôn ngữ.
+
+**Test:** `tests/test_nlu_and_normalizer.py`, `sourceCode/BE/tests/test_p2_ai.py`.
+
+--- NormalizedText
+M: Kết quả chuẩn hóa kèm dấu vết thay đổi.
+F: `text`, `original`, `profanity_found`, `changes`.
+K: Truy vết biến đổi dữ liệu.
+E: Lưu `original` chưa sanitize PII vào log.
+--- _has_vietnamese_context
+M: Quyết định có nên thay các token nhập nhằng.
+F: Có ký tự ngoài ASCII, hoặc có từ đánh dấu tiếng Việt, hoặc cụm quen thuộc.
+K: Nhận diện ngôn ngữ nhẹ.
+E: Câu tiếng Anh có "mai" (tên riêng) bị coi là tiếng Việt.
+--- _word_sub
+M: Thay nguyên từ theo từ điển, ghi lại thay đổi.
+F: Khóa dài trước; bỏ khóa nhập nhằng trong câu tiếng Anh; xử lý riêng `k` (không thay sau chữ số, ví dụ "50 k").
+K: Lookaround, `nonlocal`.
+E: Khôi phục dấu theo từ điển có thể sai nghĩa ("gio" thành "giờ").
+--- _word_sub._replace_k
+M: Callback thay `k` thành "không" có điều kiện.
+F: Ký tự trước là số thì giữ nguyên; đếm số lần thay.
+K: Callback của `re.sub`.
+E: Không đáng kể.
+--- normalize_text
+M: Pipeline chuẩn hóa, không ném lỗi.
+F: NFC; bỏ emoji/ký hiệu; rút ký tự lặp còn 2; bỏ từ tục; khôi phục dấu; teencode; "cho toi" thành "cho tôi"; gộp trắng.
+K: Thứ tự bước ảnh hưởng kết quả.
+E: Ký tự bị loại (ví dụ `&`, `#`, `@`) làm mất thông tin mã môn đặc biệt.
+
+=== sourceCode/BE/services/temporal.py
+**Vai trò.** Đổi cụm ngày tương đối ("thứ sáu tuần sau", "tomorrow", "25/11") thành cửa sổ ngày theo giờ VN, hoàn toàn bằng luật. PIC: lam. **Được dùng bởi:** `services/nlu.py`, `routers/assistant.py`, `services/search_engine.py`.
+
+**Kiến thức:** `date.weekday()`, số học `timedelta`, định dạng ngày Việt Nam `dd/mm`, năm nhuận, khoảng bao gồm.
+
+**Test:** `tests/test_time_and_grid.py`, `tests/test_nlu_and_normalizer.py`.
+
+**Lỗi đã kiểm chứng (chạy ngày 2026-12-03):** `resolve_date_hint("29/2", datetime(2028,3,1,tzinfo=VN_TZ))` ném `ValueError: day is out of range for month`, vì nhánh `dd/mm` đẩy sang năm sau mà không bọc `try`.
+
+--- ResolvedWindow
+M: Cửa sổ ngày đã giải.
+F: `start`, `end` (bao gồm), `assumed`, câu hỏi làm rõ, ghi chú.
+K: Trả cả mức độ chắc chắn.
+E: Coi `assumed=True` như người dùng đã nói.
+--- _week_monday
+M: Thứ Hai của tuần chứa ngày d.
+F: `d - weekday()`.
+K: Số học lịch.
+E: Không đáng kể.
+--- resolve_date_hint
+M: Giải date hint.
+F: Mặc định 7 ngày; ưu tiên: tên tháng tiếng Anh, từ mơ hồ (hỏi lại), ISO, dd/mm, thứ tự "5th", hôm nay/mai/kia, tuần sau/này, cuối tuần, tháng sau/cuối tháng, thứ tiếng Anh, thứ tiếng Việt/chủ nhật; không hiểu thì hỏi lại. `prefer_future` đẩy ngày đã qua sang kỳ sau.
+K: Quy tắc ưu tiên pattern; tham số `reference_now` giúp test xác định.
+E: Xem lỗi 29/2 ở trên; "thứ sáu" nói vào đúng thứ sáu được hiểu là hôm nay.

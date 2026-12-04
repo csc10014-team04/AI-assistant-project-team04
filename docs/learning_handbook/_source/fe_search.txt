@@ -1,0 +1,276 @@
+=== sourceCode/FE/search_screen.py
+**Vai trò.** Tab Search với hai chế độ: "My Schedule" (tìm lịch: server hybrid search, lọc cục bộ dự phòng) và "Academic Q&A" (RAG học vụ). Bộ lọc loại/quan trọng/phòng/ngày; vẽ kết quả dần theo mẻ.
+
+**Phụ thuộc:** `api_client`, `event_store`, `event_modals` (`EventDetailModal`, `DatePickerModal`), `side_bar_menu`.
+
+**Lỗi đã kiểm chứng (2026-12-03):** `open_filter_modal` chạy `from api_client import VN_TZ` nhưng `api_client.py` không định nghĩa `VN_TZ`; chạy lệnh import đó trong `.venv` cho `ImportError: cannot import name 'VN_TZ'`. Suy ra bấm nút lọc sẽ ném lỗi (chưa bấm thử trên GUI). Chưa sửa mã.
+
+**Kiến thức:** debounce nhập liệu, chống kết quả cũ đè mới bằng số thứ tự request (`_search_seq`), progressive/infinite rendering, escape markup Kivy.
+
+**Test:** `tests/test_frontend.py`, `tests/test_priority2_fixes.py`.
+
+--- EventCard
+M: Thẻ một sự kiện trong kết quả.
+F: Bấm mở chi tiết.
+K: `ButtonBehavior`.
+E: Không đáng kể.
+--- EventCard.__init__
+M: Dựng thẻ.
+F: Màu theo loại, badge quan trọng, nhãn markup.
+K: Kivy markup và escape.
+E: Không escape tiêu đề làm vỡ markup.
+--- EventCard._priority_tag
+M: Chuỗi " [Pn]".
+F: Chỉ 1..3.
+K: Phòng thủ.
+E: Dấu `[` trong markup cần chú ý.
+--- EventCard._on_content_height
+M: Cao theo nội dung.
+F: +20dp.
+K: Binding.
+E: Không đáng kể.
+--- EventCard._update_important_badge
+M: Thêm/gỡ dấu quan trọng.
+F: Quản lý `parent` và `index`.
+K: Thứ tự children của Kivy ngược.
+E: Thêm hai lần ném lỗi widget đã có parent.
+--- EventCard.on_release
+M: Mở `EventDetailModal`.
+F: Truyền callback cập nhật.
+K: Import trễ.
+E: Không đáng kể.
+--- EventCard._on_event_updated
+M: Cập nhật thẻ sau khi sửa.
+F: Vẽ lại thời gian, tiêu đề, badge.
+K: Local patch UI.
+E: Event bị xóa cần được xử lý riêng.
+--- EventCard.get_color
+M: Màu theo kind.
+F: Bảng tra.
+K: Không đáng kể.
+E: Kind mới ra màu xám.
+--- EventCard.update_canvas
+M: Nền, bóng, viền.
+F: pos/size.
+K: Không đáng kể.
+E: Không đáng kể.
+--- NavTab
+M: Tab đáy.
+F: Như màn khác.
+K: Trùng mã.
+E: Không đáng kể.
+--- NavTab.__init__
+M: Dựng.
+F: Màu theo active.
+K: Không đáng kể.
+E: Không đáng kể.
+--- NavTab.update_canvas
+M: Đồng bộ.
+F: pos/size.
+K: Không đáng kể.
+E: Không đáng kể.
+--- NavTab.on_release
+M: Chuyển màn.
+F: Hướng trượt.
+K: Không đáng kể.
+E: Không đáng kể.
+--- SearchScreen
+M: Màn tìm kiếm.
+F: Trạng thái chế độ, bộ lọc, hàng đợi vẽ.
+K: View state.
+E: Không đáng kể.
+--- SearchScreen.__init__
+M: Khởi tạo, đăng ký listener.
+F: Mẻ 15.
+K: Observer.
+E: Không đáng kể.
+--- SearchScreen._on_store_changed
+M: Dữ liệu đổi thì tìm lại.
+F: Chỉ khi đang hiển thị, nếu không đánh dấu.
+K: Lazy refresh.
+E: Không đáng kể.
+--- SearchScreen.show_loading
+M: Hiện spinner.
+F: Hủy vẽ dở.
+K: Không đáng kể.
+E: Không đáng kể.
+--- SearchScreen.hide_loading
+M: Ẩn spinner.
+F: opacity 0.
+K: Không đáng kể.
+E: Không đáng kể.
+--- SearchScreen._cancel_progressive_rendering
+M: Hủy hàng đợi vẽ.
+F: Cancel clock, clear.
+K: Cancellation.
+E: Không đáng kể.
+--- SearchScreen.on_pre_enter
+M: Chuẩn bị trước chuyển màn.
+F: Giữ câu trả lời học vụ đã cache.
+K: Cache UI.
+E: Không đáng kể.
+--- SearchScreen.on_enter
+M: Tìm ban đầu và đồng bộ nền.
+F: Tìm; refresh store; nếu id đổi thì tìm lại.
+K: Stale-while-revalidate.
+E: So id không phát hiện sửa giờ.
+--- SearchScreen.on_enter._after_refresh
+M: So danh sách id.
+F: Khác thì cập nhật.
+K: Không đáng kể.
+E: Không đáng kể.
+--- SearchScreen.on_leave
+M: Dọn.
+F: Hủy vẽ.
+K: Không đáng kể.
+E: Không đáng kể.
+--- SearchScreen._on_store_refresh_done
+M: Tìm lại sau sync.
+F: Nếu đang ở màn.
+K: Không đáng kể.
+E: Không đáng kể.
+--- SearchScreen.build_ui
+M: Dựng UI.
+F: Thanh tìm, hai nút chế độ, kết quả cuộn, spinner, nav.
+K: Layout.
+E: Không đáng kể.
+--- SearchScreen.build_ui.update_input_border
+M: Viền ô tìm.
+F: pos/size.
+K: Closure.
+E: Không đáng kể.
+--- SearchScreen.switch_mode
+M: Đổi chế độ.
+F: Style nút, hint, bật/tắt nút lọc, tìm lại.
+K: Mode state.
+E: Không đáng kể.
+--- SearchScreen.open_filter_modal
+M: Hộp thoại lọc.
+F: Checkbox loại, quan trọng, phòng, khoảng ngày, Clear/Apply.
+K: Form modal.
+E: Lỗi `VN_TZ` nêu ở đầu file.
+--- SearchScreen.open_filter_modal.update_modal_bg
+M: Nền modal.
+F: pos/size.
+K: Không đáng kể.
+E: Không đáng kể.
+--- SearchScreen.open_filter_modal.update_filter
+M: Tạo handler cho từng checkbox.
+F: Trả lambda cập nhật `active_filters`.
+K: Factory tránh late binding.
+E: Không đáng kể.
+--- SearchScreen.open_filter_modal._pick_bound
+M: Chọn mốc ngày.
+F: Mở `DatePickerModal`.
+K: Không đáng kể.
+E: Dùng `VN_TZ`.
+--- SearchScreen.open_filter_modal._pick_bound._picked
+M: Lưu ngày chọn.
+F: ISO vào thuộc tính và nút.
+K: `setattr`.
+E: Không đáng kể.
+--- SearchScreen.open_filter_modal._clear_all
+M: Reset bộ lọc.
+F: Đặt mặc định.
+K: Không đáng kể.
+E: Không đáng kể.
+--- SearchScreen.open_filter_modal.update_btn_bg
+M: Nền nút.
+F: pos/size.
+K: Không đáng kể.
+E: Không đáng kể.
+--- SearchScreen.apply_filters
+M: Áp lọc.
+F: Lấy phòng, đóng, tìm.
+K: Không đáng kể.
+E: Không đáng kể.
+--- SearchScreen._on_scroll
+M: Gần đáy thì vẽ thêm.
+F: `scroll_y <= 0.15`.
+K: Infinite scroll.
+E: Không đáng kể.
+--- SearchScreen._set_search_results
+M: Nhận kết quả mới.
+F: Reset và vẽ mẻ đầu.
+K: Không đáng kể.
+E: Không đáng kể.
+--- SearchScreen._render_next_batch
+M: Xếp 15 mục vào hàng.
+F: Cờ chống chồng mẻ.
+K: Pagination phía client.
+E: Không đáng kể.
+--- SearchScreen._step_render
+M: Vẽ 2 thẻ mỗi frame.
+F: Lập lịch frame sau.
+K: Time slicing để UI không đơ.
+E: Không đáng kể.
+--- SearchScreen.on_text_change
+M: Debounce 0.4 s.
+F: Chế độ học vụ không tự gửi khi gõ.
+K: Tiết kiệm lời gọi LLM.
+E: Không đáng kể.
+--- SearchScreen._redirect_to
+M: Chuyển tab.
+F: `current`.
+K: Không đáng kể.
+E: Không đáng kể.
+--- SearchScreen._show_redirect_banner
+M: Banner gợi ý chuyển tab.
+F: Thẻ kèm nút.
+K: Server-driven UI.
+E: Không đáng kể.
+--- SearchScreen.perform_search
+M: Điểm vào tìm.
+F: Tăng sequence; gọi theo chế độ.
+K: Last-write-wins.
+E: Không đáng kể.
+--- SearchScreen._matches_schedule_filters
+M: Event qua bộ lọc cục bộ.
+F: Loại, quan trọng, phòng, ngày.
+K: Predicate.
+E: Quy tắc có thể lệch server.
+--- SearchScreen._perform_schedule_search
+M: Tìm lịch.
+F: Có điều kiện và đăng nhập thì gọi server, nếu không lọc cục bộ; lỗi thì lọc cục bộ.
+K: Fallback offline.
+E: Chọn nhiều kind thì không gửi kind lên server, lọc lại ở client.
+--- SearchScreen._on_schedule_search_ok
+M: Nhận kết quả server.
+F: Bỏ kết quả cũ; redirect; lọc thêm.
+K: Request sequencing.
+E: Không đáng kể.
+--- SearchScreen._local_schedule_filter
+M: Lọc trong `store`.
+F: Ghép chuỗi tiêu đề/phòng/ngày và so.
+K: Client-side search.
+E: Không bỏ dấu như server nên kết quả khác.
+--- SearchScreen._perform_academic_search
+M: Hỏi RAG.
+F: Rỗng thì hiện hướng dẫn; gửi và cache.
+K: Không đáng kể.
+E: Chưa đăng nhập thì server 401.
+--- SearchScreen._on_academic_ok
+M: Hiện câu trả lời và trích dẫn.
+F: Redirect nếu có; vẽ answer, nguồn; đánh dấu fallback.
+K: Citation UI.
+E: Không đáng kể.
+--- SearchScreen._on_academic_error
+M: Lỗi.
+F: Thông báo.
+K: Không đáng kể.
+E: Không đáng kể.
+--- SearchScreen.reset_state
+M: Reset khi logout.
+F: Xóa lọc, kết quả, tăng sequence.
+K: Cô lập tài khoản.
+E: Không đáng kể.
+--- TestApp
+M: Harness chạy riêng.
+F: Khối `__main__`.
+K: Không đáng kể.
+E: Không đáng kể.
+--- TestApp.build
+M: Trả màn search.
+F: Theme.
+K: Không đáng kể.
+E: Không đáng kể.

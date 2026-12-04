@@ -1,0 +1,796 @@
+=== sourceCode/FE/event_modals.py
+**Vai trò.** File FE lớn nhất: mọi hộp thoại sự kiện: chọn loại, wheel picker giờ/ngày, ưu tiên, offset nhắc, thêm/sửa/chi tiết sự kiện, import thời khóa biểu 3 bước (kèm sửa dòng lỗi), hàng đợi task.
+
+**Phụ thuộc:** `api_client`, `event_store`, `notifier`; trên Android dùng `jnius`, `android.activity` (SAF file picker); desktop dùng file manager KivyMD/plyer.
+
+**Luồng import:** `ImportStep1Modal` (chọn file, parse-preview) -> `ImportStep2Modal` (xem/sửa/bỏ dòng, resolve-preview, check-conflicts) -> `ImportStep3Modal` (xử lý xung đột, commit).
+
+**Kiến thức:** form validation, ISO 8601 với `+07:00`, optimistic UI + rollback, Android Storage Access Framework và content URI, `onActivityResult`, chuyển thread qua `Clock`, tự viết wheel picker bằng `ScrollView` snapping.
+
+**Test:** `tests/test_frontend.py`, `tests/test_priority1_fixes.py`, `tests/test_priority2_fixes.py`. **Chưa thử:** nhánh SAF trên thiết bị thật.
+
+--- check_event_conflict
+M: Kiểm trùng lịch ở client trước khi gửi.
+F: Deadline trả rỗng; bỏ event đang sửa và deadline; đồng bộ tzinfo; điều kiện `S1 < E2 and E1 > S2`.
+K: Cùng quy tắc overlap với `TimeSlot.overlaps`; client chỉ là UX, server quyết định.
+E: Chỉ thấy event đã tải trong `store`; ghép tzinfo bằng `replace` không đổi múi.
+--- ClickableTextField
+M: Ô chỉ đọc mở popup khi chạm.
+F: `readonly`, `on_click`.
+K: Ngăn bàn phím ảo.
+E: Không đáng kể.
+--- ClickableTextField.__init__
+M: Khởi tạo.
+F: Lưu callback.
+K: `*args, **kwargs`.
+E: Không đáng kể.
+--- ClickableTextField.on_touch_down
+M: Ghi điểm chạm.
+F: Bỏ qua cuộn; nhớ uid và vị trí.
+K: Multi-touch uid.
+E: Không đáng kể.
+--- ClickableTextField.on_touch_up
+M: Xác nhận tap.
+F: Cùng uid và dịch ít thì gọi callback.
+K: Touch slop.
+E: Không đáng kể.
+--- KindPickerModal
+M: Chọn 1 trong 5 loại.
+F: Danh sách nút.
+K: Enum phía UI phải khớp `EventKind`.
+E: Thêm kind ở BE phải thêm ở đây.
+--- KindPickerModal.__init__
+M: Dựng.
+F: Đánh dấu loại hiện tại.
+K: Không đáng kể.
+E: Không đáng kể.
+--- KindPickerModal._choose
+M: Trả lựa chọn.
+F: `(tên hiển thị, mã)`.
+K: Không đáng kể.
+E: Không đáng kể.
+--- _WheelColumn
+M: Cột cuộn kiểu bánh xe.
+F: Snap về dòng giữa; tap để chọn; vô hiệu mục.
+K: Tính `scroll_y` từ chỉ số.
+E: `scroll_y` 1 là đỉnh.
+--- _WheelColumn.__init__
+M: Khởi tạo.
+F: Items, callback, hàm disable.
+K: Không đáng kể.
+E: Không đáng kể.
+--- _WheelColumn.set_items
+M: Thay danh sách.
+F: Kẹp chỉ số, dựng lại.
+K: Không đáng kể.
+E: Không đáng kể.
+--- _WheelColumn.refresh_styles
+M: Tô lại dòng chọn/vô hiệu.
+F: Lặp nút.
+K: Không đáng kể.
+E: Không đáng kể.
+--- _WheelColumn._rebuild_rows
+M: Dựng dòng kèm đệm đầu cuối.
+F: Đệm `VISIBLE_ROWS // 2` để mục đầu/cuối vào giữa được.
+K: Padding trick.
+E: Không đáng kể.
+--- _WheelColumn._on_tap_row
+M: Chạm dòng.
+F: Cuộn tới và thông báo.
+K: Không đáng kể.
+E: Không đáng kể.
+--- _WheelColumn.scroll_to_index
+M: Cuộn tới chỉ số.
+F: Animation hoặc đặt thẳng.
+K: Cờ `_programmatic` chống vòng lặp.
+E: Callback snap kích hoạt lặp.
+--- _WheelColumn._schedule_snap
+M: Hẹn snap khi người dùng cuộn.
+F: Debounce.
+K: Debounce.
+E: Không đáng kể.
+--- _WheelColumn._snap_to_nearest
+M: Snap.
+F: Tính chỉ số gần nhất.
+K: Lượng tử hóa vị trí.
+E: Không đáng kể.
+--- _attach_wheel_highlight
+M: Vẽ vùng sáng giữa.
+F: Canvas và bind.
+K: Không đáng kể.
+E: Không đáng kể.
+--- _attach_wheel_highlight._sync
+M: Cập nhật vị trí vùng sáng.
+F: pos/size.
+K: Closure.
+E: Không đáng kể.
+--- Time30mPickerModal
+M: Chọn giờ (giờ × phút bước 15; tên "30m" là lịch sử).
+F: Hai wheel, `min_time`.
+K: Lưới 15 phút.
+E: Tên gây hiểu nhầm.
+--- Time30mPickerModal.__init__
+M: Dựng.
+F: Parse giờ hiện tại.
+K: Không đáng kể.
+E: Giờ lệch lưới được kẹp.
+--- Time30mPickerModal._is_slot_disabled
+M: Giờ có bị cấm.
+F: So chuỗi với `min_time` (bao gồm hay loại trừ).
+K: So chuỗi HH:MM có đệm 0.
+E: Không đệm 0 thì so sai.
+--- Time30mPickerModal._hour_has_valid_minute
+M: Giờ còn phút hợp lệ.
+F: `any`.
+K: Không đáng kể.
+E: Không đáng kể.
+--- Time30mPickerModal._clamp_to_valid
+M: Đẩy lựa chọn về hợp lệ.
+F: Tìm giờ/phút kế.
+K: Constraint.
+E: Không còn giờ hợp lệ.
+--- Time30mPickerModal._on_hour_change
+M: Đổi giờ.
+F: Kẹp và đồng bộ cột phút.
+K: Không đáng kể.
+E: Không đáng kể.
+--- Time30mPickerModal._on_min_change
+M: Đổi phút.
+F: Kẹp, cập nhật nhãn.
+K: Không đáng kể.
+E: Không đáng kể.
+--- Time30mPickerModal._choose
+M: Trả "HH:MM".
+F: Callback.
+K: Không đáng kể.
+E: Không đáng kể.
+--- DatePickerModal
+M: Chọn ngày (ngày|tháng|năm) từ `min_date`.
+F: Ba wheel.
+K: Ràng buộc phụ thuộc giữa cột.
+E: `days_ahead` giới hạn năm.
+--- DatePickerModal.__init__
+M: Dựng.
+F: Mặc định hôm nay giờ VN.
+K: Không đáng kể.
+E: Không đáng kể.
+--- DatePickerModal._days_in_month
+M: Số ngày của tháng.
+F: Ngày đầu tháng sau trừ 1.
+K: Năm nhuận.
+E: Không đáng kể.
+--- DatePickerModal._is_month_disabled
+M: Tháng trước min.
+F: So năm/tháng.
+K: Không đáng kể.
+E: Không đáng kể.
+--- DatePickerModal._is_day_disabled
+M: Ngày trước min.
+F: So.
+K: Không đáng kể.
+E: Không đáng kể.
+--- DatePickerModal._clamp_date
+M: Giữ ngày hợp lệ.
+F: Kẹp tháng, ngày.
+K: Không đáng kể.
+E: 31 sang tháng 30 ngày.
+--- DatePickerModal._sync_after_ym
+M: Dựng lại cột ngày.
+F: Sau đổi tháng/năm.
+K: Không đáng kể.
+E: Không đáng kể.
+--- DatePickerModal._on_year_change
+M: Đổi năm.
+F: Đồng bộ.
+K: Không đáng kể.
+E: Không đáng kể.
+--- DatePickerModal._on_month_change
+M: Đổi tháng.
+F: Đồng bộ.
+K: Không đáng kể.
+E: Không đáng kể.
+--- DatePickerModal._on_day_change
+M: Đổi ngày.
+F: Kẹp, nhãn.
+K: Không đáng kể.
+E: Không đáng kể.
+--- DatePickerModal._choose
+M: Trả ISO date.
+F: Callback.
+K: Không đáng kể.
+E: Không đáng kể.
+--- PriorityPickerModal
+M: Chọn ưu tiên 1/2/3 hoặc tự động.
+F: Nút.
+K: `None` nghĩa để server suy.
+E: Không đáng kể.
+--- PriorityPickerModal.__init__
+M: Dựng.
+F: `allow_auto`.
+K: Không đáng kể.
+E: Không đáng kể.
+--- PriorityPickerModal._pick
+M: Trả giá trị.
+F: Callback, đóng.
+K: Không đáng kể.
+E: Không đáng kể.
+--- OffsetPickerModal
+M: Chọn thời gian báo trước (0..10080 phút).
+F: Lưới mốc.
+K: Khớp giới hạn BE.
+E: Không đáng kể.
+--- OffsetPickerModal.__init__
+M: Dựng.
+F: Danh sách mốc.
+K: Không đáng kể.
+E: Không đáng kể.
+--- OffsetPickerModal._choose
+M: Trả `(chuỗi, phút)`.
+F: Callback.
+K: Không đáng kể.
+E: Không đáng kể.
+--- EditEventTimeModal
+M: Sửa đầy đủ một sự kiện.
+F: Hỗ trợ DEADLINE và CLASS/EXAM (`allow_hard_edit`).
+K: Optimistic update.
+E: Không đáng kể.
+--- EditEventTimeModal.__init__
+M: Dựng form từ event.
+F: Lưu giá trị gốc để so thay đổi.
+K: Dirty tracking.
+E: Không đáng kể.
+--- EditEventTimeModal.open_date_picker
+M: Chọn ngày.
+F: Mở picker.
+K: Không đáng kể.
+E: Không đáng kể.
+--- EditEventTimeModal.open_priority_picker
+M: Chọn ưu tiên.
+F: Picker.
+K: Không đáng kể.
+E: Không đáng kể.
+--- EditEventTimeModal._on_priority_selected
+M: Lưu ưu tiên.
+F: Nhãn.
+K: Không đáng kể.
+E: Không đáng kể.
+--- EditEventTimeModal.open_deadline_picker
+M: Chọn giờ deadline.
+F: Picker.
+K: Không đáng kể.
+E: Không đáng kể.
+--- EditEventTimeModal._on_deadline_selected
+M: Đặt start=end.
+F: Bất biến deadline.
+K: Không đáng kể.
+E: Không đáng kể.
+--- EditEventTimeModal._set_conflict_text
+M: Hiện thông báo.
+F: Màu theo lỗi.
+K: Không đáng kể.
+E: Không đáng kể.
+--- EditEventTimeModal.open_start_picker
+M: Giờ bắt đầu.
+F: Picker.
+K: Không đáng kể.
+E: Không đáng kể.
+--- EditEventTimeModal.open_end_picker
+M: Giờ kết thúc.
+F: `min_time` = start.
+K: Không đáng kể.
+E: Không đáng kể.
+--- EditEventTimeModal.confirm_save
+M: Lưu thay đổi.
+F: Kiểm tiêu đề/giờ; kiểm trùng cục bộ; chụp snapshot; sửa lạc quan store; đặt lại báo; PATCH; lỗi thì rollback. Chưa đăng nhập thì chỉ cục bộ.
+K: Optimistic UI, compensating action.
+E: So event cục bộ theo tiêu đề+giờ khi thiếu id có thể khớp nhầm.
+--- EditEventTimeModal.confirm_save._parse_vn
+M: ISO ra giờ VN.
+F: Xử lý `Z`, naive.
+K: Timezone.
+E: Không đáng kể.
+--- EditEventTimeModal.confirm_save._rearm_local
+M: Đặt lại báo cục bộ.
+F: Chỉ khi quan trọng.
+K: Không đáng kể.
+E: Lỗi bị nuốt.
+--- EditEventTimeModal.confirm_save._rollback_local
+M: Hoàn tác.
+F: Khôi phục trường và báo.
+K: Rollback phía client.
+E: Không đáng kể.
+--- EditEventTimeModal.confirm_save.on_patch_success
+M: Server nhận.
+F: Lấy giá trị server, refresh, đóng.
+K: Server authoritative.
+E: Không đáng kể.
+--- EditEventTimeModal.confirm_save.on_patch_fail
+M: Server từ chối.
+F: Rollback, báo.
+K: Không đáng kể.
+E: 409 trùng lịch.
+--- EditEventTimeModal.confirm_save.on_patch_err
+M: Lỗi mạng.
+F: Rollback.
+K: Không đáng kể.
+E: Server có thể đã ghi.
+--- AddEventModal
+M: Thêm sự kiện thủ công.
+F: Form 5 loại.
+K: Không đáng kể.
+E: Không đáng kể.
+--- AddEventModal.__init__
+M: Dựng form.
+F: Mặc định ngày giờ.
+K: Không đáng kể.
+E: Không đáng kể.
+--- AddEventModal.open_date_picker
+M: Chọn ngày.
+F: Picker.
+K: Không đáng kể.
+E: Không đáng kể.
+--- AddEventModal.open_priority_picker
+M: Chọn ưu tiên.
+F: Picker.
+K: Không đáng kể.
+E: Không đáng kể.
+--- AddEventModal._on_priority_selected
+M: Lưu.
+F: Nhãn.
+K: Không đáng kể.
+E: Không đáng kể.
+--- AddEventModal.open_kind_picker
+M: Chọn loại.
+F: Picker.
+K: Không đáng kể.
+E: Không đáng kể.
+--- AddEventModal.set_kind
+M: Áp loại.
+F: Ưu tiên và `is_hard` mặc định; khóa ô end cho deadline.
+K: Default theo kind.
+E: Phải khớp mặc định ở server.
+--- AddEventModal.open_start_picker
+M: Giờ bắt đầu/hạn.
+F: Picker.
+K: Không đáng kể.
+E: Không đáng kể.
+--- AddEventModal._on_start_selected
+M: Lưu giờ.
+F: Deadline thì copy sang end.
+K: Không đáng kể.
+E: Không đáng kể.
+--- AddEventModal.open_end_picker
+M: Giờ kết thúc.
+F: Bỏ qua với deadline.
+K: Không đáng kể.
+E: Không đáng kể.
+--- AddEventModal.save_event
+M: Kiểm và lưu.
+F: Parse; thời lượng dương; kiểm trùng; gửi server hoặc lưu cục bộ.
+K: Client validation.
+E: Client không gửi `allow_conflict`; 409 chỉ hiện lỗi.
+--- AddEventModal.save_event.on_create_fail
+M: Lỗi server.
+F: Hiện.
+K: Không đáng kể.
+E: Không đáng kể.
+--- AddEventModal.save_event.on_create_err
+M: Lỗi mạng.
+F: Hiện.
+K: Không đáng kể.
+E: Bấm lại có thể tạo trùng nếu lần trước đã ghi.
+--- AddEventModal._on_committed
+M: Sau khi server tạo.
+F: Nếu quan trọng đặt báo 30 phút và audit; refresh.
+K: Không đáng kể.
+E: Không đáng kể.
+--- AddEventModal._save_local_event
+M: Lưu demo/offline.
+F: id từ timestamp; thêm vào store.
+K: Local-only data.
+E: Mất khi refresh từ server; không đồng bộ sau.
+--- AddEventModal._set_error
+M: Lỗi form.
+F: Nhãn.
+K: Không đáng kể.
+E: Không đáng kể.
+--- ImportStep1Modal
+M: Bước 1 import.
+F: Chọn file và phân tích.
+K: File picking đa nền tảng.
+E: Không đáng kể.
+--- ImportStep1Modal.__init__
+M: Dựng.
+F: Layout PC/mobile, ngày mặc định.
+K: Responsive.
+E: Không đáng kể.
+--- ImportStep1Modal._update_middle_border
+M: Viền.
+F: pos/size.
+K: Không đáng kể.
+E: Không đáng kể.
+--- ImportStep1Modal.open_file_manager
+M: Mở trình chọn file.
+F: Android: SAF; desktop: file manager.
+K: Phân nhánh nền tảng.
+E: Không đáng kể.
+--- ImportStep1Modal._open_android_saf_picker
+M: Intent `ACTION_OPEN_DOCUMENT` qua jnius.
+F: Bind `on_activity_result`.
+K: SAF, MIME types.
+E: Fallback plyer; chưa thử thiết bị.
+--- ImportStep1Modal._on_saf_result
+M: Nhận kết quả.
+F: Kiểm request/result code, unbind.
+K: Android activity result.
+E: Không unbind gây gọi lặp.
+--- ImportStep1Modal._copy_uri_and_select
+M: Copy content URI ra file tạm.
+F: ContentResolver đọc stream, ghi vào private dir.
+K: Content URI không phải đường dẫn file.
+E: Đọc cả file vào RAM; tên file lấy từ provider được nối thẳng vào đường dẫn (nên lọc bằng `basename`); chưa thử trên thiết bị thật.
+--- ImportStep1Modal._on_plyer_file_selected
+M: Callback plyer.
+F: Về main thread.
+K: Thread safety.
+E: Không đáng kể.
+--- ImportStep1Modal._on_android_file_selected
+M: Callback danh sách.
+F: Lấy đầu tiên.
+K: Không đáng kể.
+E: Không đáng kể.
+--- ImportStep1Modal.select_path
+M: Ghi nhận file.
+F: Bỏ thư mục; hiện tên.
+K: Không đáng kể.
+E: Không đáng kể.
+--- ImportStep1Modal.exit_manager
+M: Đóng file manager.
+F: `close`.
+K: Không đáng kể.
+E: Không đáng kể.
+--- ImportStep1Modal._set_loading
+M: Spinner.
+F: Bật/tắt.
+K: Không đáng kể.
+E: Không đáng kể.
+--- ImportStep1Modal.analyze_data
+M: Gửi file.
+F: Kiểm tồn tại; `api.parse_preview`.
+K: Upload async.
+E: Không đáng kể.
+--- ImportStep1Modal.on_parse_success
+M: Sang bước 2.
+F: Mở `ImportStep2Modal`.
+K: Không đáng kể.
+E: Không đáng kể.
+--- ImportStep1Modal.on_parse_failure
+M: Lỗi parse.
+F: Lấy `detail` (chuỗi hoặc `message`); lỗi thiếu Tesseract/Pillow được đổi thành lời khuyên dùng CSV/TXT.
+K: Không đáng kể.
+E: Không đáng kể.
+--- ImportStep1Modal.on_parse_error
+M: Lỗi mạng.
+F: Báo.
+K: Không đáng kể.
+E: Không đáng kể.
+--- _normalize_input_date
+M: Ngày người dùng gõ ra ISO.
+F: 3 định dạng.
+K: Day-first.
+E: Sai trả lỗi/None.
+--- missing_import_fields
+M: Trường bắt buộc còn thiếu.
+F: `weekday` chỉ bắt buộc với CLASS.
+K: Conditional required.
+E: Không đáng kể.
+--- _default_row_fields
+M: Dict 9 cột từ prefill.
+F: Mặc định an toàn.
+K: Prefill.
+E: Không đáng kể.
+--- EditImportRowModal
+M: Sửa một dòng lỗi.
+F: Form 9 trường.
+K: Human-in-the-loop.
+E: Không đáng kể.
+--- EditImportRowModal.__init__
+M: Dựng form.
+F: Từ dữ liệu ban đầu.
+K: Không đáng kể.
+E: Không đáng kể.
+--- EditImportRowModal._save
+M: Kiểm và trả payload.
+F: Chuẩn hóa ngày; dựng payload 9 trường; DEADLINE tự chép giờ và ngày còn thiếu; thiếu trường bắt buộc thì báo; gọi `on_save`.
+K: Client validation trước khi server kiểm lại.
+E: Không đáng kể.
+--- ImportStep2Modal
+M: Xem trước, sửa, bỏ dòng.
+F: Giữ `valid_rows`, `corrected_rows`, `skipped_lines`.
+K: Trạng thái duyệt dữ liệu.
+E: Đóng modal là mất chỉnh sửa.
+--- ImportStep2Modal.__init__
+M: Dựng danh sách và cảnh báo.
+F: Thẻ cho từng dòng lỗi.
+K: Không đáng kể.
+E: Không đáng kể.
+--- ImportStep2Modal.__init__._sync_btn_box_layout
+M: Nút dọc khi hẹp.
+F: < 340dp.
+K: Responsive.
+E: Không đáng kể.
+--- ImportStep2Modal._sync_status_height
+M: Thu gọn nhãn trống.
+F: height 0.
+K: Không đáng kể.
+E: Không đáng kể.
+--- ImportStep2Modal._unresolved_count
+M: Dòng lỗi chưa xử lý.
+F: Không sửa và không bỏ.
+K: Gate.
+E: Không đáng kể.
+--- ImportStep2Modal._refresh_summary_and_button
+M: Cập nhật tóm tắt.
+F: Số hợp lệ/sửa/bỏ.
+K: Không đáng kể.
+E: Không đáng kể.
+--- ImportStep2Modal._update_invalid_card_visual
+M: Đổi trạng thái thẻ.
+F: Theo line.
+K: Không đáng kể.
+E: Không đáng kể.
+--- ImportStep2Modal._open_edit_modal
+M: Mở sửa.
+F: Dữ liệu đã sửa hoặc prefill.
+K: Không đáng kể.
+E: Không đáng kể.
+--- ImportStep2Modal._on_row_edited
+M: Nhận sửa.
+F: Bỏ cờ skip.
+K: Không đáng kể.
+E: Không đáng kể.
+--- ImportStep2Modal._toggle_skip_line
+M: Bỏ/khôi phục.
+F: Set.
+K: Skip tường minh.
+E: Không đáng kể.
+--- ImportStep2Modal._apply_batch_dates
+M: Áp ngày đầu/cuối của kỳ cho các dòng lỗi vì thiếu ngày.
+F: Chuẩn hóa hai ngày; chỉ sửa dòng `EMPTY_FIRST_DATE`/`EMPTY_LAST_DATE` chưa bị bỏ; khoảng nhiều ngày không áp cho dòng khác CLASS; báo số dòng đã áp/bỏ qua.
+K: Batch correction.
+E: Ngày sai định dạng.
+--- ImportStep2Modal.check_conflicts
+M: Kiểm xung đột cho các dòng đã duyệt.
+F: Chặn khi còn dòng lỗi chưa xử lý hoặc không có gì để lưu; có dòng sửa/bỏ thì gọi `resolve-preview` trước, nếu không thì kiểm xung đột luôn.
+K: Pipeline bước 2-3.
+E: Không đáng kể.
+--- ImportStep2Modal.on_resolve_success
+M: Có danh sách sạch.
+F: Rỗng và không thay thế thì dừng; gọi kiểm.
+K: Không đáng kể.
+E: Không đáng kể.
+--- ImportStep2Modal.on_resolve_failure
+M: Còn dòng lỗi.
+F: Hiện chi tiết.
+K: Không đáng kể.
+E: Không đáng kể.
+--- ImportStep2Modal._run_conflict_check
+M: Gửi kiểm.
+F: Kèm cờ replace.
+K: Không đáng kể.
+E: Không đáng kể.
+--- ImportStep2Modal.on_check_success
+M: Kết quả.
+F: Không có thẻ xung đột thì commit ngay `non_conflicting_rows`; có thì đóng và mở `ImportStep3Modal`.
+K: Không đáng kể.
+E: Không đáng kể.
+--- ImportStep2Modal.on_commit_success
+M: Xong.
+F: Hủy báo theo server, refresh, đóng.
+K: Sync.
+E: Không đáng kể.
+--- ImportStep2Modal.on_check_failure
+M: Lỗi.
+F: Báo.
+K: Không đáng kể.
+E: Không đáng kể.
+--- ImportStep2Modal.on_check_error
+M: Lỗi mạng.
+F: Báo.
+K: Không đáng kể.
+E: Không đáng kể.
+--- ImportStep3Modal
+M: Giải quyết xung đột.
+F: Thẻ so sánh, hai nút lưu.
+K: Conflict resolution UI.
+E: Không đáng kể.
+--- ImportStep3Modal.__init__
+M: Dựng thẻ.
+F: Từ `conflict_data`.
+K: Không đáng kể.
+E: Không đáng kể.
+--- ImportStep3Modal.commit_safe
+M: Chỉ lưu dòng không xung đột.
+F: `allow_conflicts=False`.
+K: Safe default.
+E: Với `replace_previous_imports`, dòng bị bỏ lại nghĩa là lịch cũ của chúng cũng mất.
+--- ImportStep3Modal.commit_all
+M: Lưu tất cả.
+F: Gom incoming trong thẻ, khử trùng theo line; cho phép xung đột.
+K: Dedup.
+E: Không đáng kể.
+--- ImportStep3Modal._do_commit
+M: Gửi commit.
+F: Rỗng và không thay thế thì dừng.
+K: Không đáng kể.
+E: Không đáng kể.
+--- ImportStep3Modal.on_commit_success
+M: Xong.
+F: Hủy báo, refresh, đóng.
+K: Không đáng kể.
+E: Không đáng kể.
+--- ImportStep3Modal.on_commit_failure
+M: Lỗi.
+F: Báo.
+K: Không đáng kể.
+E: 409.
+--- ImportStep3Modal.on_commit_error
+M: Lỗi mạng.
+F: Báo.
+K: Không đáng kể.
+E: Không đáng kể.
+--- EventDetailModal
+M: Chi tiết sự kiện.
+F: Sửa, quan trọng, offset nhắc, xóa.
+K: Không đáng kể.
+E: Không đáng kể.
+--- EventDetailModal.__init__
+M: Dựng và tải offset nhắc hiện có.
+F: Gọi `get_reminders`.
+K: Lazy load.
+E: Không đáng kể.
+--- EventDetailModal.__init__.on_reminders_loaded
+M: Áp offset từ server.
+F: Tìm theo `event_id`.
+K: Không đáng kể.
+E: Không đáng kể.
+--- EventDetailModal._format_time_str
+M: Chuỗi thời gian.
+F: Deadline một mốc.
+K: Không đáng kể.
+E: Không đáng kể.
+--- EventDetailModal.open_edit_time_picker
+M: Mở modal sửa.
+F: Truyền offset.
+K: Không đáng kể.
+E: Không đáng kể.
+--- EventDetailModal._on_time_saved
+M: Đồng bộ sau sửa.
+F: Cập nhật nhãn, callback.
+K: Không đáng kể.
+E: Không đáng kể.
+--- EventDetailModal.open_offset_picker
+M: Chọn offset.
+F: Picker.
+K: Không đáng kể.
+E: Không đáng kể.
+--- EventDetailModal._on_offset_chosen
+M: Lưu offset.
+F: Chỉ gọi server khi đang bật quan trọng.
+K: Không đáng kể.
+E: Không đáng kể.
+--- EventDetailModal._arm_alarm
+M: Đặt báo và audit.
+F: `fire = start - offset`; schedule cục bộ; một lời gọi audit.
+K: Một request thay vì hai.
+E: Giờ parse lỗi thì dùng hiện tại.
+--- EventDetailModal._arm_alarm.on_audit_ok
+M: Thành công.
+F: Refresh và báo.
+K: Không đáng kể.
+E: Không đáng kể.
+--- EventDetailModal._arm_alarm.on_audit_fail_or_err
+M: Server lỗi.
+F: Giữ báo cục bộ.
+K: Local-first.
+E: Server và máy lệch.
+--- EventDetailModal.toggle_important
+M: Bật/tắt quan trọng.
+F: Lạc quan; bật thì arm; tắt thì hủy và PATCH, lỗi thì revert.
+K: Optimistic UI.
+E: Nhánh bật dựa vào audit để lưu cờ.
+--- EventDetailModal.toggle_important._revert_important
+M: Hoàn tác tắt.
+F: Bật lại, arm lại.
+K: Rollback.
+E: Không đáng kể.
+--- EventDetailModal.delete_event
+M: Xóa.
+F: Hủy báo; DELETE; 404 vẫn xóa cục bộ; chưa đăng nhập thì chỉ cục bộ.
+K: Idempotent delete.
+E: Xóa server thất bại nhưng báo cục bộ đã bị hủy và không được đặt lại ở đây.
+--- EventDetailModal.delete_event.on_del_ok
+M: Xong.
+F: Gỡ, refresh, đóng.
+K: Không đáng kể.
+E: Không đáng kể.
+--- EventDetailModal.delete_event.on_del_fail
+M: Server từ chối.
+F: 404 thì coi đã xóa.
+K: Không đáng kể.
+E: So chuỗi "Not Found".
+--- EventDetailModal.delete_event.on_del_err
+M: Lỗi mạng.
+F: Cho thử lại.
+K: Không đáng kể.
+E: Không đáng kể.
+--- EventDetailModal._remove_from_local_store
+M: Gỡ khỏi store.
+F: Lọc theo id.
+K: Không đáng kể.
+E: Không đáng kể.
+--- TasksQueueModal
+M: Hàng đợi task và xếp lịch tự động.
+F: CRUD task, nút Schedule.
+K: Priority queue UI.
+E: Cần đăng nhập.
+--- TasksQueueModal.__init__
+M: Dựng, tải task.
+F: Form thêm và danh sách.
+K: Không đáng kể.
+E: Không đáng kể.
+--- TasksQueueModal._set_status
+M: Thông báo.
+F: Màu.
+K: Không đáng kể.
+E: Không đáng kể.
+--- TasksQueueModal.open_add_priority_picker
+M: Ưu tiên cho task mới.
+F: Cho phép Auto.
+K: Không đáng kể.
+E: Không đáng kể.
+--- TasksQueueModal._on_add_priority_chosen
+M: Lưu.
+F: "Auto (AI)".
+K: Không đáng kể.
+E: Không đáng kể.
+--- TasksQueueModal.load_tasks
+M: Tải danh sách.
+F: GET.
+K: Không đáng kể.
+E: Không đáng kể.
+--- TasksQueueModal._render_tasks
+M: Vẽ.
+F: Nút ưu tiên và xóa.
+K: Lambda capture id.
+E: Không đáng kể.
+--- TasksQueueModal._pick_row_priority
+M: Đổi ưu tiên một task.
+F: Picker.
+K: Không đáng kể.
+E: Không đáng kể.
+--- TasksQueueModal._pick_row_priority._update
+M: Gửi cập nhật.
+F: PATCH rồi tải lại.
+K: Không đáng kể.
+E: Không đáng kể.
+--- TasksQueueModal._delete_task
+M: Xóa.
+F: DELETE rồi tải lại.
+K: Không đáng kể.
+E: Không xác nhận.
+--- TasksQueueModal.add_task
+M: Thêm.
+F: Kiểm tiêu đề; thời lượng mặc định 60, phải là số nguyên 15..720; POST rồi tải lại.
+K: Không đáng kể.
+E: Không kiểm bội số 15.
+--- TasksQueueModal.schedule_all
+M: Xếp tất cả.
+F: POST schedule.
+K: Không đáng kể.
+E: Hủy đề xuất đang chờ.
+--- TasksQueueModal._on_schedule_ok
+M: Báo kết quả.
+F: Báo số proposal và số task không xếp được; tải lại task; nếu có `on_scheduled` thì gọi và đóng.
+K: Partial success.
+E: Hàm không gọi `store.refresh_suggestions`, và sidebar mở modal không truyền `on_scheduled`: khối SUGGESTED chỉ hiện sau lần refresh kế.

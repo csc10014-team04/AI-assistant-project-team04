@@ -1,0 +1,379 @@
+=== sourceCode/FE/auth_screen.py
+**Vai trò.** Màn đăng nhập/đăng ký, cấu hình địa chỉ server, khôi phục phiên, đăng nhập Google/GitHub qua trình duyệt hệ thống.
+
+**Phụ thuộc:** `api_client`, `event_store`, `notifier`, `oauth_flow`, KivyMD 2.0, `assets/logo.png`. **Biến môi trường:** `SHOW_SERVER_URL`.
+
+**Chạy riêng:** `python auth_screen.py` trong `sourceCode/FE` (khối `__main__` với `TestApp`).
+
+**Kiến thức:** layout Kivy (`AnchorLayout`, `BoxLayout`, `minimum_height`), touch event, `Clock.schedule_once` để dựng UI sau khi có kích thước, callback async, loại bỏ callback cũ bằng so danh tính đối tượng.
+
+**Quan sát:** trong file không có lời gọi `switch_tab("oauth_tab", ...)`, nên tab "oauth" có vẻ không được mở trong luồng hiện tại, và `confirm_oauth_username` không gửi username lên server. Xác nhận với nhóm trước khi dựa vào.
+
+**Test:** `tests/test_fe_oauth_flow.py`, `tests/test_frontend.py`, `tests/test_study_program.py`.
+
+--- CustomTextField
+M: Ô nhập có viền và nút ẩn/hiện mật khẩu.
+F: Kế thừa `MDTextField`.
+K: Subclass widget.
+E: Phụ thuộc API KivyMD 2.0.
+--- CustomTextField.__init__
+M: Cấu hình giao diện.
+F: Mode outlined, hint, icon mắt nếu là mật khẩu.
+K: Child widget của text field.
+E: Đổi phiên bản KivyMD.
+--- CustomTextField.on_touch_down
+M: Bật/tắt hiện mật khẩu.
+F: Chạm trong 45dp bên phải thì đảo `password`; trả True.
+K: Hit testing thủ công.
+E: Vùng chạm lệch khi RTL hoặc đổi padding.
+--- CustomButton
+M: Nút tự vẽ từ `Button` gốc.
+F: Màu đặc hoặc viền.
+K: `background_normal=''`.
+E: Không đáng kể.
+--- CustomButton.__init__
+M: Khởi tạo.
+F: Vẽ `Line` nếu outlined, bind pos/size.
+K: Canvas instructions.
+E: Không đáng kể.
+--- CustomButton.update_border
+M: Cập nhật viền.
+F: `rectangle=(x,y,w,h)`.
+K: Property binding.
+E: Không đáng kể.
+--- ServerConfigModal
+M: Đổi URL backend trên thiết bị.
+F: ModalView.
+K: Cấu hình runtime cho mobile.
+E: Cho phép `http://` cleartext trong LAN; xem `network_security_config.xml`.
+--- ServerConfigModal.__init__
+M: Dựng UI.
+F: Gợi ý LAN và emulator `10.0.2.2`, nút test/save/cancel.
+K: Android emulator networking.
+E: Không đáng kể.
+--- ServerConfigModal._validate_url_text
+M: Kiểm URL.
+F: Phải bắt đầu `http(s)://`.
+K: Validation tối thiểu.
+E: Không kiểm cổng/host.
+--- ServerConfigModal._test_connection
+M: Gọi `/health`.
+F: Ba callback cập nhật nhãn.
+K: Async feedback.
+E: Chỉ kiểm tiến trình, không kiểm DB.
+--- ServerConfigModal._test_connection._ok
+M: Thành công.
+F: Nhãn xanh.
+K: Callback.
+E: Không đáng kể.
+--- ServerConfigModal._test_connection._fail
+M: HTTP lỗi.
+F: Hiện thông báo.
+K: Callback.
+E: Không đáng kể.
+--- ServerConfigModal._test_connection._err
+M: Lỗi mạng.
+F: "Cannot reach server."
+K: Callback.
+E: Firewall Windows chặn cổng.
+--- ServerConfigModal._save_url
+M: Lưu URL.
+F: `api.set_base_url`, callback, đóng.
+K: Persist.
+E: Đổi server khi đang giữ token của server cũ.
+--- AuthScreen
+M: Màn xác thực.
+F: `MDScreen`.
+K: Screen lifecycle.
+E: Không đáng kể.
+--- AuthScreen.__init__
+M: Khởi tạo, hoãn dựng UI.
+F: `Clock.schedule_once`.
+K: Deferred layout.
+E: Truy cập widget trước khi dựng.
+--- AuthScreen.build_ui
+M: Dựng toàn bộ giao diện và thử khôi phục phiên.
+F: Logo, lỗi, ScreenManager con 3 tab, nút cấu hình server.
+K: Nested ScreenManager.
+E: Không đáng kể.
+--- AuthScreen.resume_session
+M: Bỏ qua form nếu phiên còn hợp lệ.
+F: Gọi `get_preferences` làm phép thử (401 thì client tự refresh).
+K: Silent re-auth.
+E: Không đáng kể.
+--- AuthScreen._on_session_restored
+M: Vào lịch.
+F: Bỏ qua nếu người dùng đã chọn cách khác; refresh store và nhắc.
+K: Stale callback guard.
+E: Không đáng kể.
+--- AuthScreen._on_session_rejected
+M: Phiên bị từ chối.
+F: 401/403 thì xóa.
+K: Không đáng kể.
+E: Không đáng kể.
+--- AuthScreen._on_session_unreachable
+M: Không tới server.
+F: Giữ phiên, báo.
+K: Offline tolerance.
+E: Không tự thử lại.
+--- AuthScreen.open_server_config
+M: Mở modal.
+F: Truyền callback.
+K: Không đáng kể.
+E: Không đáng kể.
+--- AuthScreen._on_server_saved
+M: Cập nhật nhãn.
+F: Nếu nhãn tồn tại.
+K: Không đáng kể.
+E: Không đáng kể.
+--- AuthScreen.on_enter
+M: Mỗi lần vào màn: xóa lỗi và input.
+F: Reset.
+K: Kivy screen event.
+E: Không đáng kể.
+--- AuthScreen._reset_inputs
+M: Xóa thông tin nhập, che lại mật khẩu.
+F: Duyệt thuộc tính bằng `getattr`.
+K: Hygiene.
+E: Thêm ô mới quên đưa vào danh sách.
+--- AuthScreen.setup_login_tab
+M: Dựng tab đăng nhập.
+F: Ô, nút login/Google/GitHub/chuyển tab.
+K: Lambda binding.
+E: Late binding trong lambda ở vòng lặp.
+--- AuthScreen.setup_register_tab
+M: Dựng tab đăng ký.
+F: Thêm chọn chương trình học.
+K: `lambda v=value`.
+E: Không đáng kể.
+--- AuthScreen.select_program
+M: Chọn CLC/Regular.
+F: Lưu và tô màu.
+K: Toggle group thủ công.
+E: Không đáng kể.
+--- AuthScreen.setup_oauth_tab
+M: Dựng tab đặt username sau OAuth.
+F: Ô và hai nút.
+K: Không đáng kể.
+E: Xem quan sát ở đầu file.
+--- AuthScreen.update_main_container_width
+M: Giới hạn bề rộng form 400dp.
+F: `min`.
+K: Responsive.
+E: Không đáng kể.
+--- AuthScreen.update_sm_height
+M: Chiều cao theo tab hiện tại.
+F: if theo tên.
+K: Không đáng kể.
+E: Thêm tab quên cập nhật.
+--- AuthScreen.switch_tab
+M: Chuyển tab có hướng trượt.
+F: Xóa lỗi, set `current`.
+K: Transition.
+E: Không đáng kể.
+--- AuthScreen.show_error
+M: Hiện thông báo.
+F: Tính chiều cao theo texture.
+K: `texture_update`.
+E: Gọi trước `build_ui` được bỏ qua.
+--- AuthScreen.clear_error
+M: Ẩn thông báo.
+F: height 0.
+K: Không đáng kể.
+E: Không đáng kể.
+--- AuthScreen.start_oauth_login
+M: Bắt đầu OAuth.
+F: Hủy lần trước; mở `LoopbackReceiver`; gọi `oauth_start`.
+K: Cổng bận thành thông báo.
+E: Trên Android hành vi loopback và trình duyệt chưa được thử.
+--- AuthScreen._on_oauth_started
+M: Nhận URL đồng ý.
+F: Chỉ chấp nhận `https://` và có state; chờ callback; mở trình duyệt.
+K: Không mở URL lạ.
+E: Không đáng kể.
+--- AuthScreen._on_oauth_callback
+M: Nhận code.
+F: Đổi code lấy token.
+K: Chuyển thread qua Clock.
+E: Không đáng kể.
+--- AuthScreen._on_oauth_success
+M: Đăng nhập thành công.
+F: Quên username cũ rồi dùng `on_login_success`.
+K: Tránh gán nhầm tên.
+E: Không đáng kể.
+--- AuthScreen._on_oauth_failure
+M: Lỗi OAuth.
+F: 503 thì báo chưa cấu hình.
+K: Không đáng kể.
+E: Không đáng kể.
+--- AuthScreen._on_oauth_network_error
+M: Lỗi mạng khi start.
+F: Hủy và báo.
+K: Không đáng kể.
+E: Không đáng kể.
+--- AuthScreen._cancel_oauth
+M: Hủy receiver.
+F: Swap với None rồi cancel.
+K: Idempotent.
+E: Không đáng kể.
+--- AuthScreen.on_leave
+M: Rời màn thì giải phóng cổng.
+F: Hủy.
+K: Lifecycle.
+E: Không đáng kể.
+--- AuthScreen.confirm_oauth_username
+M: Xác nhận username.
+F: Cần token và username rồi chuyển lịch.
+K: Không đáng kể.
+E: Username không được lưu lên server.
+--- AuthScreen.do_register
+M: Kiểm và đăng ký.
+F: Kiểm phía client (>=3, >=8) rồi gọi API.
+K: Client validation chỉ để UX.
+E: Server có chính sách mạnh hơn.
+--- AuthScreen.on_register_success
+M: Sau đăng ký.
+F: Có token thì đăng nhập luôn.
+K: Không đáng kể.
+E: Không đáng kể.
+--- AuthScreen.on_register_failure
+M: Lỗi đăng ký.
+F: 409/422/khác.
+K: Mapping lỗi.
+E: Không đáng kể.
+--- AuthScreen.do_login
+M: Đăng nhập.
+F: Kiểm rỗng, nhớ username, gọi API.
+K: Không đáng kể.
+E: Không đáng kể.
+--- AuthScreen.on_login_success
+M: Lưu phiên và vào lịch.
+F: Save session, refresh store và đồng bộ nhắc, chuyển màn.
+K: Post-login bootstrap.
+E: Không đáng kể.
+--- AuthScreen.on_login_failure
+M: Lỗi đăng nhập.
+F: 401, 429 kèm `Retry-After`.
+K: Không đáng kể.
+E: Không đáng kể.
+--- AuthScreen.on_network_error
+M: Lỗi mạng.
+F: Thông báo chung.
+K: Không đáng kể.
+E: Không đáng kể.
+--- TestApp
+M: App thử riêng màn auth (chỉ khi chạy file trực tiếp).
+F: Khai báo trong khối `__main__`.
+K: Manual smoke harness.
+E: Không có ScreenManager gốc nên chuyển màn không hoạt động.
+--- TestApp.build
+M: Trả `AuthScreen`.
+F: Theme sáng.
+K: Không đáng kể.
+E: Không đáng kể.
+
+=== sourceCode/FE/chat_history_sidebar.py
+**Vai trò.** Ngăn kéo bên phải liệt kê các đoạn chat: chạm để mở, nhấn giữ để xóa. **Được dùng bởi:** `chat_screen.py`.
+
+**Kiến thức:** touch grab/ungrab, long-press bằng `Clock`, `Animation`, `ModalView`, responsive theo bề rộng.
+
+--- HistoryItem
+M: Một dòng lịch sử.
+F: Quản lý tap và long press.
+K: Gesture recognition.
+E: Không đáng kể.
+--- HistoryItem.__init__
+M: Dựng dòng.
+F: Nền, tiêu đề, nút xóa ẩn.
+K: Không đáng kể.
+E: `index` cũ sau khi list thay đổi.
+--- HistoryItem.update_canvas
+M: Đồng bộ nền.
+F: pos/size.
+K: Canvas.
+E: Không đáng kể.
+--- HistoryItem._trigger_long_press
+M: Đủ 0.5 s.
+F: Bật chế độ xóa.
+K: Timer.
+E: Không đáng kể.
+--- HistoryItem.enable_delete_mode
+M: Hiện thùng rác.
+F: Đổi màu, bật nút.
+K: Không đáng kể.
+E: Không đáng kể.
+--- HistoryItem.disable_delete_mode
+M: Tắt chế độ xóa.
+F: Đảo lại.
+K: Không đáng kể.
+E: Không đáng kể.
+--- HistoryItem._on_delete_press
+M: Gọi callback xóa.
+F: Truyền index.
+K: Không đáng kể.
+E: Không đáng kể.
+--- HistoryItem.on_touch_down
+M: Bắt đầu chạm.
+F: Ngoài vùng thì tắt xóa; trong vùng hẹn giờ và grab.
+K: Event propagation.
+E: Không đáng kể.
+--- HistoryItem.on_touch_move
+M: Kéo.
+F: Quá 10dp thì hủy long press.
+K: Touch slop.
+E: Không đáng kể.
+--- HistoryItem.on_touch_up
+M: Nhả.
+F: Ungrab; chạm ngắn thì mở.
+K: Không đáng kể.
+E: Không đáng kể.
+--- HistoryItem._cancel_long_press
+M: Hủy timer.
+F: `Clock.unschedule`.
+K: Không đáng kể.
+E: Không đáng kể.
+--- ChatHistorySideBar
+M: Panel lịch sử.
+F: ModalView phủ mờ.
+K: Drawer pattern.
+E: Không đáng kể.
+--- ChatHistorySideBar.__init__
+M: Dựng panel.
+F: Bề rộng 80% mobile hoặc 25% desktop; header; ScrollView.
+K: `bind(minimum_height=...)` để cuộn.
+E: Bề rộng tính một lần, không đổi khi resize.
+--- ChatHistorySideBar.update_canvas
+M: Nền panel.
+F: pos/size.
+K: Không đáng kể.
+E: Không đáng kể.
+--- ChatHistorySideBar._update_header_canvas
+M: Nền header.
+F: pos/size.
+K: Không đáng kể.
+E: Không đáng kể.
+--- ChatHistorySideBar.load_history
+M: Nạp danh sách.
+F: Xóa, thêm item hoặc nhãn rỗng.
+K: Rebuild list.
+E: Danh sách dài tạo nhiều widget (không recycle).
+--- ChatHistorySideBar.on_item_delete
+M: Chuyển tiếp xóa.
+F: Callback.
+K: Delegation.
+E: Không đáng kể.
+--- ChatHistorySideBar.on_item_select
+M: Chọn đoạn chat.
+F: Callback rồi đóng.
+K: Không đáng kể.
+E: Không đáng kể.
+--- ChatHistorySideBar.open
+M: Mở với hiệu ứng trượt.
+F: Đặt ngoài màn, animate.
+K: Easing.
+E: Không đáng kể.
+--- ChatHistorySideBar.animate_close
+M: Trượt ra khi đóng.
+F: Cờ chống lặp; animate rồi dismiss.
+K: `on_pre_dismiss`.
+E: Chưa xác minh trên máy thật rằng hiệu ứng đóng kịp hiển thị trước khi modal bị gỡ.

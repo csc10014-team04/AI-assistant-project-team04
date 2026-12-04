@@ -1,0 +1,459 @@
+=== sourceCode/Database/assistant_deploy/docker-compose.yml
+**Vai trò.** Hạ tầng triển khai 4 service: `db` (MySQL 8.0, host 127.0.0.1:3307), `llama_engine` (vLLM OpenAI-compatible, 127.0.0.1:8000, cần GPU NVIDIA), `backend` (build từ `../../BE`, cổng **8080 mở trên mọi interface**), `frontend` (trang trạng thái, 127.0.0.1:80). Volume `db_data`, `backend_rag`, `backend_logs`; mạng `internal_bridge`.
+
+**Nối:** `init.sql` và `search_engine_schema.sql` được mount vào `/docker-entrypoint-initdb.d/` (chỉ chạy khi volume rỗng); `database/UniInfo` và crawler mount read-only để backend tự seed.
+
+**Chạy/kiểm:** `docker compose config`, `docker compose up -d db`, `docker compose ps`, `docker compose logs -f backend`.
+
+**Kiến thức:** YAML, service/volume/network, port binding có địa chỉ, biến `${VAR:-default}`, `restart`, GPU reservation, `shm_size`. **Lưu ý:** `depends_on` không đợi MySQL sẵn sàng (không có healthcheck); mật khẩu chứa ký tự đặc biệt chèn thẳng vào `DATABASE_URL` có thể làm hỏng URL; image `vllm/vllm-openai:latest` không ghim phiên bản.
+
+**Test:** `tests/test_database_layer.py`, `test_release_blockers.py` (RB02, RB03), `test_project_health.py` (PH07, PH08), `test_security_and_ops.py`.
+
+=== sourceCode/Database/assistant_deploy/docker-compose.dev.yml
+Override đặt `APP_ENV=development` cho backend để chạy cục bộ không cần secret production. **Dùng:** `docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d`. Không dùng cho máy chia sẻ.
+
+=== sourceCode/Database/assistant_deploy/.env.example
+Mẫu biến môi trường cho compose: mật khẩu DB, `HF_TOKEN`, `JWT_SECRET_KEY`, `DATA_ENCRYPTION_KEY`, OAuth, tùy chọn mạng (`DB_BIND`, `LLM_BIND`, `FRONTEND_BIND`, `LLM_ALLOWED_HOSTS`). Copy thành `.env` (bị git bỏ qua) rồi điền. Đổi `DATA_ENCRYPTION_KEY` làm index cũ không đọc được. **Cần học:** quản lý secret, `.env`.
+
+=== sourceCode/Database/assistant_deploy/.gitignore
+Bỏ qua `.env`, bytecode, `db_data/`. File có BOM UTF-8 ở dòng đầu.
+
+=== sourceCode/Database/assistant_deploy/init.sql
+**Vai trò.** Schema MySQL chuẩn của dữ liệu người dùng (14 bảng: users, auth_identities, user_preferences, revoked_tokens, user_token_state, pending_clarifications, courses, tasks, proposals, events, reminders, telemetry_metric_logs, ai_error_logs, inference_queue_logs). `AGENTS.md` gọi hợp đồng schema là `schema.sql`; trong repo file đóng vai trò đó là `init.sql`.
+
+**Kiến thức SQL:** InnoDB, `utf8mb4_unicode_ci`, `ENUM`, FK `ON DELETE CASCADE/SET NULL`, `CHECK`, composite index, `DATETIME(3)`, `ON UPDATE CURRENT_TIMESTAMP`, JSON.
+
+**Thứ tự tạo bảng** theo phụ thuộc FK. Script dùng `CREATE TABLE` (không `IF NOT EXISTS`) nên chỉ chạy trên database trống; database cũ dùng `migrations/` hoặc `user_data_schema.sql`.
+
+**Test:** `tests/test_database_layer.py` (so khớp ORM), `test_user_data_db.py`, RB01.
+
+=== sourceCode/Database/assistant_deploy/migrations/001_add_study_program.sql
+Migration chạy **một lần** cho database tạo trước khi có `study_program` (`ALTER TABLE`). Backend cũng tự làm việc này lúc khởi động (`ensure_schema_compatibility`); chạy cả hai thì lần sau báo cột đã tồn tại. **Cần học:** migration, tính không idempotent của `ADD COLUMN` trong MySQL.
+
+=== sourceCode/Database/assistant_deploy/migrations/002_add_token_revocation.sql
+Thêm `revoked_tokens` và `user_token_state` bằng `CREATE TABLE IF NOT EXISTS` (idempotent, không đăng xuất ai).
+
+=== sourceCode/Database/assistant_deploy/backend/main.py
+**Vai trò.** Backend khung ban đầu (async SQLAlchemy + aiomysql, endpoint thử DB/AI). **Không được `docker-compose.yml` hiện tại sử dụng** (compose build `../../BE`). Giữ để tham khảo; test health vẫn kiểm Dockerfile của nó.
+
+**Kiến thức:** `create_async_engine`, async dependency, gọi vLLM `/v1/models` và `/v1/chat/completions`.
+
+--- get_db
+M: Session async cho mỗi request.
+F: `async with` rồi yield, đóng.
+K: Async context manager.
+E: Dùng session sync lẫn async.
+--- health_check
+M: `GET /health`.
+F: Trả trạng thái tĩnh.
+K: Liveness.
+E: Không kiểm DB.
+--- test_db_connection
+M: `GET /db_test`.
+F: `SELECT VERSION()`; lỗi 500 không lộ chi tiết.
+K: Raw SQL `text()`.
+E: Cần `DATABASE_URL` dạng `mysql+aiomysql`.
+--- PromptRequest
+M: Body chat thử.
+F: `prompt` 1..500.
+K: Validation.
+E: Không đáng kể.
+--- test_ai_connection
+M: `GET /ai_test`.
+F: GET `/v1/models` timeout 5 s.
+K: Healthcheck dịch vụ ngoài.
+E: Tên host `local_llama_inference` chỉ phân giải trong mạng compose.
+--- chat_with_llama
+M: `POST /chat` thử suy luận.
+F: Lấy model id đầu tiên; POST chat; lỗi 502.
+K: OpenAI-compatible API.
+E: Không xác thực: tuyệt đối không phơi ra ngoài.
+
+=== sourceCode/Database/assistant_deploy/backend/Dockerfile
+Image Python 3.11 cho backend khung ở trên, CMD `uvicorn main:app` cổng 8080. Không dùng bởi compose hiện tại.
+
+=== sourceCode/Database/assistant_deploy/frontend/main.py
+Cửa sổ Kivy thử kết nối `/health` (cần màn hình nên không chạy trong container). Được thay bằng `status_server.py` khi build image. **Biến:** `BACKEND_URL`.
+
+--- UniversityAssistantApp
+M: App Kivy tối giản.
+F: Một nhãn trạng thái.
+K: KivyMD App.
+E: Request đồng bộ trong `build` làm chặn UI.
+--- UniversityAssistantApp.build
+M: Gọi `/health` và hiện kết quả.
+F: Timeout 2 s, bắt `RequestException`.
+K: HTTP đồng bộ.
+E: Response không phải JSON ném lỗi khác.
+
+=== sourceCode/Database/assistant_deploy/frontend/status_server.py
+**Vai trò.** Trang trạng thái (container `frontend`, cổng 80): thăm dò `/health` và `/health/db` của backend. **Test:** `tests/test_fe_event_store.py` (ST-01..03).
+
+--- _probe
+M: Thử một đường dẫn.
+F: GET timeout 3 s; trả `(ok, chi tiết)`.
+K: Synthetic monitoring.
+E: Không đáng kể.
+--- health
+M: Health của chính trang.
+F: Tĩnh.
+K: Liveness.
+E: Không đáng kể.
+--- status_page
+M: HTML bảng trạng thái.
+F: Probe hai đường; `html.escape` mọi giá trị.
+K: Chống XSS, server-side render.
+E: Hiển thị URL nội bộ của backend: không mở công khai.
+
+=== sourceCode/Database/assistant_deploy/frontend/Dockerfile
+Image trang trạng thái: copy `status_server.py`, CMD uvicorn cổng 80 (khớp mapping compose, test PH08).
+
+=== sourceCode/Database/user_data/create_user_db.py
+**Vai trò.** Tạo/kiểm database dữ liệu người dùng trên MySQL (tạo bảng thiếu, không bao giờ drop) hoặc SQLite một file; sinh lại `user_data_schema.sql` từ `init.sql`.
+
+**Chạy:** `python sourceCode\Database\user_data\create_user_db.py --check`. **Test:** `tests/test_user_data_db.py`.
+
+**Kiến thức (DE):** schema-as-code, sinh artefact từ một nguồn sự thật và test chống lệch, `inspect`, che mật khẩu khi in URL, hook `@compiles` cho khác biệt dialect.
+
+--- render_schema
+M: Sinh nội dung schema chạy lại được.
+F: Regex lấy khối `CREATE TABLE` trong `init.sql`, thêm `IF NOT EXISTS`, gắn header.
+K: Code generation bằng regex.
+E: Câu lệnh không khớp mẫu `ENGINE=` bị bỏ sót.
+--- schema_statements
+M: Tách file SQL thành câu lệnh.
+F: Bỏ dòng comment, tách theo `;`.
+K: Tách SQL đơn giản.
+E: Dấu `;` trong chuỗi literal làm tách sai.
+--- mysql_url
+M: Chọn URL.
+F: `--url`, env, quy tắc backend; ép pymysql.
+K: Thứ tự cấu hình.
+E: Truyền mật khẩu trên dòng lệnh bị lưu vào lịch sử shell.
+--- create_mysql
+M: Tạo database và bảng thiếu.
+F: Kết nối không chọn DB để `CREATE DATABASE`; chạy từng câu.
+K: DDL idempotent.
+E: User thiếu quyền CREATE.
+--- count_rows
+M: Đếm dòng mỗi bảng.
+F: `inspect` rồi `COUNT(*)`.
+K: Data profiling cơ bản.
+E: Chậm trên bảng lớn.
+--- _bigint_as_integer
+M: Cho SQLite tự tăng khóa BigInteger.
+F: Biên dịch thành INTEGER.
+K: Dialect compiler.
+E: Không đáng kể.
+--- make_engine
+M: Engine SQLite bật khóa ngoại.
+F: Listener `connect` chạy PRAGMA.
+K: SQLite tắt FK mặc định.
+E: Connection khác không bật PRAGMA.
+--- make_engine._fk_on
+M: Bật FK.
+F: `PRAGMA foreign_keys=ON`.
+K: Event listener.
+E: Không đáng kể.
+--- create
+M: Tạo file SQLite từ ORM.
+F: `--reset` xóa file; `create_all`.
+K: Phá hủy dữ liệu khi reset.
+E: Backend dùng SQLite khác hành vi MySQL.
+--- summary
+M: Đếm dòng SQLite.
+F: Như count_rows.
+K: Không đáng kể.
+E: Không đáng kể.
+--- _print_counts
+M: In bảng đếm kèm loại.
+F: user data/log/other.
+K: Không đáng kể.
+E: Không đáng kể.
+--- main
+M: CLI.
+F: `--export-sql`, `--sqlite`, `--check`, `--reset`, `--url`; in lỗi và gợi ý bật Docker.
+K: argparse, exit code.
+E: `--reset` chỉ cho SQLite.
+
+=== sourceCode/Database/user_data/user_data_schema.sql
+SQL **sinh tự động** từ `init.sql` (`--export-sql`), mọi bảng `IF NOT EXISTS`. Không sửa tay. `IF NOT EXISTS` không thêm cột vào bảng đã có. **Test:** `test_user_data_db.py` so lại.
+
+=== sourceCode/Database/user_data/samples/timetable_sample.csv
+CSV mẫu 9 cột (dữ liệu giả) để thử import. Bản sao giống hệt ở `database/user_data/samples/`.
+
+=== sourceCode/Database/user_data/.gitignore
+Mẫu "bỏ qua tất cả, chỉ cho phép vài file" để không commit dữ liệu thật (`user_data.db` cục bộ bị bỏ qua).
+
+=== sourceCode/Database/knowledgebase/search_engine_schema.sql
+**Vai trò.** Schema knowledge base công khai, 8 bảng `kb_*` (sources, faculties, departments, lecturers, programs, courses, course_lecturers, achievements), idempotent, tách hoàn toàn khỏi schema xếp lịch.
+
+**Kiến thức (DE):** dimensional/relational modelling, lineage (`source_id`), `url_hash` để unique URL dài, `content_sha256` phát hiện thay đổi, cột `name_folded`, vòng duyệt `PENDING/APPROVED`, `INSERT IGNORE` seed.
+
+**Áp vào volume cũ:** `Get-Content sourceCode\Database\knowledgebase\search_engine_schema.sql -Raw | docker exec -i schedule_db mysql -u<DB_USER> -p university_assistant` (lưu ý mã hóa UTF-8, xem hướng dẫn deploy).
+
+**Test:** `tests/test_search_schema.py`, `test_kb_structured.py`.
+
+=== sourceCode/Database/knowledgebase/sources.json
+Cấu hình crawler: `user_agent`, `min_delay_seconds`, `max_page_bytes`, danh sách site (`base_url`, `max_pages`, `follow`, `max_depth`, `seed_urls`, `content_selector`, `max_fetches`) và từ khóa ưu tiên, đuôi/đường dẫn bỏ qua. **Cần học:** config-driven crawling, politeness.
+
+=== sourceCode/Database/knowledgebase/crawler/kb_crawler.py
+**Vai trò.** Bước 1 pipeline KB: crawl lịch sự theo `robots.txt`, trích text ra Markdown có front matter vào `database/UniInfo/<site>/`, dựng `index.json`.
+
+**Phụ thuộc:** `beautifulsoup4`, `urllib`. **Chạy:** từ gốc repo `python sourceCode/Database/knowledgebase/crawler/kb_crawler.py --site fit --max-pages 5`. **Test:** `tests/test_kb_crawler.py` (offline).
+
+**Kiến thức (DE):** HTTP, robots.txt, crawl delay, frontier ưu tiên, giới hạn độ sâu, retry backoff, giới hạn kích thước, HTML parsing, content hashing để chạy lại idempotent, redaction PII, đạo đức thu thập dữ liệu.
+
+--- fold
+M: Bỏ dấu, thường hóa.
+F: NFD.
+K: Matching không dấu.
+E: Không đáng kể.
+--- redact_contacts
+M: Xóa email/điện thoại.
+F: Regex.
+K: Data minimization.
+E: Định dạng số khác lọt.
+--- slugify
+M: Tên file ổn định từ URL.
+F: Đường dẫn đã fold + 6 ký tự SHA-1.
+K: Deterministic naming.
+E: Không đáng kể.
+--- is_candidate_url
+M: URL có nên crawl.
+F: Cùng host, không query, không đuôi/từ bị cấm.
+K: Crawl trap.
+E: Trang hợp lệ dùng query bị bỏ.
+--- link_score
+M: Điểm ưu tiên link.
+F: +2 mỗi từ khóa.
+K: Best-first crawl.
+E: Không đáng kể.
+--- ascii_url
+M: Percent-encode tiếng Việt.
+F: `quote` path và query.
+K: URL encoding.
+E: Encode hai lần (đã để `%` an toàn).
+--- extract_links
+M: Lấy link và anchor.
+F: BeautifulSoup, bỏ mailto/tel/js, `urljoin`.
+K: HTML parsing.
+E: Link tạo bằng JavaScript không thấy.
+--- extract_page
+M: HTML thành (title, markdown).
+F: Bỏ tag nhiễu và khối menu theo class; chọn vùng nội dung; chuyển heading/list/bảng; fallback text thuần khi mất quá nhiều; redact.
+K: Boilerplate removal.
+E: Heuristic theo class; site đổi giao diện cần `content_selector`.
+--- is_error_page
+M: Trang lỗi trả 200.
+F: Từ khóa và độ dài.
+K: Soft 404.
+E: Bài viết ngắn nói về lỗi bị bỏ.
+--- Fetcher
+M: HTTP client lịch sự.
+F: Giữ delay và giới hạn.
+K: Rate limiting.
+E: Không đáng kể.
+--- Fetcher.__init__
+M: Cấu hình.
+F: UA, max bytes, delay.
+K: Không đáng kể.
+E: Không đáng kể.
+--- Fetcher.wait
+M: Đợi đủ khoảng cách.
+F: `monotonic`.
+K: Throttling.
+E: Không đáng kể.
+--- Fetcher.get
+M: GET có retry.
+F: Thử lại khi lỗi mạng/5xx với chờ tăng dần.
+K: Retry policy.
+E: Không retry 429.
+--- Fetcher._get_once
+M: Một lần GET.
+F: Đọc tối đa; quá cỡ trả 413; giải mã charset; lỗi trả 0.
+K: urllib.
+E: Charset khai sai.
+--- load_robots
+M: Đọc robots.txt.
+F: Không có hoặc HTML thì cho phép tất cả.
+K: Robots Exclusion Protocol.
+E: Lỗi mạng cũng thành "cho phép": cần cân nhắc.
+--- crawl_site
+M: Crawl một site.
+F: Frontier ưu tiên, kiểm robots, giới hạn trang/lần tải, bỏ trang lỗi/ngắn, giữ `fetched_at` nếu hash không đổi, ghi Markdown.
+K: Incremental crawl.
+E: Không đáng kể.
+--- crawl_site.may_follow
+M: Quy tắc đi tiếp.
+F: `none`, `seed_paths`, `site`.
+K: Scope control.
+E: Không đáng kể.
+--- parse_front_matter
+M: Đọc khối `---`.
+F: `key: value`, giải JSON cho chuỗi.
+K: Front matter.
+E: Không phải YAML đầy đủ; CRLF không khớp.
+--- rebuild_index
+M: Dựng `index.json` từ file.
+F: Quét `*/*.md`.
+K: Derived metadata, chạy song song an toàn hơn.
+E: File thiếu front matter bị bỏ.
+--- main
+M: CLI.
+F: `--site`, `--max-pages`, `--out`, `--reindex`.
+K: argparse.
+E: Site id sai trả mã 2.
+
+=== sourceCode/Database/knowledgebase/crawler/kb_extract.py
+**Vai trò.** Bước 2: từ Markdown ra JSON có cấu trúc (`database/UniInfo/structured/*.json`), mỗi họ trang một extractor, chỉ chép dữ kiện có thật và giữ `source_url`. Không ghi DB.
+
+**Chạy:** `python sourceCode/Database/knowledgebase/crawler/kb_extract.py`. **Test:** `tests/test_kb_structured.py`.
+
+**Kiến thức (DE):** rule-based information extraction, entity resolution (trùng tên/bộ môn), conflation, provenance, fixture test.
+
+--- split_title
+M: Tách học hàm/học vị khỏi tên.
+F: Regex.
+K: Tên người Việt.
+E: Học vị lạ.
+--- name_tokens
+M: Tập token tên không dấu.
+F: frozenset.
+K: So tên không phụ thuộc thứ tự.
+E: Hai người cùng tập từ.
+--- page_body
+M: Tách meta và thân.
+F: `parse_front_matter`.
+K: Không đáng kể.
+E: Không đáng kể.
+--- first_paragraph
+M: Đoạn đầu đủ dài.
+F: Bỏ heading/list.
+K: Heuristic mô tả.
+E: Lấy nhầm đoạn quảng cáo.
+--- extract_fit_staff_list
+M: Giảng viên FIT từ danh sách gạch đầu dòng.
+F: Cần có học vị, 2..6 từ.
+K: Pattern extraction.
+E: Người không học vị bị bỏ.
+--- extract_fit_bios
+M: Tiểu sử giảng viên FIT.
+F: Câu "... hiện là ..."; lấy link, chủ đề, chức vụ.
+K: Regex tên tiếng Việt.
+E: Đổi văn phong trang.
+--- extract_math_departments
+M: Bộ môn và người của khoa Toán-Tin.
+F: Theo heading.
+K: Parse theo cấu trúc.
+E: Phụ thuộc thứ tự heading.
+--- extract_fit_leadership
+M: Ban chủ nhiệm và trưởng bộ môn FIT.
+F: Máy trạng thái trên các dòng.
+K: Stateful parsing.
+E: Tiêu đề mục đổi.
+--- extract_research_groups
+M: Tên nhóm nghiên cứu.
+F: Heading `######`.
+K: Không đáng kể.
+E: Không đáng kể.
+--- extract_program
+M: Một chương trình đào tạo.
+F: Tên từ title, mô tả đoạn đầu, mã ngành; mô tả quá ngắn bỏ.
+K: Quality gate.
+E: Không đáng kể.
+--- extract_publications
+M: Công bố theo năm.
+F: Gom khối bullet; đoán tác giả/tiêu đề/venue.
+K: Semi-structured parsing.
+E: Điều kiện hỗn hợp `and/or` khó đọc; dễ lệch trường.
+--- match_lecturers
+M: Gắn công bố với giảng viên.
+F: So tập token tác giả, hoặc chuỗi tên trong raw.
+K: Record linkage.
+E: Trùng tên gây gán sai.
+--- build
+M: Điều phối toàn bộ extractor.
+F: Đọc trang, trích, hợp nhất giảng viên theo khóa, khử trùng bộ môn (tên ngắn/dài), gọn chức vụ.
+K: Merge/dedup.
+E: URL cố định trong mã.
+--- build.find
+M: Tìm trang theo site và mảnh URL.
+F: Duyệt.
+K: Không đáng kể.
+E: Lấy trang đầu khớp.
+--- build.add_lecturer
+M: Upsert giảng viên.
+F: Chỉ điền trường trống.
+K: First-writer-wins.
+E: Không đáng kể.
+--- main
+M: Ghi JSON và in số lượng.
+F: `ensure_ascii=False`.
+K: Không đáng kể.
+E: Ghi đè file đã chỉnh tay.
+
+=== sourceCode/Database/knowledgebase/crawler/kb_load.py
+**Vai trò.** Bước 3: nạp JSON + index vào bảng `kb_*` (upsert theo khóa duy nhất, mặc định `PENDING`). **Chạy:** `--dry-run`, mặc định, `--approve`. Được `main.py` gọi tự động lần đầu với `approve=True`.
+
+**Kiến thức:** idempotent load, upsert thủ công, transaction và dry-run bằng rollback, review gate.
+
+--- folded
+M: Khóa không dấu.
+F: `fold` + gộp trắng.
+K: Natural key.
+E: Không đáng kể.
+--- _read
+M: Đọc JSON, thiếu thì rỗng.
+F: `read_text`.
+K: Không đáng kể.
+E: JSON hỏng ném lỗi.
+--- load
+M: Nạp theo thứ tự phụ thuộc: sources, faculties, departments, lecturers, programs, achievements.
+F: Select theo khóa rồi insert/update; flush lấy id; achievement khử trùng theo chủ+năm+tiêu đề.
+K: FK ordering.
+E: Hàm không commit; caller phải commit. Dòng bị xóa ở nguồn không bị xóa ở DB.
+--- main
+M: CLI.
+F: `--approve`, `--dry-run`, `--uniinfo`; dùng `database.engine`.
+K: Không đáng kể.
+E: `--approve` công bố dữ liệu chưa ai xem.
+
+=== sourceCode/Database/knowledgebase/crawler/load_into_backend_kb.py
+**Vai trò.** Đưa các trang Markdown vào vector index học vụ dùng chung (nguồn là `source_url` công khai). Phải chạy cùng `RAG_DATA_DIR` và `DATA_ENCRYPTION_KEY` với server.
+
+--- _parse_uniinfo_markdown
+M: Lấy `source_url` và làm sạch thân.
+F: Regex front matter; bỏ ký hiệu heading/đường kẻ.
+K: Text cleaning.
+E: Thiếu URL thì dùng trang chủ site (citation kém chính xác).
+--- _is_legacy_md_source
+M: Nguồn kiểu cũ cần xóa.
+F: Không phải http và đuôi `.md`.
+K: Data migration.
+E: Không đáng kể.
+--- load
+M: Index toàn bộ.
+F: Gom chunk theo URL; `rebuild` thì clear; thay batch; trả số trang, chunk, lỗi.
+K: Batch indexing.
+E: `rebuild` xóa cả tài liệu admin đã upload.
+--- main
+M: CLI.
+F: `--site`, `--dry-run`, `--rebuild`, `--data-dir`.
+K: Không đáng kể.
+E: Khác khóa mã hóa với server làm server không đọc được.
+
+=== sourceCode/Database/README.md
+Tài liệu tầng dữ liệu/triển khai (Docker, schema, kết nối). Đọc cùng hướng dẫn deploy của handbook.
+
+=== sourceCode/Database/knowledgebase/README.md
+Mô tả pipeline knowledge base, quy tắc, giới hạn (ví dụ danh sách môn nằm trong PDF).
+
+=== sourceCode/Database/knowledgebase/crawler/README.md
+Bảng 4 script crawler và lệnh mẫu. **Lưu ý đã kiểm:** lệnh `pip install -r sourceCode/Database/knowledgebase/requirements.txt` trỏ tới file không tồn tại; dùng `pip install beautifulsoup4` hoặc `requirements-fullStack.txt`.
+
+=== sourceCode/Database/user_data/README.md
+Hướng dẫn script tạo database người dùng và quy tắc không commit dữ liệu.
+
+=== sourceCode/AI-host/README.md
+Bản đồ tầng AI và server: module nào làm duty nào, biến môi trường, cách đo bằng `eval_nlu.py`. Mã thực tế nằm trong `sourceCode/BE`; việc host model là service `llama_engine` trong compose hoặc vLLM chạy riêng.

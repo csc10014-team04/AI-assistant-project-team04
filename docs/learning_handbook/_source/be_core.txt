@@ -1,0 +1,375 @@
+=== sourceCode/BE/models.py
+**Vai trò.** "Hợp đồng dùng chung" bị khóa (xem `AGENTS.md` mục 1): định nghĩa toàn bộ Enum, dataclass miền nghiệp vụ và ORM model. Mọi router/service import từ đây, không được định nghĩa lại.
+
+**Cấu trúc 4 phần:** (1) Enum chuẩn hóa; (2) dataclass thuần Python cho parser/engine/validator (không phụ thuộc DB nên test nhanh); (3) ORM SQLAlchemy 2.0 ánh xạ bảng MySQL; (4) bảng log vận hành.
+
+**Phụ thuộc:** chỉ `sqlalchemy` và thư viện chuẩn (`dataclasses`, `enum`, `datetime`). **Được dùng bởi:** `database.py`, `main.py`, mọi file trong `routers/`, `services/`, và test.
+
+**Kiến thức cần học:** `Enum`/`IntEnum`, kế thừa `str, Enum` để serialize JSON; `@dataclass`, `frozen=True`, `__post_init__`; kiểu `Mapped[...]` và `mapped_column` của SQLAlchemy 2.0; khóa chính/ngoại, `ON DELETE CASCADE` và `SET NULL`; ràng buộc `UNIQUE`, `CHECK`, index nhiều cột; khác biệt giữa domain object và ORM object; datetime "aware" và "naive".
+
+**Cách kiểm tra:** `.venv\Scripts\python.exe -m pytest tests/test_database_layer.py sourceCode/BE/tests/test_validator.py -q`. Mọi thay đổi schema phải đồng bộ `schema.sql`/`init.sql` và guard trong `database.ensure_schema_compatibility` (AGENTS.md mục 10.1).
+
+--- AuthProvider
+M: Liệt kê cách đăng nhập: `PASSWORD`, `GOOGLE`, `GITHUB`.
+F: Giá trị chữ thường được lưu vào cột `auth_identities.provider` nhờ `values_callable` ở `AuthIdentity.provider`.
+K: `str` Enum; Enum của MySQL; khái niệm identity provider, OAuth2.
+E: SQLAlchemy mặc định lưu *tên* thành viên (`PASSWORD`) chứ không phải giá trị (`password`); quên `values_callable` sẽ lệch với schema.
+--- EventKind
+M: Phân loại mọi mục lịch trong bảng hợp nhất `events`: `CLASS`, `EXAM`, `DEADLINE`, `EVENT`, `TASK`.
+F: Quyết định hành vi: `DEADLINE` có thời lượng 0 và không chặn khung giờ; `TASK` sinh ra khi xác nhận Proposal; `CLASS` gắn `course_id`.
+K: Mô hình "single table" với cột phân loại (discriminator).
+E: Tạo `DEADLINE` có `start != end` bị `EventDomain.__post_init__` từ chối.
+--- CsvRowKind
+M: Giá trị hợp lệ của cột `kind` trong CSV trung gian của parser (không có `TASK` vì task không đến từ file).
+F: Parser chuyển chuỗi trong file thành thành viên enum; ingestion ánh xạ sang `EventKind`.
+K: Tách schema đầu vào khỏi schema lưu trữ.
+E: Dùng lẫn `CsvRowKind` và `EventKind` (hai enum khác nhau dù trùng tên giá trị).
+--- Weekday
+M: Thứ trong tuần dạng `MON`..`SUN`.
+F: Parser nhận diện thứ tiếng Việt/Anh rồi trả về enum; ingestion dùng để bung lịch lặp hàng tuần.
+K: `date.weekday()` của Python trả 0 cho thứ Hai.
+E: Nhầm quy ước Việt Nam ("Thứ 2" là thứ Hai) với chỉ số 0-based.
+--- EventSource
+M: Nguồn gốc sự kiện: `IMPORTED`, `AI_CREATED`, `MANUAL`.
+F: Re-import thời khóa biểu chỉ soft delete `IMPORTED`, giữ nguyên hai loại còn lại.
+K: Lineage dữ liệu (DE): luôn ghi nguồn để nạp lại an toàn, idempotent.
+E: Gán sai source khiến dữ liệu người dùng tự tạo bị xóa khi nạp lại file.
+--- ProposalStatus
+M: Trạng thái của đề xuất AI: `PROPOSED`, `CONFIRMED`, `REJECTED`, `RESCHEDULED`, `ABANDONED`.
+F: `PROPOSED` là trạng thái duy nhất còn thao tác được; các trạng thái khác là kết thúc.
+K: Máy trạng thái hữu hạn (finite state machine).
+E: Xác nhận hai lần cùng một proposal; phải kiểm tra trạng thái trước khi chuyển.
+--- StudyProgram
+M: Chương trình học: `CLC` (chất lượng cao) hoặc `DAI_TRA` (đại trà), ảnh hưởng cách suy ra học kỳ.
+F: Lưu trong `user_preferences.study_program`, đọc bởi `services/study_program.py`.
+K: Giá trị mặc định phía ORM (`default`) khác phía DB (`server_default`).
+E: Cơ sở dữ liệu cũ thiếu cột này; xử lý bằng `ensure_schema_compatibility`.
+--- TaskStatus
+M: `PENDING` (chưa xếp lịch), `SCHEDULED` (đã xác nhận), `COMPLETED`.
+F: Xác nhận proposal chuyển task sang `SCHEDULED`.
+K: Vòng đời thực thể.
+E: Quên cập nhật status khi xóa các event của task.
+--- PriorityLevel
+M: Mức ưu tiên số 1 (cao) đến 3 (thấp, mặc định).
+F: `IntEnum` nên so sánh được như số; sắp hàng đợi theo số nhỏ trước.
+K: `IntEnum`; thuật toán sắp xếp theo khóa ghép.
+E: Nghĩ "số lớn là quan trọng hơn"; quy ước ở đây ngược lại.
+--- PrioritySource
+M: Ai quyết định mức ưu tiên: `USER`, `AI`, `DEFAULT`.
+F: Giúp không để suy đoán của AI đè lên lựa chọn của người dùng.
+K: Provenance của trường dữ liệu.
+E: Ghi `AI` cho giá trị người dùng nhập tay.
+--- AiErrorType
+M: 4 loại lỗi AI dẫn tới fallback: `TIMEOUT`, `INFRA_CRASH`, `SCHEMA_VALIDATION`, `SEMANTIC_FAILURE`.
+F: `services/ai_logging.py` ghi `AiErrorLog` theo enum này.
+K: Phân loại lỗi cho observability; graceful degradation.
+E: Gom mọi lỗi vào một loại làm mất khả năng chẩn đoán.
+--- QueueStatus
+M: Trạng thái một yêu cầu trong hàng đợi suy luận.
+F: Ghi vào `inference_queue_logs`.
+K: Hàng đợi công việc, đo thời gian chờ và xử lý.
+E: Không ghi `completed_at` khi lỗi/timeout làm số liệu sai.
+--- ensure_aware
+M: Chặn datetime không có múi giờ ngay tại biên của lớp miền.
+F: Kiểm tra `tzinfo` và `utcoffset()`; nếu thiếu thì ném `ValueError` kèm tên trường.
+K: Datetime aware/naive, `zoneinfo`/`timezone`.
+E: Truyền `datetime.now()` hoặc `datetime.utcnow()` (naive).
+--- TimeSlot
+M: Khoảng thời gian bất biến dùng cho tìm giờ trống và kiểm tra trùng.
+F: Gồm `start`, `end`; được kiểm tra trong `__post_init__`.
+K: Value object; `frozen=True` giúp dùng làm khóa set/dict.
+E: Cố gán lại thuộc tính gây `FrozenInstanceError`.
+--- TimeSlot.__post_init__
+M: Kiểm tra bất biến sau khi dataclass khởi tạo.
+F: Cả hai đầu phải aware; `end >= start` (cho phép bằng nhau).
+K: Hook `__post_init__` của dataclass.
+E: `end` qua nửa đêm nhưng quên cộng 1 ngày.
+--- TimeSlot.duration_minutes
+M: Số phút của khoảng.
+F: `(end - start).total_seconds() // 60`.
+K: `timedelta`.
+E: Dùng `.seconds` thay `total_seconds()` sẽ sai khi dài hơn 1 ngày.
+--- TimeSlot.overlaps
+M: Hai khoảng có giao nhau thật sự không.
+F: `self.start < other.end and other.start < self.end`; chạm đầu-cuối không tính là trùng.
+K: Interval overlap, khoảng nửa mở `[start, end)`. Cần hiểu để viết được câu SQL tương đương.
+E: Dùng `<=` làm hai lớp liền kề bị coi là trùng.
+--- TimeSlot.is_aligned_to_step
+M: Kiểm tra khoảng có nằm đúng lưới (mặc định 15 phút).
+F: Phút của cả hai đầu chia hết cho bước và giây bằng 0.
+K: Phép chia lấy dư.
+E: Bước không phải ước của 60 sẽ cho lưới lệch theo từng giờ.
+--- EventDomain
+M: Biểu diễn thuần Python của một mục lịch cho engine/validator.
+F: Tách logic xếp lịch khỏi SQLAlchemy để test không cần DB.
+K: Kiến trúc phân lớp (domain model và persistence model).
+E: Sửa `EventDomain` và tưởng DB đã đổi; nó chỉ là bản sao.
+--- EventDomain.__post_init__
+M: Bảo vệ bất biến của sự kiện.
+F: Kiểm tra aware, `end >= start`, và `DEADLINE` phải `start == end`.
+K: Fail fast.
+E: Dữ liệu cũ trong DB vi phạm sẽ ném lỗi khi `to_domain`.
+--- EventDomain.is_deadline
+M: Cho biết mục này là mốc nộp.
+F: `kind == DEADLINE` hoặc thời lượng bằng 0.
+K: `@property`.
+E: Quên rằng sự kiện bất kỳ có thời lượng 0 cũng bị coi là deadline.
+--- EventDomain.blocks_availability
+M: Sự kiện có chiếm giờ không.
+F: Không phải deadline và `end > start`.
+K: Quy tắc nghiệp vụ cốt lõi của bộ xếp lịch.
+E: Tính deadline là bận làm mất khung trống.
+--- EventDomain.to_slot
+M: Chuyển sang `TimeSlot` để so trùng.
+F: Tạo `TimeSlot(start_time, end_time)`.
+K: Adapter nhỏ.
+E: Không đáng kể; lỗi sẽ từ dữ liệu đầu vào.
+--- ParsedCsvRow
+M: Một dòng thời khóa biểu đã hợp lệ.
+F: Parser tạo; `routers/ingestion.py` dùng để preview và ghi DB.
+K: Dataclass làm hợp đồng giữa hai module (data contract).
+E: `weekday=None` hợp lệ cho sự kiện một lần; code bung lịch phải xử lý.
+--- InvalidCsvRow
+M: Dòng lỗi được cách ly để người dùng sửa.
+F: Lưu số dòng, nội dung gốc, mã lỗi, thông báo, `prefill` (giá trị đoán được để điền sẵn form).
+K: Dead-letter/quarantine trong pipeline dữ liệu.
+E: Nuốt lỗi im lặng: bị cấm bởi AGENTS.md mục 5.
+--- ParseBatchResult
+M: Đầu ra đầy đủ của một lần parse.
+F: `import_batch_id` + `valid_rows` + `invalid_rows`; `field(default_factory=list)` để mỗi instance có list riêng.
+K: Mutable default trong Python; batch id cho idempotency.
+E: Viết `valid_rows: list = []` (dùng chung list giữa các instance).
+--- Base
+M: Lớp gốc ORM; `Base.metadata` giữ định nghĩa mọi bảng.
+F: `main.lifespan` gọi `create_all(checkfirst=True)` trên metadata này.
+K: Declarative mapping.
+E: `create_all` chỉ tạo bảng thiếu, **không** thêm cột vào bảng đã có.
+--- User
+M: Bảng `users`: định danh và tên hiển thị.
+F: Quan hệ tới identities, preference, courses, tasks, proposals, events với `cascade="all, delete-orphan"`.
+K: One-to-many, one-to-one (`uselist=False`), cascade.
+E: Xóa user mà không hiểu cascade sẽ xóa toàn bộ dữ liệu con.
+--- AuthIdentity
+M: Bảng `auth_identities`: thông tin xác thực tách khỏi hồ sơ.
+F: `UNIQUE(provider, provider_user_id)`; mật khẩu chỉ lưu dạng băm; đăng nhập thường dùng username làm `provider_user_id`.
+K: Băm mật khẩu (xem `services/security.py`), account linking.
+E: Gộp tài khoản chỉ theo email trùng có thể bị chiếm tài khoản.
+--- RevokedToken
+M: Danh sách đen JWT đã logout/xoay vòng.
+F: Khóa chính `jti`; `expires_at` có index để dọn bản ghi hết hạn.
+K: JWT vốn stateless nên cần bảng thu hồi; claim `jti`, `exp`.
+E: Không dọn bản ghi hết hạn làm bảng phình.
+--- UserTokenState
+M: "Thế hệ token" của mỗi user để vô hiệu hóa hàng loạt.
+F: Token có `generation` nhỏ hơn giá trị lưu ở đây bị từ chối (đổi mật khẩu, xóa tài khoản). Cố ý không có khóa ngoại.
+K: Token versioning.
+E: Thêm FK cascade sẽ làm token của tài khoản đã xóa có thể hợp lệ trở lại.
+--- PendingClarification
+M: Lưu ngữ cảnh câu hỏi làm rõ đang chờ trả lời, tối đa 1 bản ghi/user.
+F: `user_id` là khóa chính; `context_json` là JSON.
+K: Hội thoại nhiều lượt (multi-turn) khi server stateless; kiểu `JSON` của MySQL.
+E: Ngữ cảnh cũ kẹt lại gây vòng lặp hỏi (xem `QA  docs/repro_clarification_deadlock.py`).
+--- UserPreference
+M: Ràng buộc xếp lịch của người dùng: giờ ngủ, nghỉ tối thiểu, khối tối đa, bước lưới, chương trình học.
+F: Tạo mặc định khi đăng ký (bắt buộc theo AGENTS.md mục 2).
+K: Kiểu `TIME`; khoảng qua nửa đêm (23:30 đến 06:30).
+E: Giờ ngủ là giờ địa phương VN, không phải UTC; đừng chuyển đổi nhầm.
+--- Course
+M: Bảng `courses`: môn học được import.
+F: Có `import_batch_id` để thay thế theo lô; soft delete bằng `deleted_at`.
+K: Soft delete; index `(owner_id, deleted_at)`.
+E: SELECT quên `deleted_at IS NULL`: dùng `active_courses_stmt`.
+--- Task
+M: Bảng `tasks`: việc linh hoạt chưa có giờ cố định.
+F: `CHECK` priority 1..3 và duration > 0.
+K: CHECK constraint (MySQL 8.0.16+ mới thực thi).
+E: Chèn `duration_minutes=0`.
+--- Task.__init__
+M: Đặt giá trị mặc định ngay khi tạo object.
+F: `kw.setdefault` cho priority, priority_source, status rồi gọi `super().__init__`.
+K: Column `default` chỉ áp dụng lúc INSERT, nên object chưa flush sẽ là `None` nếu không có hàm này.
+E: Xóa hàm này làm `sort_queue` so sánh `None` với `int`.
+--- Proposal
+M: Bảng `proposals`: đề xuất lịch chờ người dùng duyệt. Không có `deleted_at`.
+F: `parent_id` nối chuỗi reschedule; `extra_slots_json` lưu các khối còn lại khi chia nhỏ task.
+K: Self-referential relationship (`remote_side`); human-in-the-loop.
+E: Quên đọc `extra_slots_json` khiến task chia khối chỉ hiện khối đầu.
+--- Event
+M: Bảng lịch hợp nhất.
+F: `title` và `room` lưu ngay trên dòng để không cần JOIN; các FK `SET NULL`; index `idx_event_lookup` phục vụ truy vấn theo khoảng thời gian.
+K: Phi chuẩn hóa có chủ đích (denormalization), composite index, quy tắc leftmost prefix.
+E: Đổi tên Course mà không cập nhật `title` trên các Event.
+--- Event.to_domain
+M: Chuyển dòng ORM thành `EventDomain` aware.
+F: Giá trị naive từ MySQL được gắn UTC rồi copy mọi trường.
+K: Ranh giới chuyển đổi múi giờ.
+E: Gắn nhầm VN_TZ cho dữ liệu UTC làm lệch 7 giờ.
+--- Reminder
+M: Bảng `reminders`: tối đa 1 nhắc/sự kiện (`event_id` UNIQUE).
+F: `offset_minutes` mặc định 30; `scheduled_on_device_at`, `delivered_at` theo dõi thiết bị.
+K: Quan hệ 1-1 ép bằng UNIQUE; local notification.
+E: Chèn nhắc thứ hai gây `IntegrityError`; phải update.
+--- TelemetryMetricLog
+M: Bảng chỉ ghi thêm cho số đo hệ thống.
+F: `metric_name`, `metric_value`, `metadata_json`; index theo tên và thời gian.
+K: Time series đơn giản, BIGINT cho bảng log.
+E: Không có chính sách retention.
+--- AiErrorLog
+M: Nhật ký lỗi AI để phân tích fallback.
+F: Lưu prompt, output thô, loại lỗi, số lần thử lại.
+K: Observability cho LLM; PII trong log.
+E: Prompt có dữ liệu cá nhân: cần redact khi xuất ra ngoài (xem `main._sanitize_debug_ai_entry`).
+--- InferenceQueueLog
+M: Nhật ký vòng đời yêu cầu suy luận.
+F: Mốc enqueued/started/completed và status.
+K: Tính queue time = started − enqueued; latency percentile.
+E: Trộn múi giờ giữa các mốc.
+
+=== sourceCode/BE/database.py
+**Vai trò.** Hợp đồng khóa: tạo engine/session MySQL, tiện ích múi giờ và lưới 15 phút, helper truy vấn an toàn (cô lập theo `owner_id` + soft delete), migration cột idempotent.
+
+**Phụ thuộc:** `sqlalchemy`, driver `pymysql`, `models`. **Nối với:** `main.py` (lifespan, `/health/db`), mọi router qua `Depends(get_db)`, script crawler, test.
+
+**Cấu hình đọc theo thứ tự ưu tiên (sau đè trước):** `sourceCode/Database/assistant_deploy/.env` < `sourceCode/BE/.env` < biến môi trường. Không commit file `.env`.
+
+**Lưu ý khi import:** module tạo `engine` ngay lúc import (chưa mở kết nối thật); test thay thế engine/dependency trong `conftest.py`.
+
+**Kiến thức:** connection string, URL-encoding mật khẩu, connection pool, `wait_timeout` của MySQL, unit of work/session, transaction.
+
+--- _read_dotenv_file
+M: Đọc file `.env` đơn giản mà không cần thư viện.
+F: Không có file thì trả `{}`; bỏ dòng trống/comment/không có `=`; tách tại dấu `=` đầu tiên; bỏ nháy bao ngoài.
+K: Định dạng dotenv, `pathlib`.
+E: Không hỗ trợ `export KEY=`, giá trị nhiều dòng hay comment cuối dòng (comment sẽ dính vào giá trị).
+--- resolve_database_url
+M: Xác định URL kết nối MySQL.
+F: Gộp 3 nguồn cấu hình; nếu có `DATABASE_URL` thì ép driver đồng bộ `pymysql` và thêm `charset=utf8mb4`; nếu không thì dựng từ `DB_USER/DB_PASSWORD/DB_HOST/DB_PORT/DB_NAME` với cổng mặc định 3307.
+K: `utf8mb4` (tiếng Việt, emoji); `quote_plus`; ánh xạ cổng Docker 3307 -> 3306.
+E: Cổng 3306 so với 3307; mật khẩu có ký tự `@`/`#` đặt trực tiếp trong `DATABASE_URL` mà không encode.
+--- get_db
+M: Dependency của FastAPI cấp một session cho mỗi request.
+F: Mở `SessionLocal()`, `yield`, đóng trong `finally`.
+K: Generator dependency, vòng đời request.
+E: Quên `commit()` (autocommit tắt) nên dữ liệu không được lưu; giữ session qua thread khác.
+--- ensure_schema_compatibility
+M: "Migration" nhẹ, chạy lặp lại an toàn, cho volume MySQL cũ.
+F: Inspect bảng `user_preferences`; thiếu cột `study_program` thì `ALTER TABLE` (DDL khác nhau cho MySQL và SQLite); trả danh sách migration đã áp dụng.
+K: Idempotency, schema introspection, vì sao `init.sql` không chạy lại khi volume đã tồn tại.
+E: Thêm cột mới vào model mà quên guard ở đây gây lỗi `Unknown column` trên máy đã deploy.
+--- to_db_utc
+M: Chuẩn hóa datetime trước khi ghi MySQL.
+F: Từ chối naive; đổi sang UTC; bỏ giây/microgiây; bỏ `tzinfo`.
+K: UTC làm chuẩn lưu trữ; MySQL `DATETIME` không lưu múi giờ.
+E: Gọi hai lần: lần hai nhận naive và ném `ValueError`.
+--- from_db_to_vn
+M: Đổi giá trị đọc từ DB sang giờ Việt Nam để trả JSON.
+F: Naive được coi là UTC; `astimezone(VN_TZ)`.
+K: ISO 8601 với offset `+07:00`.
+E: Đưa naive giờ VN vào sẽ bị cộng thêm 7 giờ.
+--- round_up_to_15m
+M: Làm tròn lên mốc 15 phút.
+F: Cắt giây rồi cộng phần thiếu đến bội của 15. Lưu ý: 08:00:30 thành 08:00 (cắt giây trước), không lên 08:15.
+K: Số học modulo trên thời gian.
+E: Truyền naive; giả định giây khác 0 sẽ làm tròn lên.
+--- active_events_stmt
+M: Câu SELECT chuẩn cho sự kiện còn hiệu lực của một user, tùy chọn lọc theo cửa sổ.
+F: Lọc `owner_id`, `deleted_at IS NULL`; `end_time >= start_from` và `start_time <= end_until` (bao gồm cả chạm biên); sắp tăng dần.
+K: Chống IDOR; SQL range overlap; SQLAlchemy `select()`.
+E: Lọc cửa sổ ở đây là bao hàm biên, khác `TimeSlot.overlaps` (nghiêm ngặt); đừng dùng kết quả này để kết luận trùng lịch.
+--- active_courses_stmt
+M: SELECT môn học còn hiệu lực của owner.
+F: Trả `Select`; caller chạy bằng `db.scalars(stmt)`.
+K: Query builder trả về đối tượng, chưa thực thi.
+E: Dùng `db.get(Course, id)` bỏ qua cả hai điều kiện.
+--- active_tasks_stmt
+M: SELECT task còn hiệu lực của owner.
+F: Như trên cho `Task`.
+K: Như trên.
+E: Như trên.
+--- abandon_pending_proposals
+M: Đóng mọi đề xuất `PROPOSED` khi người dùng mở chủ đề mới.
+F: Bulk `UPDATE` theo owner; trả `rowcount`. Không tự commit.
+K: Bulk update trong SQLAlchemy 2.0; transaction do caller quản lý.
+E: Quên commit; hoặc tin object đã nạp trong session tự đồng bộ mà không refresh.
+
+=== sourceCode/BE/main.py
+**Vai trò.** Điểm vào FastAPI (`uvicorn main:app`): nạp `.env`, đăng ký router, CORS, middleware chẩn đoán, health check, endpoint debug, và khởi động (tạo bảng, migration, seed knowledge base ở thread nền, telemetry). PIC: lam.
+
+**Phụ thuộc:** `database`, `models`, `services.kb_models`, `services.llm_config`, `services.security`, `services.ai_logging`, `services.telemetry`, toàn bộ `routers`. Thứ tự import quan trọng: `load_be_dotenv()` chạy trước khi import router.
+
+**Chạy:** trong `sourceCode/BE`: `..\..\.venv\Scripts\python.exe -m uvicorn main:app --reload --port 8000`; tài liệu API tự sinh ở `/docs`. Docker: xem `Dockerfile` và compose (cổng 8080).
+
+**Biến môi trường dùng ở đây:** `CORS_ORIGINS`, `BE_HTTP_ERROR_LOG_PATH`, `ACADEMIC_KB_DATA_DIR`, `ACADEMIC_KB_CRAWLER_DIR`, `AUTO_SEED_ACADEMIC_KB`, `ENABLE_DEBUG_API`, `DEBUG_API_KEY`.
+
+**Kiến thức:** ASGI, uvicorn, lifespan, middleware, CORS, mã trạng thái HTTP, structured logging JSONL, thread daemon.
+
+--- _classify_error_source
+M: Gắn nhãn tầng gây lỗi cho một response HTTP.
+F: 404 với `detail == "Not Found"` là sai URL; 422 là lỗi validate; 401/403 là auth; >=500 là lỗi server; còn lại là quy tắc nghiệp vụ.
+K: Ý nghĩa mã HTTP; FastAPI trả 422 cho lỗi Pydantic.
+E: Endpoint tự trả 404 với đúng chuỗi "Not Found" sẽ bị phân loại nhầm là sai URL.
+--- _record_be_error
+M: Lưu lỗi vào bộ đệm vòng và file JSONL.
+F: Giữ khóa; `deque(maxlen=100)` tự bỏ phần tử cũ; tạo thư mục và append một dòng JSON; lỗi đĩa bị bỏ qua.
+K: Thread safety (`threading.Lock`), JSON Lines.
+E: Chạy nhiều worker thì mỗi process có bộ đệm riêng; file log không tự xoay vòng.
+--- _read_recent_ai_errors
+M: Đọc N lỗi AI mới nhất.
+F: Đọc toàn file, lấy N dòng cuối, parse từng dòng (hỏng thì giữ `raw_line`), đảo để mới nhất đứng đầu.
+K: JSONL, xử lý dữ liệu bẩn.
+E: Đọc cả file vào RAM, chậm khi log lớn.
+--- _extract_be_origin
+M: Tìm frame sâu nhất thuộc mã BE trong traceback.
+F: Duyệt ngược `extract_tb`; nếu không có frame BE thì lấy frame cuối.
+K: Traceback, module `traceback`.
+E: So khớp theo tiền tố đường dẫn: thư viện cài bên trong thư mục BE (venv) cũng sẽ khớp.
+--- _academic_seed_dirs
+M: Xác định thư mục dữ liệu UniInfo và thư mục script crawler.
+F: Biến môi trường được ưu tiên (Docker mount); nếu không thì suy từ gốc repo (`parents[2]`); không suy được thì `None`.
+K: `Path.parents`; khác biệt bố cục thư mục giữa host và container.
+E: Trong container `/app` không đủ cấp thư mục, phải đặt biến môi trường.
+--- _bootstrap_academic_kb_if_empty
+M: Tự nạp knowledge base học vụ lần chạy đầu.
+F: Bỏ qua khi chạy pytest hoặc `AUTO_SEED_ACADEMIC_KB=0`; kiểm tra thư mục; (1) tạo bảng `kb_*`, nếu `KbLecturer` rỗng thì chạy `kb_load.load(..., approve=True)`; (2) nếu thiếu file index vector hoặc index còn nguồn kiểu đường dẫn `.md` cũ thì dựng lại bằng `load_into_backend_kb.load(rebuild=True)`. Mỗi bước bắt lỗi riêng và chỉ in cảnh báo.
+K: Bootstrap idempotent, import module động bằng `importlib.util`, vector index.
+E: Lỗi seed không làm server chết nên dễ không để ý: đọc log `[ACADEMIC KB BOOTSTRAP]`. Trong lúc seed, tìm kiếm có thể trả rỗng.
+--- _bootstrap_academic_kb_if_empty._load_script
+M: Import một script crawler theo đường dẫn file.
+F: `spec_from_file_location` + `exec_module`; trả `None` nếu không tạo được spec.
+K: Cơ chế import của Python.
+E: Script dùng import tương đối cần `sys.path` phù hợp.
+--- lifespan
+M: Quản lý khởi động và tắt ứng dụng.
+F: Kiểm tra cấu hình bảo mật (có thể dừng khởi động); `create_all`; `ensure_schema_compatibility`; seed KB ở thread daemon (trừ khi pytest); `collector.start()`; khi tắt gọi `collector.stop()`.
+K: `asynccontextmanager`, lifespan của ASGI.
+E: `create_all` bị bọc `except: pass`: DB chết vẫn khởi động, `/health` vẫn 200; phải kiểm tra `/health/db`.
+--- diagnostic_error_middleware
+M: Thêm `X-Request-ID`, thời gian xử lý, phân loại và ghi mọi lỗi 4xx/5xx.
+F: Gọi `call_next`; exception thì log traceback và trả 500 JSON không lộ chi tiết; response >=400 (trừ endpoint debug) thì đọc hết `body_iterator`, parse, ghi log, rồi dựng lại `Response` với header mới.
+K: Middleware HTTP, streaming response, correlation id.
+E: Đã đọc `body_iterator` thì phải dựng response mới, nếu không client nhận body rỗng. `detail` lỗi 422 có thể chứa dữ liệu người dùng và được ghi xuống file.
+--- health_check
+M: Liveness: process còn phục vụ.
+F: Trả `{"status": "ok"}`, không đụng DB.
+K: Liveness và readiness.
+E: Dùng làm bằng chứng DB ổn là sai.
+--- health_db
+M: Readiness có chạm MySQL.
+F: `SELECT 1`; lỗi thì 503 kèm tên lớp exception.
+K: Healthcheck cho Docker/giám sát.
+E: Trả thêm chuỗi lỗi đầy đủ có thể lộ host/user DB; mã hiện chỉ trả tên lớp.
+--- _sanitize_debug_http_entry
+M: Bỏ traceback trước khi trả qua API.
+F: Copy dict và `pop("traceback")`.
+K: Giảm lộ thông tin nội bộ.
+E: Trường `detail`/`query` vẫn được trả; không đưa bí mật vào query string.
+--- _sanitize_debug_ai_entry
+M: Che dữ liệu nhạy cảm trong log AI.
+F: `user_id` thành "redacted"; `prompt`, `raw_output`, `retrieved_context`, `raw_line` thành "[redacted]".
+K: Data minimization, PII.
+E: Thêm trường log mới chứa nội dung người dùng mà quên bổ sung vào danh sách che.
+--- get_diagnostic_logs
+M: `GET /api/v1/debug/logs` tự chẩn đoán.
+F: Chỉ bật khi `ENABLE_DEBUG_API=1` (nếu không trả 404 như không tồn tại); so khóa `X-Debug-Key` bằng `secrets.compare_digest`; trả lỗi HTTP, lỗi AI, lời gọi AI gần đây và cấu hình AI runtime.
+K: Feature flag, timing-safe comparison.
+E: Bật trên môi trường công khai với khóa yếu; quên header nhận 403.

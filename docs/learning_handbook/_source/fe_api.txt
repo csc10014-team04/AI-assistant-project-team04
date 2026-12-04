@@ -1,0 +1,403 @@
+=== sourceCode/FE/api_client.py
+**Vai trò.** Cầu nối duy nhất giữa UI và backend: phiên đăng nhập, header, refresh token tự động, mọi endpoint, nhật ký chẩn đoán có che bí mật. Singleton `api` tạo ở cuối file.
+
+**Phụ thuộc:** `kivy.UrlRequest`, `JsonStore`, `requests` (upload multipart), `secure_store`, `fallback.AI_TIMEOUT_SECONDS`.
+
+**Cấu hình:** `ASSISTANT_API_URL` (ưu tiên) > địa chỉ lưu trong app > `http://127.0.0.1:8080`; `FE_SESSION_FILE`; `FE_DEBUG_HTTP=1` bật log `fe_http_debug.log`.
+
+**Lưu ý cổng:** mặc định 8080 là backend chạy bằng Docker; chạy uvicorn thủ công ở cổng khác thì đặt `ASSISTANT_API_URL`.
+
+**Kiến thức:** HTTP bất đồng bộ, callback, threading và `Clock.schedule_once` để về UI thread, multipart, URL encoding, bearer token, refresh-and-replay.
+
+**Test:** `tests/test_security_and_ops.py`, `tests/test_frontend.py`, `tests/test_project_health.py::test_PH04...` (kiểm chữ ký lời gọi `api.*`). Chú ý: không đọc/không commit `auth_session.json`.
+
+--- redact
+M: Bản sao dữ liệu an toàn để log.
+F: Đệ quy dict/list; khóa nhạy cảm thành `***`; chuỗi JSON được parse; chuỗi dài không phải JSON bị thay bằng độ dài.
+K: Log redaction theo deny-list.
+E: Khóa mới chứa bí mật mà chưa thêm vào `_SENSITIVE_KEYS`.
+--- format_api_error
+M: Thông báo lỗi đọc được từ mọi dạng `detail`.
+F: Xử lý chuỗi, list 422, dict (message + conflicts).
+K: Hợp đồng lỗi FastAPI.
+E: Hiện nguyên object cho người dùng.
+--- APIClient
+M: Client API.
+F: Giữ phiên và gửi request.
+K: Singleton ở mức module.
+E: Tạo instance thứ hai không đồng bộ phiên.
+--- APIClient.__init__
+M: Khởi tạo store, base URL, phiên.
+F: Chọn URL theo thứ tự env > đã lưu > mặc định; nạp session.
+K: Cấu hình desktop và mobile.
+E: Điện thoại để 127.0.0.1 trỏ về chính nó.
+--- APIClient.token
+M: Alias của `access_token`.
+F: Property chỉ đọc.
+K: Backward compatibility.
+E: Gán `api.token = ...` lỗi.
+--- APIClient.set_base_url
+M: Lưu địa chỉ server.
+F: Strip, bỏ `/` cuối, ghi store.
+K: Persisted setting.
+E: Thiếu `http://` làm request lỗi.
+--- APIClient._derive_token_key
+M: Khóa kiểu cũ gắn thiết bị (chỉ để đọc dữ liệu cũ).
+F: SHA-256 của salt + `uuid.getnode()`.
+K: Vì sao định danh phần cứng không phải bí mật.
+E: `getnode` có thể đổi giữa lần chạy trên một số máy.
+--- APIClient._xor_keystream
+M: Giải mã định dạng `enc:v1:`.
+F: XOR theo khối 32 byte.
+K: Stream cipher không xác thực.
+E: Không phát hiện sửa đổi.
+--- APIClient._encrypt_token
+M: Mã hóa token trước khi lưu.
+F: `secure_store.seal`.
+K: Encryption at rest.
+E: Không đáng kể.
+--- APIClient._decrypt_token
+M: Đọc token đã lưu; trả `(token, cần_nâng_cấp)`.
+F: Định dạng mới, plaintext cũ, hoặc `enc:v1:`.
+K: Migration định dạng.
+E: Mất `.device_key` thì phải đăng nhập lại.
+--- APIClient._load_session
+M: Khôi phục phiên.
+F: Đọc store, giải mã, nâng cấp nếu cần.
+K: Startup restore.
+E: Token hết hạn chỉ phát hiện ở request đầu.
+--- APIClient.save_session
+M: Lưu phiên sau đăng nhập/refresh.
+F: Cập nhật thuộc tính; giữ refresh cũ nếu không truyền.
+K: Token rotation.
+E: Truyền thiếu `username` ghi đè `None`.
+--- APIClient.clear_session
+M: Xóa phiên cục bộ.
+F: Reset và xóa khóa `auth`.
+K: Logout phía client.
+E: Không thu hồi trên server.
+--- APIClient.get_headers
+M: Header chuẩn.
+F: JSON + bearer.
+K: HTTP headers.
+E: Dùng `Content-Type: application/json` cho multipart.
+--- APIClient._header_ci
+M: Đọc header không phân biệt hoa thường.
+F: Duyệt dict.
+K: HTTP header case-insensitive.
+E: Không đáng kể.
+--- APIClient._infer_http_error_source
+M: Nhãn nguồn lỗi.
+F: Ưu tiên `X-Error-Source`, nếu không suy từ status.
+K: Đối xứng với `main._classify_error_source`.
+E: Không đáng kể.
+--- APIClient._safe_payload_preview
+M: Chuỗi payload đã che.
+F: `json.dumps(redact(...))`.
+K: Safe logging.
+E: Không đáng kể.
+--- APIClient._emit_diagnostic_block
+M: In và ghi log, xoay vòng 1 MB.
+F: `os.replace` sang `.old.log`.
+K: Log rotation thủ công.
+E: Android: thư mục app có thể chỉ đọc ở một số cách đóng gói.
+--- APIClient._print_http_failure
+M: Khối chẩn đoán 4xx/5xx.
+F: Chỉ khi `debug_http`; bỏ query string; che body; lấy `X-Request-ID`.
+K: Correlation id để đối chiếu log server.
+E: Không bật cờ nên không có log.
+--- APIClient._print_network_error
+M: Khối chẩn đoán lỗi mạng.
+F: Tương tự cho lỗi không tới server.
+K: Phân biệt lỗi mạng và lỗi HTTP.
+E: Không đáng kể.
+--- APIClient._refresh_and_replay
+M: Gặp 401 thì refresh một lần rồi gửi lại.
+F: Gom waiter; chỉ một refresh chạy; thành công replay tất cả với `_retried_auth`, thất bại gọi `on_failure`.
+K: Single-flight refresh.
+E: Vòng lặp vô hạn nếu quên cờ.
+--- APIClient._refresh_and_replay._drain
+M: Giải phóng hàng chờ.
+F: Copy, clear, replay hoặc fail.
+K: Closure.
+E: Waiter không có `on_failure` bị bỏ im.
+--- APIClient._refresh_and_replay._after_refresh
+M: Xử lý refresh thành công.
+F: Lưu token mới; thiếu token thì xóa phiên.
+K: Không đáng kể.
+E: Không đáng kể.
+--- APIClient._refresh_and_replay._refresh_failed
+M: Xử lý refresh lỗi.
+F: Chỉ xóa phiên khi 401/403 (lỗi mạng giữ phiên).
+K: Phân biệt lỗi tạm thời.
+E: Không đáng kể.
+--- APIClient._request
+M: Hàm HTTP lõi.
+F: Dựng URL, body, header; bọc callback; trả `UrlRequest`.
+K: Async I/O của Kivy: callback chạy trên main loop.
+E: Quên `on_error` làm UI treo trạng thái tải.
+--- APIClient._request.default_cb
+M: Callback rỗng.
+F: Không làm gì.
+K: Null object.
+E: Không đáng kể.
+--- APIClient._request.wrapped_failure
+M: Xử lý HTTP lỗi.
+F: Thử refresh nếu 401 hợp lệ; log; gọi callback.
+K: Interceptor.
+E: Không đáng kể.
+--- APIClient._request.wrapped_error
+M: Xử lý lỗi mạng/timeout.
+F: Log rồi gọi `on_error`.
+K: Interceptor.
+E: Không đáng kể.
+--- APIClient.logout
+M: Thu hồi token ở server rồi xóa phiên.
+F: Gửi request (nếu có token) với timeout 5 s, xóa cục bộ ngay.
+K: Fire-and-forget; header đã chụp trước khi xóa.
+E: Server không tới được thì token còn sống đến hết hạn.
+--- APIClient.check_health
+M: Kiểm `/health` (có thể với URL chưa lưu).
+F: Nhánh URL tùy chọn hoặc `_request`.
+K: Test connection.
+E: `/health` không chứng minh DB sống.
+--- APIClient.get_debug_logs
+M: Lấy log chẩn đoán BE.
+F: Thêm `X-Debug-Key`.
+K: Self-service debug.
+E: BE tắt trả 404.
+--- APIClient.change_password
+M: Đổi mật khẩu.
+F: POST.
+K: Không đáng kể.
+E: Phải lưu token mới ở `on_success`.
+--- APIClient.update_username
+M: Đổi username.
+F: PATCH.
+K: Không đáng kể.
+E: Không đáng kể.
+--- APIClient.delete_account
+M: Xóa tài khoản.
+F: DELETE kèm body.
+K: Hành động phá hủy cần xác nhận UI.
+E: Không đáng kể.
+--- APIClient.register
+M: Đăng ký.
+F: POST kèm `study_program`.
+K: Không đáng kể.
+E: 422 do chính sách mật khẩu.
+--- APIClient.login
+M: Đăng nhập.
+F: POST.
+K: Không đáng kể.
+E: 429 cần hiện thời gian chờ.
+--- APIClient.oauth_start
+M: Xin URL đồng ý.
+F: Encode `redirect_uri` toàn bộ.
+K: `quote(safe='')`.
+E: Không đáng kể.
+--- APIClient.oauth_exchange
+M: Đổi code.
+F: POST.
+K: Không đáng kể.
+E: Gọi hai lần với cùng code.
+--- APIClient.upload_timetable_file
+M: Upload file bất đồng bộ.
+F: Chạy `_worker` trong thread daemon.
+K: `requests` multipart vì `UrlRequest` bất tiện cho multipart.
+E: Cập nhật UI ngoài main thread.
+--- APIClient.upload_timetable_file._worker
+M: Đọc file, đoán MIME, POST, chuyển kết quả về UI.
+F: Timeout (10, 30); phân loại timeout/connection/khác; `Clock.schedule_once`.
+K: Closure và biến exception bị xóa sau `except`.
+E: File lớn đọc hết vào RAM.
+--- APIClient.parse_preview
+M: Xem trước từ file hoặc text.
+F: Có `file_path` thì upload; ngược lại thread gửi `raw_content`.
+K: Overload bằng tham số.
+E: Không đáng kể.
+--- APIClient.parse_preview._worker
+M: Gửi text.
+F: POST form, timeout 30.
+K: `application/x-www-form-urlencoded`.
+E: Không đáng kể.
+--- APIClient.resolve_preview
+M: Bước 2 import.
+F: POST.
+K: Không đáng kể.
+E: Không đáng kể.
+--- APIClient.check_conflicts
+M: Bước 3.
+F: POST.
+K: Không đáng kể.
+E: Không đáng kể.
+--- APIClient.commit_import
+M: Bước 4.
+F: Chỉ gửi `allow_conflicts` khi bật.
+K: Mặc định an toàn.
+E: Không xử lý 409.
+--- APIClient.commit_events
+M: Wrapper tương thích cũ.
+F: Gọi `commit_import`.
+K: Deprecation.
+E: `import_batch_id` rỗng bị server từ chối.
+--- APIClient.list_events
+M: Mọi sự kiện trong khoảng.
+F: GET search với `q` rỗng, `top_k=200`.
+K: Encode `+07:00`.
+E: Vượt 200 bị cắt.
+--- APIClient.search_events
+M: Tìm theo từ khóa và ngày.
+F: `urlencode`.
+K: Không đáng kể.
+E: Không đáng kể.
+--- APIClient.search_events_query
+M: Tìm hybrid với bộ lọc.
+F: Thêm tham số tùy chọn.
+K: Không đáng kể.
+E: Không đáng kể.
+--- APIClient.ask_academic_kb
+M: Hỏi đáp học vụ.
+F: POST với timeout >= 20 s.
+K: Timeout theo tính năng.
+E: Timeout client ngắn hơn server.
+--- APIClient.understand
+M: Gửi prompt xếp lịch.
+F: POST với `AI_TIMEOUT_SECONDS`.
+K: Client timeout kích hoạt fallback.
+E: Server vẫn có thể đã tạo proposal sau khi client bỏ cuộc.
+--- APIClient.reset_assistant_context
+M: Reset ngữ cảnh chat.
+F: POST rỗng.
+K: Không đáng kể.
+E: Không đáng kể.
+--- APIClient.get_preferences
+M: Đọc tùy chọn.
+F: GET.
+K: Không đáng kể.
+E: Không đáng kể.
+--- APIClient.save_preferences
+M: Lưu tùy chọn.
+F: POST payload.
+K: Không đáng kể.
+E: 422 khi câu tự nhiên không hiểu.
+--- APIClient.get_free_slots
+M: Tìm giờ trống.
+F: POST.
+K: Không đáng kể.
+E: Gửi giờ thiếu offset.
+--- APIClient.create_event
+M: Tạo sự kiện thủ công.
+F: Chỉ gửi trường tùy chọn khi có.
+K: Không đáng kể.
+E: 409 trùng lịch.
+--- APIClient.patch_event
+M: Sửa sự kiện.
+F: PATCH.
+K: Không đáng kể.
+E: Không đáng kể.
+--- APIClient.delete_event
+M: Xóa mềm.
+F: DELETE; 204 và header nhắc.
+K: Không đáng kể.
+E: Không đọc header `X-Reminder-*` để hủy báo.
+--- APIClient.upsert_reminder
+M: Đặt nhắc.
+F: PUT.
+K: Idempotent.
+E: Không đáng kể.
+--- APIClient.get_reminders
+M: Danh sách nhắc.
+F: GET audit.
+K: Không đáng kể.
+E: Không đáng kể.
+--- APIClient.audit_reminder
+M: Ghi audit nhắc.
+F: POST vào router events.
+K: Không đáng kể.
+E: Làm event thành quan trọng.
+--- APIClient._device_time
+M: Giờ thiết bị có offset.
+F: `datetime.now().astimezone()`.
+K: Aware datetime.
+E: Đồng hồ máy sai.
+--- APIClient.report_reminder_scheduled
+M: Báo đã đặt.
+F: POST.
+K: Ack.
+E: Lỗi bị bỏ qua.
+--- APIClient.report_reminder_delivered
+M: Báo đã hiện.
+F: POST; `on_done` khi thành công hoặc 404.
+K: Retry-until-ack.
+E: Lỗi khác 404 giữ lại để gửi sau.
+--- APIClient.report_reminder_delivered.on_success
+M: Callback thành công.
+F: Gọi `on_done`.
+K: Không đáng kể.
+E: Không đáng kể.
+--- APIClient.report_reminder_delivered.on_failure
+M: Callback lỗi.
+F: 404 thì coi như xong.
+K: Permanent vs transient error.
+E: Không đáng kể.
+--- APIClient.list_pending_proposals
+M: Proposal đang chờ.
+F: GET.
+K: Không đáng kể.
+E: Không đáng kể.
+--- APIClient.get_proposal
+M: Một proposal.
+F: GET.
+K: Không đáng kể.
+E: 404.
+--- APIClient.confirm_proposal
+M: Accept.
+F: POST.
+K: Không đáng kể.
+E: 409 khi đã xử lý hoặc trùng.
+--- APIClient.reject_proposal
+M: Reject.
+F: POST.
+K: Không đáng kể.
+E: Không đáng kể.
+--- APIClient.update_proposal
+M: Sửa proposal.
+F: PATCH.
+K: Không đáng kể.
+E: Không đáng kể.
+--- APIClient.request_proposal_slot
+M: Xin giờ khác.
+F: POST.
+K: Không đáng kể.
+E: Không đáng kể.
+--- APIClient.create_manual_event
+M: Đặt thủ công.
+F: POST manual.
+K: Không đáng kể.
+E: Lệch lưới 15 phút.
+--- APIClient.list_tasks
+M: Danh sách task.
+F: GET.
+K: Không đáng kể.
+E: Không đáng kể.
+--- APIClient.create_task
+M: Tạo task.
+F: POST.
+K: Không đáng kể.
+E: Không đáng kể.
+--- APIClient.update_task_priority
+M: Đổi ưu tiên.
+F: PATCH.
+K: Không đáng kể.
+E: Không đáng kể.
+--- APIClient.delete_task
+M: Xóa task.
+F: DELETE.
+K: Không đáng kể.
+E: Không đáng kể.
+--- APIClient.schedule_tasks
+M: Xếp lịch hàng loạt.
+F: POST.
+K: Không đáng kể.
+E: Phải hiện danh sách `unscheduled`.

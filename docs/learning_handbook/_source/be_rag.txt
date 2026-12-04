@@ -1,0 +1,278 @@
+=== sourceCode/BE/services/rag.py
+**Vai trò.** RAG cục bộ: tách chunk, embedding bằng feature hashing (không tải model), vector index mỗi user trong một file JSON mã hóa Fernet. PIC: khoi.
+
+**Phụ thuộc:** `services.privacy` (mã hóa), `services.ai_logging`, `services.parser` (import trễ). **Được dùng bởi:** `services/nlu.py`, `services/search_engine.py`, `routers/assistant.py`, `ingestion.py`, `auth.py`, `main.py`, script crawler `load_into_backend_kb.py`.
+
+**Biến môi trường:** `RAG_DATA_DIR` (mặc định `sourceCode/BE/data/rag`; cần volume bền khi chạy Docker), `DATA_ENCRYPTION_KEY`.
+
+**Kiến thức (AI + DE):** chunking và overlap, bag-of-ngrams, feature hashing (CRC32, dấu ±), L2 normalize, cosine = dot product, ngưỡng điểm, top-k, brute force O(n·d), khóa file đa nền tảng (`msvcrt`/`fcntl`), ghi nguyên tử. Giới hạn: embedding hashing không hiểu đồng nghĩa; thay bằng sentence-transformer thì phải dựng lại index.
+
+**Test:** `tests/test_rag_quality.py`, `tests/test_be_rag_timetable.py`, `tests/test_crypto.py`, `sourceCode/BE/tests/test_p2_ai.py`.
+
+--- IndexDecryptionError
+M: Từ chối ghi đè index không đọc được.
+F: Ném khi `_save` sau một lần giải mã lỗi.
+K: Fail safe cho dữ liệu mã hóa.
+E: Đổi `DATA_ENCRYPTION_KEY`: khôi phục khóa cũ hoặc `clear()` rồi index lại.
+--- fold
+M: Bỏ dấu và hạ chữ.
+F: NFD, bỏ ký tự loại `Mn`.
+K: Unicode combining marks.
+E: Mất phân biệt "ban"/"bàn"/"bán".
+--- _canonicalize_for_embed
+M: Chuẩn hóa thứ trong tuần và mở rộng viết tắt trước khi embed.
+F: Thay mẫu thứ bằng token riêng; nối thêm dạng đầy đủ của viết tắt môn.
+K: Query/document expansion.
+E: "mon" trong "mon hoc" (môn học) khớp mẫu Monday.
+--- embed
+M: Vector 512 chiều xác định.
+F: Đặc trưng từ, cặp từ, trigram ký tự; CRC32 chọn ô và dấu; chuẩn hóa L2.
+K: Hashing trick, va chạm hash.
+E: Đổi `EMBED_DIM` hay cách canonicalize làm vector cũ không tương thích.
+--- _split_long_line
+M: Cắt dòng quá dài mà không mất chữ.
+F: Gộp theo câu; câu dài cắt tại khoảng trắng; không có thì cắt cứng.
+K: Sentence segmentation đơn giản.
+E: Viết tắt có dấu chấm bị tách câu.
+--- chunk_text
+M: Tạo chunk <= 400 ký tự có overlap theo đơn vị nguyên vẹn.
+F: Tách dòng/câu thành unit; gom đến đầy; mang theo các unit cuối vừa 80 ký tự.
+K: Chunking strategy ảnh hưởng chất lượng retrieval.
+E: Bảng bị tách mất tiêu đề cột.
+--- Hit
+M: Một kết quả truy hồi.
+F: `text`, `score`, `source`.
+K: Retrieval result có nguồn.
+E: Không đáng kể.
+--- _file_lock
+M: Khóa liên tiến trình bằng lockfile.
+F: Windows dùng `msvcrt.locking` 1 byte; Unix dùng `flock`; nền khác không khóa.
+K: Context manager, advisory lock.
+E: `LK_LOCK` trên Windows chỉ thử khoảng 10 giây rồi ném lỗi.
+--- VectorIndex
+M: Kho vector theo `owner_id`.
+F: File `owner_<id>.idx` mã hóa; khóa thread cấp lớp cộng file lock.
+K: Cô lập tenant ở mức file.
+E: Mỗi lần khởi tạo giải mã và parse cả file: chi phí tăng theo kích thước.
+--- VectorIndex.__init__
+M: Mở index.
+F: Dựng đường dẫn, nạp nội dung.
+K: `int()` chống path injection.
+E: Hai instance giữ bản sao cũ; thao tác ghi sẽ nạp lại dưới khóa.
+--- VectorIndex._load
+M: Đọc và giải mã.
+F: Không có file: rỗng; giải mã/JSON/cấu trúc sai: đặt cờ lỗi và trả rỗng.
+K: Phân biệt "rỗng" và "hỏng".
+E: Tìm kiếm trên index hỏng trả rỗng, chỉ thấy lỗi trong log.
+--- VectorIndex._save
+M: Ghi mã hóa nguyên tử.
+F: Cờ lỗi thì ném; file tạm, `fsync`, `os.replace`.
+K: Durability.
+E: Windows từ chối replace nếu file đang bị giữ.
+--- VectorIndex.__len__
+M: Số chunk.
+F: `len(items)`.
+K: Dunder method.
+E: `if index:` trả False khi rỗng.
+--- VectorIndex.replace_source
+M: Thay toàn bộ chunk của một nguồn.
+F: Gọi bản batch.
+K: Idempotent upsert theo source.
+E: Hai file cùng tên đè nhau.
+--- VectorIndex.replace_sources_batch
+M: Thay nhiều nguồn một lần.
+F: Dưới khóa: nạp lại, bỏ nguồn đích, embed và thêm, lưu; trả số chunk.
+K: Read-modify-write có khóa.
+E: Embed bên trong khóa làm người ghi khác chờ lâu.
+--- VectorIndex.drop_sources_starting_with
+M: Xóa nguồn theo tiền tố.
+F: Gọi `drop_sources_matching`.
+K: Namespacing bằng tiền tố.
+E: Tiền tố rỗng xóa tất cả.
+--- VectorIndex.has_sources_matching
+M: Có nguồn thỏa điều kiện không.
+F: `any`.
+K: Predicate.
+E: Dựa trên bản nạp lúc khởi tạo.
+--- VectorIndex.drop_sources_matching
+M: Xóa theo predicate nguyên tử.
+F: Khóa, nạp, lọc, lưu nếu có thay đổi.
+K: Như trên.
+E: Index lỗi giải mã: items rỗng nên không xóa gì.
+--- VectorIndex.clear
+M: Xóa index.
+F: Reset cờ, `unlink`.
+K: Hard delete file.
+E: Không đảo ngược.
+--- VectorIndex.search
+M: Top-k theo tích vô hướng.
+F: Embed query, chấm mọi item, sắp giảm.
+K: Cosine similarity trên vector đơn vị.
+E: Không lọc ngưỡng ở đây.
+--- ingest_file
+M: File -> text -> chunk -> index.
+F: Lỗi trích xuất hoặc rỗng: log và `ValueError`.
+K: Pipeline ingest, lazy import.
+E: PDF scan không có lớp text cần OCR.
+--- describe_timetable_row
+M: Một dòng mô tả lịch bằng tiếng Việt để tìm kiếm.
+F: Ghép mã, tên, loại, thứ, giờ, phòng, khoảng ngày.
+K: Verbalization dữ liệu có cấu trúc.
+E: Đổi mẫu câu cần re-index.
+--- index_timetable_rows
+M: Index một lô import.
+F: `replace_previous` thì xóa mọi nguồn `timetable-`; nguồn mới `timetable-<batch>`.
+K: Đồng bộ với quy tắc re-import DB.
+E: Sửa/xóa event thủ công sau đó không cập nhật index.
+--- retrieve
+M: Truy hồi top-k đạt ngưỡng 0.22.
+F: Index rỗng trả rỗng; không đạt thì log `RAG_LOW_SCORE` (nếu bật).
+K: Precision/recall theo ngưỡng.
+E: Chỉnh ngưỡng mà không chạy `tests/test_rag_quality.py`.
+
+=== sourceCode/BE/services/kb_models.py
+**Vai trò.** ORM cho schema knowledge base học vụ `kb_*`, dùng `KbBase` riêng để không trộn với schema xếp lịch. SQL chuẩn nằm ở `sourceCode/Database/knowledgebase/search_engine_schema.sql`. PIC: khoi.
+
+**Được dùng bởi:** `services/search_engine.py`, `main.py` (seed), `kb_load.py`. **Test:** `tests/test_search_schema.py` (so cột), `tests/test_kb_structured.py`.
+
+**Kiến thức (DE):** mô hình quan hệ, bảng nối many-to-many, lineage (`source_id`, `url_hash`, `content_sha256`), cột `*_folded` để tìm không dấu, quy trình duyệt `review_status`.
+
+--- KbBase
+M: Declarative base riêng.
+F: `KbBase.metadata.create_all` chỉ tạo bảng kb.
+K: Nhiều metadata.
+E: `models.Base.create_all` không tạo bảng kb.
+--- _review
+M: Tạo cột trạng thái duyệt.
+F: Enum PENDING/APPROVED/REJECTED, mặc định PENDING.
+K: Factory cho column (mỗi bảng cần object riêng).
+E: Truy vấn quên lọc APPROVED sẽ lộ dữ liệu chưa duyệt.
+--- KbSource
+M: Nguồn gốc mỗi trang crawl.
+F: URL, hash duy nhất, hash nội dung, file markdown, thời điểm lấy.
+K: Data lineage, phát hiện thay đổi.
+E: URL dài 1000 không index unique trực tiếp nên dùng `url_hash`.
+--- KbFaculty
+M: Khoa.
+F: Một bản ghi mỗi `site_id`.
+K: Natural key.
+E: Không đáng kể.
+--- KbDepartment
+M: Bộ môn.
+F: Unique `(faculty_id, name_folded)`.
+K: Khử trùng theo tên không dấu.
+E: Hai tên khác nhau chỉ ở dấu bị coi là một.
+--- KbLecturer
+M: Giảng viên.
+F: Chức danh, vị trí, tiểu sử, `is_active`.
+K: Dữ liệu công khai vẫn là dữ liệu cá nhân.
+E: Trùng tên trong cùng khoa va unique.
+--- KbProgram
+M: Chương trình đào tạo.
+F: `level`, mô tả.
+K: Như trên.
+E: Không đáng kể.
+--- KbCourse
+M: Môn học.
+F: `credits` kiểu `Numeric(3,1)`; unique gồm `course_code` nullable.
+K: DECIMAL; NULL trong unique của MySQL không coi là trùng.
+E: Chèn trùng khi `course_code` NULL.
+--- KbCourseLecturer
+M: Bảng nối môn-giảng viên theo học kỳ.
+F: Khóa chính ghép; `semester` mặc định rỗng.
+K: Composite primary key.
+E: Dùng NULL cho semester không được vì thuộc PK.
+--- KbAchievement
+M: Thành tích.
+F: Gắn giảng viên hoặc khoa; loại; năm.
+K: Quan hệ tùy chọn.
+E: Cả hai khóa ngoại đều NULL.
+
+=== sourceCode/BE/services/academic_profile.py
+**Vai trò.** Đọc hồ sơ học vụ và lịch năm học từ JSON (`sourceCode/BE/data/academic_profiles/`), giải học kỳ, kỳ nghỉ, tiết học thành giờ, và đọc lịch năm học từ PDF. PIC: khoi.
+
+**Biến môi trường:** `ACADEMIC_PROFILES_DIR`. **Phụ thuộc tùy chọn:** `pdfplumber`. **Được dùng bởi:** `services/parser.py`, `validator.py`, `study_program.py`. **Test:** `sourceCode/BE/tests/test_academic_profile.py`.
+
+**Kiến thức:** cấu hình dạng dữ liệu (config-as-data), cache theo process, trích bảng PDF, ô gộp.
+
+--- get_profiles_dir
+M: Thư mục profile.
+F: Env override hoặc mặc định.
+K: 12-factor.
+E: Docker image phải có thư mục này; kiểm `.dockerignore` và Dockerfile.
+--- clear_cache
+M: Xóa cache.
+F: `_CACHE.clear()`.
+K: Test isolation.
+E: Sửa JSON khi server chạy không có hiệu lực đến khi restart.
+--- _normalize_text
+M: Bỏ dấu, thường hóa.
+F: NFKD.
+K: So khớp từ khóa.
+E: Không đáng kể.
+--- normalize_semester_code
+M: Chuẩn mã học kỳ "1/26-27".
+F: Gộp trắng, bỏ trắng quanh `/` và `-`.
+K: Canonicalization.
+E: Không đáng kể.
+--- _load_bundle
+M: Nạp và phân loại JSON.
+F: Có `semesters` là calendar; có `profile_id` là profile; file hỏng bị bỏ qua; cache.
+K: Duck typing trên dữ liệu.
+E: JSON sai cú pháp bị bỏ im lặng.
+--- load_profile
+M: Lấy profile theo id.
+F: Mặc định `hcmus_fit_tcta`.
+K: Không đáng kể.
+E: Trả `None` khi thiếu.
+--- load_calendars
+M: Danh sách calendar.
+F: Lọc theo profile nếu có.
+K: Không đáng kể.
+E: Không đáng kể.
+--- resolve_semester_dates
+M: Mã kỳ ra (bắt đầu, kết thúc dạy).
+F: Duyệt calendar tìm khớp.
+K: Lookup.
+E: Kỳ chưa khai báo trả `None`.
+--- get_excluded_ranges_for_dates
+M: Kỳ nghỉ cần loại khi bung lịch.
+F: Khoảng ngắn hơn 28 ngày bỏ qua; chỉ lấy khi cả hai đầu nằm trong một học kỳ.
+K: Business calendar.
+E: Lịch lệch vài ngày ra ngoài kỳ thì không loại ngày nghỉ (khác dung sai 7 ngày ở `study_program`).
+--- _add_minutes_to_hhmm
+M: Cộng phút vào "HH:MM".
+F: `strptime` + `timedelta`.
+K: Không đáng kể.
+E: Quá nửa đêm quay vòng.
+--- resolve_period_to_clock
+M: Tiết (có thể .5) ra giờ.
+F: Kiểm cấu hình; tiết lẻ cộng một phần thời lượng tiết.
+K: Nội suy trên bảng tiết.
+E: Tiết không khai báo ném `ValueError`.
+--- _parse_ddmmyyyy_iso
+M: `dd/mm/yyyy` ra ISO.
+F: Regex + `strptime`.
+K: Không đáng kể.
+E: Ngày không hợp lệ trả `None`.
+--- _row_note_texts
+M: Gộp ghi chú một hàng đã bỏ dấu.
+F: Join các ô.
+K: Không đáng kể.
+E: Không đáng kể.
+--- extract_semesters_from_calendar_rows
+M: Từ hàng bảng ra học kỳ, tuần dự trữ, thi, kỳ nghỉ.
+F: Lọc hàng có ngày; gom theo mã kỳ; dải hàng không mã là nghỉ; tìm từ khóa; mở rộng kỳ thi qua ô gộp; giảng dạy dừng trước dự trữ/thi.
+K: Heuristic trích bảng bán cấu trúc (DE).
+E: Đổi mẫu PDF làm sai ranh giới: luôn kiểm JSON đầu ra bằng mắt.
+--- parse_academic_calendar_pdf
+M: PDF lịch năm học ra JSON.
+F: Cần pdfplumber; gom mọi bảng mọi trang; gọi hàm trên.
+K: PDF table extraction.
+E: PDF dạng ảnh không có bảng.
+
+=== sourceCode/BE/data/academic_profiles/hcmus_fit_tcta.json
+**Vai trò.** Hồ sơ cấu trúc chương trình (tiết học -> giờ, tên cột thời khóa biểu, từ khóa lịch học vụ). Đọc bởi `services/academic_profile.py`. **Cần học:** JSON, `schema_version`. **Lưu ý:** `.gitignore` có `sourceCode/BE/data/` nhưng hai file này vẫn được theo dõi; file mới trong thư mục sẽ bị bỏ qua trừ khi `git add -f`.
+
+=== sourceCode/BE/data/academic_profiles/hcmus_fit_2026_2027.json
+**Vai trò.** Lịch năm học 2026-2027: ngày giảng dạy, tuần dự trữ, thi, khoảng nghỉ mỗi học kỳ. Ảnh hưởng việc bung lịch và cảnh báo import. **Cập nhật:** thêm file mới cho năm học mới rồi chạy `test_academic_profile.py`.

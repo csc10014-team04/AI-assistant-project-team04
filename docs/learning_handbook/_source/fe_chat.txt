@@ -1,0 +1,526 @@
+=== sourceCode/FE/chat_screen.py
+**Vai trò.** Tab "AI Assistant": hội thoại xếp lịch, thẻ đề xuất (Confirm/Reject/Reschedule), picker thủ công khi AI lỗi, lịch sử chat mã hóa theo từng user.
+
+**Phụ thuộc:** `api_client`, `event_store`, `notifier`, `fallback`, `secure_store`, `chat_history_sidebar`, `side_bar_menu`, các picker trong `event_modals`. **Dữ liệu cục bộ:** `chat_history_db.json` (không commit, không chia sẻ).
+
+**Quy tắc bắt buộc (AGENTS.md 10.3):** mọi thao tác đổi trạng thái proposal phải gọi `store.refresh_suggestions(api)` (hoặc `store.refresh`) để khối SUGGESTED trên lịch đồng bộ.
+
+**Kiến thức:** UI hội thoại, trạng thái "in-flight" chống double click, callback async, `Clock.create_trigger` để debounce ghi đĩa, tách `TextInput` readonly cho phép bôi chọn.
+
+**Test:** `tests/test_frontend.py`, `tests/test_release_blockers.py`, `tests/test_priority1_fixes.py`, `tests/test_priority2_fixes.py` (nhiều test đọc mã bằng AST).
+
+--- SlotSelectionItem
+M: Một dòng khung giờ có checkbox.
+F: `MDBoxLayout`.
+K: Radio group bằng `group`.
+E: Không đáng kể.
+--- SlotSelectionItem.__init__
+M: Dựng dòng.
+F: Định dạng "Mon (d/m): HH:MM - HH:MM"; lỗi thì in dict.
+K: `fromisoformat`.
+E: Không đáng kể.
+--- NavTab
+M: Nút tab đáy.
+F: `ButtonBehavior` + layout.
+K: Mixin của Kivy.
+E: Thứ tự MRO.
+--- NavTab.__init__
+M: Dựng tab.
+F: Màu theo `is_active`.
+K: Canvas.
+E: Không đáng kể.
+--- NavTab.update_canvas
+M: Đồng bộ nền/viền.
+F: pos/size.
+K: Không đáng kể.
+E: Không đáng kể.
+--- NavTab.on_release
+M: Chuyển màn có hướng trượt.
+F: So chỉ số tab.
+K: Navigation.
+E: Tên màn phải khớp `screen_manager`.
+--- SelectableChatLabel
+M: Văn bản chat chọn/sao chép được.
+F: `TextInput` readonly nền trong suốt.
+K: Dùng widget nhập làm nhãn.
+E: Chiều cao phải tự cập nhật.
+--- SelectableChatLabel.__init__
+M: Cấu hình.
+F: Tắt cuộn, bind chiều cao.
+K: `minimum_height`.
+E: Không đáng kể.
+--- SelectableChatLabel._on_min_height
+M: Cập nhật chiều cao.
+F: Tối thiểu 20dp.
+K: Binding.
+E: Không đáng kể.
+--- SelectableChatLabel._on_width_change
+M: Tính lại khi đổi rộng.
+F: Hoãn một frame.
+K: Layout pass.
+E: Không đáng kể.
+--- ChatBubble
+M: Bong bóng chat.
+F: Màu và góc bo theo người gửi.
+K: Layout.
+E: Không đáng kể.
+--- ChatBubble.__init__
+M: Dựng bong bóng.
+F: Nền, viền, nhãn.
+K: Canvas.
+E: Không đáng kể.
+--- ChatBubble.update_height
+M: Cao theo nội dung.
+F: +20dp.
+K: Binding.
+E: Không đáng kể.
+--- ChatBubble.update_canvas
+M: Đồng bộ nền.
+F: pos/size/viền.
+K: Không đáng kể.
+E: Không đáng kể.
+--- ChatInputField
+M: Ô nhập: Enter gửi, Shift/CapsLock+Enter xuống dòng.
+F: `TextInput`.
+K: Keyboard handling.
+E: Bàn phím ảo Android có thể không gửi modifier.
+--- ChatInputField.__init__
+M: Nhận callback gửi.
+F: Lưu.
+K: Không đáng kể.
+E: Không đáng kể.
+--- ChatInputField.keyboard_on_key_down
+M: Xử lý phím.
+F: Phân biệt enter thường và numpad.
+K: Override sự kiện.
+E: CapsLock bật làm Enter không gửi.
+--- ManualFallbackModal
+M: Picker thủ công.
+F: Danh sách khung trống, đặt tên task.
+K: Graceful degradation phía UI.
+E: `auto_dismiss=False` nên phải có nút hủy.
+--- ManualFallbackModal.__init__
+M: Dựng modal.
+F: Tiêu đề theo `ai_busy`, ô tên, danh sách, nút.
+K: Không đáng kể.
+E: Không đáng kể.
+--- ManualFallbackModal._populate_slots
+M: Vẽ danh sách.
+F: Chọn sẵn đầu tiên; rỗng thì gợi ý tìm lại bỏ qua tùy chọn.
+K: Empty state.
+E: Không đáng kể.
+--- ManualFallbackModal._retry_ignoring_preferences
+M: Tìm lại không tính giờ ngủ/nghỉ.
+F: Gọi free-slots một lần.
+K: Relaxation có sự đồng ý người dùng.
+E: Không đáng kể.
+--- ManualFallbackModal._retry_ignoring_preferences._ok
+M: Nhận khung.
+F: Cắt theo thời lượng.
+K: Không đáng kể.
+E: Không đáng kể.
+--- ManualFallbackModal._retry_ignoring_preferences._err
+M: Lỗi.
+F: Danh sách rỗng.
+K: Không đáng kể.
+E: Không đáng kể.
+--- ManualFallbackModal.on_confirm
+M: Đặt khung đã chọn.
+F: Cắt theo khung yêu cầu và thời lượng; gọi manual.
+K: Không đáng kể.
+E: Khung ngắn hơn thời lượng bị server 422.
+--- ManualFallbackModal.on_confirm._on_success
+M: Thành công.
+F: Đặt nhắc, refresh store, callback.
+K: Side effects sau ghi.
+E: Không đáng kể.
+--- ManualFallbackModal.on_cancel_clicked
+M: Hủy.
+F: Đóng và callback.
+K: Không đáng kể.
+E: Không đáng kể.
+--- ManualFallbackModal._show_error
+M: Hiện lỗi.
+F: Mở lại nút.
+K: Không đáng kể.
+E: Không đáng kể.
+--- ProposalCard
+M: Thẻ đề xuất trong chat.
+F: Giữ proposal, nút, cờ `_in_flight`, `_permanently_disabled`.
+K: UI state machine phản ánh server.
+E: Trạng thái cục bộ lệch server.
+--- ProposalCard.__init__
+M: Dựng thẻ.
+F: Info và buttons.
+K: Không đáng kể.
+E: Không đáng kể.
+--- ProposalCard._format_proposal_display
+M: Chuỗi hiển thị (kể cả nhiều khối).
+F: Trả title, giờ, nhãn lý do, rationale.
+K: Static method thuần.
+E: In log debug dữ liệu proposal khi lỗi parse.
+--- ProposalCard._build_info_ui
+M: Nhãn thông tin.
+F: 4 nhãn.
+K: Không đáng kể.
+E: Không đáng kể.
+--- ProposalCard.refresh_from_proposal
+M: Cập nhật sau khi sửa.
+F: Vẽ lại và lưu phiên.
+K: Persist.
+E: Không đáng kể.
+--- ProposalCard.sync_status_from_server
+M: Đối chiếu trạng thái khi mở lại lịch sử.
+F: GET proposal.
+K: Reconciliation.
+E: Offline thì giữ trạng thái cũ.
+--- ProposalCard.sync_status_from_server._on_ok
+M: Áp trạng thái.
+F: PROPOSED thì cập nhật, khác thì khóa.
+K: Mapping enum.
+E: Không đáng kể.
+--- ProposalCard.sync_status_from_server._on_fail
+M: 404 thì khóa.
+F: Như tên.
+K: Không đáng kể.
+E: Không đáng kể.
+--- ProposalCard._build_buttons_ui
+M: Ba nút hành động.
+F: Confirm/Reject/Reschedule và gợi ý.
+K: Không đáng kể.
+E: Không đáng kể.
+--- ProposalCard.update_canvas
+M: Nền.
+F: pos/size.
+K: Không đáng kể.
+E: Không đáng kể.
+--- ProposalCard._set_buttons_disabled
+M: Bật/tắt nút.
+F: Lặp.
+K: Không đáng kể.
+E: Không đáng kể.
+--- ProposalCard._clear_active_reschedule_ref
+M: Gỡ banner nếu đang trỏ thẻ này.
+F: So identity.
+K: Không đáng kể.
+E: Không đáng kể.
+--- ProposalCard.on_confirm
+M: Confirm.
+F: Khóa nút; gọi API; thành công đặt nhắc, refresh store, khóa thẻ.
+K: Optimistic lock phía UI.
+E: Không đáng kể.
+--- ProposalCard.on_reject
+M: Reject.
+F: Tương tự, refresh suggestions.
+K: Không đáng kể.
+E: Không đáng kể.
+--- ProposalCard._handle_action_error
+M: Lỗi mạng.
+F: Mở lại nút.
+K: Retry được.
+E: Request có thể đã tới server.
+--- ProposalCard._handle_action_failure
+M: Lỗi HTTP.
+F: 404 hoặc "already" thì khóa vĩnh viễn; 401 và khác thì mở lại.
+K: Phân loại lỗi.
+E: Phụ thuộc chuỗi `detail` tiếng Anh của BE.
+--- ProposalCard._failure_text
+M: Câu lỗi.
+F: Từ `detail`.
+K: Không đáng kể.
+E: Không đáng kể.
+--- ProposalCard.on_reschedule
+M: Mở modal sửa.
+F: Chặn khi in-flight.
+K: Không đáng kể.
+E: Không đáng kể.
+--- ProposalCard._open_reschedule_modal
+M: Modal sửa tiêu đề/ngày/giờ hoặc nhờ AI.
+F: Đổi chỉ tiêu đề thì PATCH; đổi giờ thì request-slot; nút đổi nhãn theo thay đổi.
+K: Form state, closure lồng nhau.
+E: Hàm rất dài (gần 300 dòng), nên tách khi bảo trì.
+--- ProposalCard._open_reschedule_modal._set_error
+M: Hiện lỗi form.
+F: Đổi nhãn/opacity.
+K: Không đáng kể.
+E: Không đáng kể.
+--- ProposalCard._open_reschedule_modal._time_changed
+M: Người dùng đổi ngày giờ chưa.
+F: So tuple.
+K: Dirty checking.
+E: Không đáng kể.
+--- ProposalCard._open_reschedule_modal._sync_primary_btn
+M: Nhãn nút chính.
+F: "Request Proposal" hoặc "Save Changes".
+K: Không đáng kể.
+E: Không đáng kể.
+--- ProposalCard._open_reschedule_modal._ensure_end_after_start
+M: Giữ end sau start.
+F: Dịch theo thời lượng cũ, trần 23:45.
+K: Constraint propagation.
+E: So chuỗi HH:MM.
+--- ProposalCard._open_reschedule_modal._open_date_picker
+M: Chọn ngày.
+F: Không cho quá khứ.
+K: Không đáng kể.
+E: Không đáng kể.
+--- ProposalCard._open_reschedule_modal._open_date_picker._picked
+M: Áp ngày.
+F: Chỉnh giờ nếu là hôm nay.
+K: Không đáng kể.
+E: Không đáng kể.
+--- ProposalCard._open_reschedule_modal._open_start_picker
+M: Chọn giờ bắt đầu.
+F: Giới hạn tối thiểu hôm nay.
+K: Không đáng kể.
+E: Không đáng kể.
+--- ProposalCard._open_reschedule_modal._open_start_picker._picked
+M: Áp giờ.
+F: Đồng bộ end.
+K: Không đáng kể.
+E: Không đáng kể.
+--- ProposalCard._open_reschedule_modal._open_end_picker
+M: Chọn giờ kết thúc.
+F: Lớn hơn start.
+K: Không đáng kể.
+E: Không đáng kể.
+--- ProposalCard._open_reschedule_modal._open_end_picker._picked
+M: Áp giờ.
+F: Gán.
+K: Không đáng kể.
+E: Không đáng kể.
+--- ProposalCard._open_reschedule_modal._handle_primary
+M: Lưu thay đổi.
+F: Kiểm tiêu đề, parse giờ VN, gọi API tương ứng.
+K: Client validation.
+E: Không đáng kể.
+--- ProposalCard._open_reschedule_modal._handle_primary._fail
+M: Lỗi HTTP.
+F: Đã đóng thì khóa thẻ.
+K: Không đáng kể.
+E: Không đáng kể.
+--- ProposalCard._open_reschedule_modal._handle_primary._err
+M: Lỗi mạng.
+F: Mở lại nút.
+K: Không đáng kể.
+E: Không đáng kể.
+--- ProposalCard._open_reschedule_modal._handle_primary._ok_title
+M: Đổi tên thành công.
+F: Refresh thẻ và suggestions.
+K: Không đáng kể.
+E: Không đáng kể.
+--- ProposalCard._open_reschedule_modal._handle_primary._ok_slot
+M: Có đề xuất mới.
+F: Khóa thẻ cũ, thêm thẻ mới.
+K: Chuỗi proposal.
+E: Không đáng kể.
+--- ProposalCard._open_reschedule_modal._on_ask_ai
+M: Chuyển sang reschedule bằng AI.
+F: Đóng modal, bật banner.
+K: Không đáng kể.
+E: Không đáng kể.
+--- ProposalCard.show_status
+M: Phản hồi tạm.
+F: Lưu vào message.
+K: Không đáng kể.
+E: Không đáng kể.
+--- ProposalCard.disable_card
+M: Khóa vĩnh viễn.
+F: Ẩn nút, bỏ khỏi `active_cards`, lưu.
+K: Terminal state.
+E: Không đáng kể.
+--- ChatAssistantScreen
+M: Màn chat.
+F: Quản lý phiên, thẻ, ngữ cảnh reschedule.
+K: Controller lớn.
+E: Không đáng kể.
+--- ChatAssistantScreen.__init__
+M: Khởi tạo store lịch sử, mã hóa dữ liệu cũ, trigger lưu.
+F: Hoãn dựng UI.
+K: Migration lúc khởi động.
+E: Không đáng kể.
+--- ChatAssistantScreen._db_user_key
+M: Khóa lưu theo user.
+F: `user_<id>` hoặc guest.
+K: Cô lập dữ liệu cục bộ.
+E: Không đáng kể.
+--- ChatAssistantScreen._load_chat_history_from_db
+M: Đọc lịch sử.
+F: Lỗi thì rỗng.
+K: Không đáng kể.
+E: Không đáng kể.
+--- ChatAssistantScreen._save_chat_history_to_db
+M: Lưu ngay hoặc debounce 2 s.
+F: Trigger.
+K: Debounce.
+E: App bị kill trước khi trigger chạy mất tin nhắn cuối.
+--- ChatAssistantScreen._do_save_chat_history_to_db
+M: Ghi đĩa.
+F: `secure_store.save_sessions`.
+K: Encryption at rest.
+E: Không đáng kể.
+--- ChatAssistantScreen._reset_active_chat_ui
+M: Dọn thread hiện tại.
+F: Reset biến, widget, lời chào.
+K: Không đáng kể.
+E: Không đáng kể.
+--- ChatAssistantScreen._sync_user_session_storage
+M: Đổi kho khi đổi user.
+F: Lưu user cũ rồi nạp mới.
+K: Tránh rò dữ liệu giữa tài khoản.
+E: Không đáng kể.
+--- ChatAssistantScreen.reset_state
+M: Khi logout.
+F: Tùy chọn reset server, flush, xóa bộ nhớ.
+K: Cleanup.
+E: Gọi `sync_server` sau khi đã xóa token thì không có tác dụng.
+--- ChatAssistantScreen.on_pre_enter
+M: Trước khi hiện.
+F: Đồng bộ kho.
+K: Không đáng kể.
+E: Không đáng kể.
+--- ChatAssistantScreen.build_ui
+M: Dựng giao diện.
+F: Top bar, lịch sử, banner, ô nhập, nav.
+K: Không đáng kể.
+E: Không đáng kể.
+--- ChatAssistantScreen._update_input_shape
+M: Khung nhập bo tròn.
+F: radius = nửa cao.
+K: Canvas.
+E: Không đáng kể.
+--- ChatAssistantScreen.auto_resize_input
+M: Giãn ô nhập 48..120dp.
+F: Kẹp.
+K: Không đáng kể.
+E: Không đáng kể.
+--- ChatAssistantScreen.scroll_to_bottom
+M: Cuộn cuối.
+F: `scroll_y=0`.
+K: Toạ độ Kivy gốc dưới.
+E: Không đáng kể.
+--- ChatAssistantScreen.trigger_reschedule_mode
+M: Bật chế độ reschedule.
+F: Banner và focus.
+K: Context carrying `reschedule_proposal_id`.
+E: Không đáng kể.
+--- ChatAssistantScreen._clear_reschedule_banner
+M: Tắt.
+F: Reset.
+K: Không đáng kể.
+E: Không đáng kể.
+--- ChatAssistantScreen._mark_reset_backend_context
+M: Đánh dấu gửi `reset_context` ở prompt kế.
+F: Cờ.
+K: Lazy reset.
+E: Không đáng kể.
+--- ChatAssistantScreen.cancel_reschedule
+M: Người dùng hủy.
+F: Clear.
+K: Không đáng kể.
+E: Không đáng kể.
+--- ChatAssistantScreen.send_message
+M: Gửi prompt.
+F: Thêm bong bóng; nếu đang reschedule thì gắn `reschedule_proposal_id` (và không gửi `reset_context`), nếu không thì khóa mọi thẻ đang mở với lý do đổi chủ đề; lưu `_last_text`; gọi `understand`.
+K: Đồng bộ với quy tắc abandon của server.
+E: Nhánh khóa thẻ ở đây không gọi `store.refresh_suggestions` ngay (khác AGENTS.md 10.3); khối SUGGESTED có thể còn đến lần refresh sau. Gửi liên tiếp khi request trước chưa xong.
+--- ChatAssistantScreen._redirect_to
+M: Chuyển tab.
+F: Đặt `current`.
+K: Server-driven navigation.
+E: Không đáng kể.
+--- ChatAssistantScreen._format_slot_vn
+M: Chuỗi khung giờ.
+F: Định dạng (nhãn thứ tiếng Anh).
+K: Không đáng kể.
+E: Không đáng kể.
+--- ChatAssistantScreen._trigger_fallback_ui
+M: Luồng chọn tay.
+F: Cắt slot, tin nhắn tóm tắt, mở modal.
+K: Không đáng kể.
+E: Không đáng kể.
+--- ChatAssistantScreen._trigger_fallback_ui.on_scheduled
+M: Đã đặt.
+F: Tin xác nhận.
+K: Không đáng kể.
+E: Không đáng kể.
+--- ChatAssistantScreen._trigger_fallback_ui.on_canceled
+M: Đã hủy.
+F: Tin hủy.
+K: Không đáng kể.
+E: Không đáng kể.
+--- ChatAssistantScreen._disable_active_cards
+M: Khóa mọi thẻ và đồng bộ.
+F: Lặp.
+K: Không đáng kể.
+E: Không đáng kể.
+--- ChatAssistantScreen.append_proposal_card
+M: Thêm thẻ và lưu.
+F: Gắn `_session_msg`, refresh suggestions.
+K: UI và persistence cùng nguồn.
+E: Không đáng kể.
+--- ChatAssistantScreen.on_api_success
+M: Xử lý response `/understand`.
+F: Theo thứ tự: rỗng; `redirect_target` (thêm nút chuyển tab); nếu server báo đã abandon thì khóa thẻ cũ; có `proposal` thì thêm thẻ; `needs_clarification` thì hỏi lại (giữ chế độ reschedule); `fallback_mode` thì mở picker bằng `available_slots` hoặc tự lấy; còn lại hiện `message`.
+K: Đọc contract `UnderstandResponse`.
+E: Thêm trường mới ở BE phải xử lý ở đây.
+--- ChatAssistantScreen._open_manual_picker
+M: Tự lấy giờ trống rồi mở picker.
+F: Suy cửa sổ từ nlu; gọi free-slots.
+K: Client-side fallback.
+E: `window_start` sai định dạng ném lỗi.
+--- ChatAssistantScreen._open_manual_picker.show
+M: Mở UI với slot.
+F: Gọi `_trigger_fallback_ui`.
+K: Không đáng kể.
+E: Không đáng kể.
+--- ChatAssistantScreen.on_api_failure
+M: Lỗi HTTP.
+F: Khôi phục thẻ đang reschedule; thông báo.
+K: Không đáng kể.
+E: In cả body lỗi ra console.
+--- ChatAssistantScreen.on_api_error
+M: Lỗi mạng/timeout.
+F: Timeout thì parse offline và mở picker.
+K: `is_timeout`.
+E: Không đáng kể.
+--- ChatAssistantScreen.append_ai_message
+M: Tin của trợ lý.
+F: Thêm và lưu.
+K: Không đáng kể.
+E: Không đáng kể.
+--- ChatAssistantScreen.save_current_session
+M: Upsert phiên.
+F: Chỉ lưu khi người dùng đã nhắn.
+K: Upsert theo id.
+E: Không giới hạn số phiên.
+--- ChatAssistantScreen.start_new_chat
+M: Chat mới.
+F: Lưu, đánh dấu reset, dọn.
+K: Không đáng kể.
+E: Không đáng kể.
+--- ChatAssistantScreen.load_chat_session
+M: Mở phiên cũ.
+F: Dựng lại bong bóng/thẻ; đồng bộ trạng thái thẻ; đưa phiên lên cuối.
+K: Rehydration.
+E: Chỉ số đổi sau khi pop.
+--- ChatAssistantScreen.delete_chat_session
+M: Xóa phiên.
+F: Pop, lưu ngay, nạp lại sidebar.
+K: Không đáng kể.
+E: Không đáng kể.
+--- ChatAssistantScreen.open_history
+M: Mở sidebar lịch sử.
+F: Lưu rồi nạp.
+K: Không đáng kể.
+E: Không đáng kể.
+--- TestApp
+M: App thử riêng màn chat (khi chạy file trực tiếp).
+F: Khối `__main__`.
+K: Manual harness.
+E: Không có screen manager nên chuyển tab không hoạt động.
+--- TestApp.build
+M: Trả màn chat.
+F: Theme sáng.
+K: Không đáng kể.
+E: Không đáng kể.

@@ -1,0 +1,140 @@
+=== sourceCode/BE/routers/ingestion.py
+**Vai trò.** Pipeline nhập thời khóa biểu 4 bước dạng human-in-the-loop: `parse-preview` -> `resolve-preview` -> `check-conflicts` -> `commit`. PIC chia: lam (bước 1-2), khoi (bước 3-4).
+
+**Phụ thuộc:** `services.parser`, `services.validator`, `services.study_program`, `services.rag`, `routers.reminders`. **Client:** `FE/event_modals.py`, `FE/side_bar_menu.py` qua `FE/api_client.py`.
+
+**Giới hạn:** file 10 MB, text 2 MB, năm 2000-2100, chuỗi ngày <= 731, <= 500 dòng mỗi lần resolve.
+
+**Góc nhìn Data Engineering:** đây là một pipeline ETL thu nhỏ: extract (PDF/OCR/CSV) -> validate và cách ly dòng lỗi (quarantine) -> người dùng sửa -> kiểm xung đột -> load có `import_batch_id` để nạp lại idempotent.
+
+**Thử:** `curl.exe -H "Authorization: Bearer $token" -F "file=@database/user_data/samples/timetable_sample.csv" http://127.0.0.1:8000/api/v1/ingestion/parse-preview`.
+
+**Test:** `tests/test_parser_import.py`, `tests/test_be_ingestion_search.py`, `sourceCode/BE/tests/test_audit_fixes.py`, `sourceCode/BE/tests/ingestion_test.py` (script).
+
+**Kiến thức:** multipart/form-data, Pydantic schema và domain dataclass, mã 413/415/422/503/409, khóa lịch, transaction, CSV quoting.
+
+--- ParsedCsvRowSchema
+M: Dạng JSON của một dòng hợp lệ (ngày giờ là chuỗi).
+F: Có giới hạn độ dài từng trường.
+K: Biên API dùng chuỗi, miền dùng kiểu mạnh.
+E: Client sửa dữ liệu rồi gửi lại như "valid": server phải parse lại (`_schema_to_domain`).
+--- InvalidCsvRowSchema
+M: Dòng lỗi trả cho UI.
+F: `line_number`, `error_code`, `error_message`, `prefill`.
+K: Mã lỗi cho máy, thông báo cho người.
+E: So khớp theo `error_message` thay vì `error_code`.
+--- ParsePreviewTextRequest
+M: Body JSON thay thế cho upload.
+F: `raw_content`, `filename`. Lưu ý: endpoint hiện nhận form field, không dùng class này.
+K: Nhận biết mã không còn dùng (dead schema), cần xác nhận trước khi xóa.
+E: Gửi JSON theo schema này vào `/parse-preview` sẽ bị 422.
+--- ParsePreviewResponse
+M: Kết quả xem trước.
+F: `import_batch_id`, số lượng, hai danh sách, `warnings` (không chặn lưu).
+K: Preview trước khi ghi.
+E: Làm mất `import_batch_id` giữa các bước.
+--- CorrectedRowPayload
+M: Dòng người dùng đã sửa, toàn chuỗi để kiểm lại.
+F: `weekday` được phép là danh sách/khoảng như `MON-SAT`.
+K: Không tin dữ liệu client.
+E: Đổi `line_number` làm lệch việc ghép.
+--- ResolvePreviewRequest
+M: Body bước 2.
+F: Batch id, dòng giữ nguyên, dòng sửa, số dòng bỏ.
+K: Giới hạn `max_length` cho list chống payload khổng lồ.
+E: Gửi một dòng ở cả valid và corrected: bản corrected thắng.
+--- ResolvePreviewResponse
+M: Danh sách sạch và CSV chuẩn hóa.
+F: `all_valid_rows`, `exported_csv`.
+K: Định dạng trung gian chuẩn.
+E: Không đáng kể.
+--- CsvRowPayload
+M: Dòng đã kiểu hóa cho bước 3-4.
+F: Pydantic ép kiểu `time/date/Enum`.
+K: Coercion của Pydantic v2.
+E: Chuỗi sai định dạng bị 422 trước khi vào hàm.
+--- CsvRowPayload.validate_date_range
+M: Chặn năm vô lý và khoảng quá dài.
+F: Năm 2000..2100; span <= 731 ngày.
+K: Chống bùng nổ dữ liệu (một dòng sinh hàng chục nghìn event).
+E: Không kiểm `first_date <= last_date` ở đây; phải xử lý ở tầng sau.
+--- CsvRowPayload.to_domain
+M: Sang `ParsedCsvRow`.
+F: Gán từng trường.
+K: Anti-corruption layer.
+E: Thêm trường vào dataclass phải cập nhật ánh xạ.
+--- CheckConflictsRequest
+M: Body bước 3.
+F: Dòng mới và cờ thay thế import cũ.
+K: Dry run.
+E: Cờ khác nhau giữa bước 3 và 4 cho kết quả khác nhau.
+--- CommitImportRequest
+M: Body bước 4.
+F: Batch id, dòng, `replace_previous_imports`, `allow_conflicts`.
+K: Cờ phá hủy phải tường minh.
+E: Bật `replace_previous_imports` ngoài ý muốn soft delete lịch import cũ.
+--- EventResponseItem
+M: Event vừa tạo.
+F: Datetime đã đổi sang VN.
+K: Pydantic serialize datetime kèm offset.
+E: Không đáng kể.
+--- CommitImportResponse
+M: Kết quả commit.
+F: Số event, số course, danh sách, nhắc bị hủy.
+K: Trả hiệu ứng phụ cho client đồng bộ.
+E: Bỏ qua `cancelled_reminders`.
+--- _domain_to_schema
+M: `ParsedCsvRow` sang schema JSON.
+F: Format giờ `HH:MM`, ngày ISO, enum `.value`.
+K: `strftime`, `isoformat`.
+E: Không đáng kể.
+--- _invalid_to_schema
+M: `InvalidCsvRow` sang schema.
+F: Copy trường.
+K: Mapping.
+E: Không đáng kể.
+--- _corrected_payload_to_csv_line
+M: Dựng lại dòng CSV 9 cột từ dữ liệu sửa để đi qua đúng bộ kiểm của parser.
+F: `csv.writer` vào `StringIO`.
+K: Tái sử dụng validation, quoting CSV.
+E: Nối chuỗi bằng dấu phẩy sẽ vỡ khi tiêu đề có dấu phẩy.
+--- _expand_weekdays
+M: Tách "MON,WED" hoặc "MON-SAT" thành nhiều dòng (chỉ cho CLASS).
+F: Tách theo `, ; / +`, mỗi phần là một ngày hoặc khoảng tăng dần; không đọc được thì trả nguyên dòng; `model_copy(update=...)`.
+K: Parsing khoảng, bất biến của Pydantic model.
+E: Khoảng ngược "SAT-MON" không được hỗ trợ.
+--- _revalidate_corrected_rows
+M: Kiểm lại các dòng người dùng sửa.
+F: Bung ngày; dựng CSV; tách ô; `_parse_and_validate_row`; gom hợp lệ và còn lỗi.
+K: Gọi hàm private của module khác tạo ràng buộc chặt (coupling).
+E: Nhiều dòng sau bung có cùng `line_number`.
+--- _schema_to_domain
+M: Parse lại dòng "hợp lệ" do client gửi về.
+F: `fromisoformat` và enum; sai thì 422 "Tampered or invalid".
+K: Zero trust với client.
+E: Không kiểm `start < end` hay khoảng ngày ở đây.
+--- _serialize_conflict_option
+M: Chuẩn bị một phía của thẻ xung đột cho JSON.
+F: Dòng mới thì `asdict` gắn `option_type=incoming_row`; event cũ thì dict giờ +07:00.
+K: `dataclasses.asdict`.
+E: FE phải phân nhánh theo `option_type` vì hai hình dạng khác nhau.
+--- parse_preview
+M: `POST /parse-preview`.
+F: Lấy chương trình học; hai ngày mặc định phải cùng có hoặc cùng trống; ưu tiên file hơn text; giới hạn kích thước; parse trong threadpool; `ValueError` thành 415, `ImportError` (thiếu OCR/PDF lib) thành 503; toàn file không phải thời khóa biểu thì 422 `NO_TIMETABLE_DETECTED`; kèm cảnh báo theo chương trình.
+K: CPU-bound trong async, phân loại lỗi.
+E: Máy thiếu Tesseract làm ảnh không đọc được (503).
+--- resolve_preview
+M: `POST /resolve-preview`.
+F: Bỏ dòng skip; kiểm dòng sửa (còn lỗi thì 422 kèm chi tiết); lấy dòng gốc không bị sửa; hợp nhất, sắp theo số dòng; xuất CSV.
+K: Hàm thuần, không đụng DB.
+E: Server không lưu trạng thái batch nên không xác minh `import_batch_id`.
+--- check_conflicts_endpoint
+M: `POST /check-conflicts`.
+F: Nạp event của user; loại lịch sắp bị thay; `detect_import_conflicts`; serialize thẻ.
+K: So trùng theo chuỗi lặp hàng tuần.
+E: Không khóa lịch (chỉ đọc), kết quả có thể cũ khi commit.
+--- commit_import_endpoint
+M: `POST /commit` ghi MySQL.
+F: Khóa lịch; nếu không `allow_conflicts` thì kiểm lại (409); chụp danh sách nhắc; `commit_resolved_import`; index RAG (lỗi chỉ cảnh báo); tính nhắc bị hủy do event bị thay; trả kết quả.
+K: Transaction và tác dụng phụ ngoài transaction; best effort indexing; diff trước/sau.
+E: Index RAG lỗi nhưng import vẫn thành công: Q&A cá nhân sẽ thiếu dữ liệu.

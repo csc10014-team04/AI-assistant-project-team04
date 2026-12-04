@@ -1,0 +1,304 @@
+=== sourceCode/BE/services/privacy.py
+**Vai trò.** Bảo vệ dữ liệu: che PII trước khi vào prompt/log, chỉ cho gửi dữ liệu tới host riêng tư, mã hóa Fernet cho dữ liệu lưu trữ (vector index). PIC: khoi.
+
+**Biến môi trường:** `LLM_ALLOWED_HOSTS` (host hoặc CIDR), `DATA_ENCRYPTION_KEY`, `APP_ENV`, `ALLOW_LEGACY_SHA256_DECRYPT`.
+
+**Kiến thức (bảo mật, mạng):** PII redaction, RFC1918, loopback, link-local, CGNAT `100.64.0.0/10` (Tailscale), CIDR, SSRF/data exfiltration, KDF PBKDF2, salt, Fernet (AES-128-CBC + HMAC), xoay khóa.
+
+**Test:** `tests/test_crypto.py`, `sourceCode/BE/tests/test_privacy_nlu.py`.
+
+--- sanitize_prompt
+M: Làm sạch văn bản người dùng.
+F: NFC, bỏ ký tự điều khiển, che email, token, URL, thẻ, số điện thoại, 12 chữ số; gộp trắng; cắt `max_chars`.
+K: Regex redaction; thứ tự che.
+E: Redaction bằng regex không đầy đủ (tên, địa chỉ vẫn lọt); chuỗi số dài vô hại có thể bị che nhầm.
+--- is_private_endpoint
+M: URL có trỏ tới mạng riêng không.
+F: Tên dịch vụ Docker/localhost, hậu tố `.local/.internal/.lan`, allow-list host; nếu là IP: CGNAT, CIDR allow-list, private/loopback/link-local; tên DNS khác thì từ chối.
+K: `ipaddress`; không resolve DNS.
+E: Dùng Radmin VPN (26.x) phải khai trong `LLM_ALLOWED_HOSTS`.
+--- assert_private_endpoint
+M: Chặn cứng.
+F: Không riêng tư thì `ValueError`.
+K: Fail closed.
+E: NLU bắt `ValueError` thành `INFRA_CRASH`: nhìn như LLM chết, hãy đọc `fallback_reason`.
+--- _derive_fernet_key
+M: Dẫn xuất khóa 32 byte từ secret.
+F: PBKDF2-HMAC-SHA256 310000 vòng, salt cố định, base64 urlsafe; cache LRU.
+K: Key derivation; chi phí tính toán.
+E: Salt cố định nên an toàn phụ thuộc độ mạnh của secret.
+--- _fernet
+M: Tạo đối tượng Fernet theo cấu hình.
+F: Môi trường strict bắt khóa mạnh; dev cảnh báo một lần.
+K: Cấu hình theo môi trường.
+E: Đổi khóa làm dữ liệu cũ không giải mã được.
+--- encrypt_text
+M: Mã hóa chuỗi.
+F: `encrypt` rồi decode ASCII.
+K: Authenticated encryption.
+E: Cột lưu phải đủ lớn (token dài hơn bản rõ).
+--- decrypt_text
+M: Giải mã, trả `None` khi sai khóa/hỏng.
+F: Bắt `InvalidToken`; tùy chọn thử khóa kiểu cũ SHA-256.
+K: Tương thích ngược có cờ.
+E: Coi `None` là chuỗi rỗng rồi ghi đè làm mất dữ liệu.
+
+=== sourceCode/BE/services/telemetry.py
+**Vai trò.** Lấy mẫu độ sâu hàng đợi, RAM, VRAM, latency p50/p95 và ghi `telemetry_metric_logs` bằng thread nền. PIC: lam.
+
+**Biến môi trường:** `TELEMETRY_INTERVAL_SECONDS` (0 = tắt). **Phụ thuộc tùy chọn:** `psutil`, `nvidia-smi`.
+
+**Kiến thức (DE/ops):** metric, percentile, sampling interval, daemon thread, `Event.wait`, subprocess có timeout.
+
+**SQL xem số liệu:** `SELECT metric_name, AVG(metric_value) FROM telemetry_metric_logs WHERE recorded_at > UTC_TIMESTAMP() - INTERVAL 1 HOUR GROUP BY metric_name;`
+
+--- record_latency_ms
+M: Lưu một mẫu latency.
+F: Bỏ giá trị âm/vô hạn; deque 500 mẫu dưới lock.
+K: Ring buffer.
+E: Mất khi restart.
+--- _percentile
+M: Percentile kiểu nearest-rank.
+F: Sắp xếp, kẹp pct, lấy chỉ số làm tròn.
+K: p50/p95.
+E: Ít mẫu thì p95 không đáng tin.
+--- _gpu_memory_mb
+M: Đọc VRAM qua `nvidia-smi`.
+F: Không có tool thì `None`; timeout 2 s; chỉ lấy GPU đầu.
+K: `subprocess.run` an toàn (list args).
+E: Backend trong container không GPU sẽ không có số VRAM dù vLLM chạy ở máy khác.
+--- collect_sample
+M: Thu một loạt metric tức thời.
+F: queue_depth; RAM nếu có psutil; VRAM; percentile latency.
+K: Metric tuỳ chọn.
+E: Dashboard phải chịu được thiếu metric.
+--- write_sample_to_db
+M: Ghi mẫu vào DB.
+F: Session riêng, `add_all`, commit; trả số dòng.
+K: Batch insert.
+E: DB chết: lỗi được `_loop` bắt.
+--- TelemetryCollector
+M: Thread nền lấy mẫu định kỳ.
+F: `start/stop` idempotent.
+K: Vòng đời thread gắn lifespan.
+E: Nhiều worker thì ghi trùng.
+--- TelemetryCollector.__init__
+M: Khởi tạo.
+F: Chu kỳ không hợp lệ thành 0 (tắt); nhận `writer` để test.
+K: Dependency injection.
+E: Không đáng kể.
+--- TelemetryCollector.start
+M: Bật thread.
+F: Bỏ qua nếu tắt hoặc đang chạy.
+K: `threading.Thread(daemon=True)`.
+E: Không đáng kể.
+--- TelemetryCollector.stop
+M: Dừng.
+F: `set` event, `join` 2 s.
+K: Shutdown mềm.
+E: Writer treo lâu hơn 2 s thì thread bị bỏ lại.
+--- TelemetryCollector._loop
+M: Vòng lấy mẫu.
+F: Gọi writer, nuốt và log lỗi, `wait(interval)`.
+K: Chờ có thể ngắt.
+E: Dùng `time.sleep` sẽ không dừng ngay.
+--- _read_interval_seconds
+M: Đọc chu kỳ từ env.
+F: Sai/không hữu hạn thì 0.
+K: Cấu hình an toàn.
+E: Quên đặt biến nên bảng metric trống.
+
+=== sourceCode/BE/services/study_program.py
+**Vai trò.** Quy tắc theo chương trình học và cảnh báo khi xem trước thời khóa biểu (không chặn lưu). PIC: khoi. **Phụ thuộc:** `services.academic_profile`. **Test:** `tests/test_study_program.py`.
+
+**Lưu ý:** quy tắc chương trình `DAI_TRA` là giá trị tạm của nhóm (ghi rõ trong mã), chưa có lịch chính thức để đối chiếu.
+
+--- ProgramRule
+M: Quy tắc một chương trình.
+F: Nhãn, số học kỳ/năm, số môn/kỳ, `exact`.
+K: Dataclass bất biến làm bảng cấu hình.
+E: Không đáng kể.
+--- semester_of
+M: Tìm mã học kỳ chứa khoảng ngày.
+F: Duyệt mọi calendar; dung sai 7 ngày hai đầu; trả mã chuẩn hóa hoặc `None`.
+K: Range containment với dung sai.
+E: Thiếu file profile thì không có cảnh báo nào.
+--- _course_key
+M: Khóa nhận diện môn.
+F: Mã môn viết hoa, nếu trống thì tiêu đề gộp trắng viết thường.
+K: Natural key, chuẩn hóa để khử trùng.
+E: Cùng môn khác cách viết tiêu đề bị đếm hai lần.
+--- _invalid_course
+M: Suy khóa môn và học kỳ từ dòng lỗi.
+F: Đọc `prefill`.
+K: Tận dụng dữ liệu một phần.
+E: `prefill=None`.
+--- import_warnings
+M: Sinh cảnh báo.
+F: Gom môn CLASS theo học kỳ; thêm môn lỗi vào kỳ đã có; kiểm số kỳ và số môn.
+K: Data quality check dạng cảnh báo.
+E: Giả định mã học kỳ dạng bắt đầu bằng số trước dấu `/`.
+
+=== sourceCode/BE/services/proposals.py
+**Vai trò.** Trái tim nghiệp vụ xếp lịch: tìm và chấm điểm khung giờ, chia nhỏ task, vòng đời proposal, tạo event + reminder, hàng đợi ưu tiên cho xếp hàng loạt. PIC: lam.
+
+**Phụ thuộc:** `services.search_engine` (`find_user_free_slots`, `_build_sleep_intervals`), `services.validator`, `database`, `models`. **Được dùng bởi:** `routers/proposals.py`, `routers/tasks.py`, `routers/assistant.py`.
+
+**Quy ước:** service chỉ `flush`, router `commit`. Giữ tham số `now` tùy chọn để test xác định (AGENTS.md 10.6).
+
+**Hằng số:** nhắc 30 phút; cửa sổ 7 ngày; bước 15 phút; khối tối thiểu 30; tối đa 6 mảnh; cho phép trễ 15 phút.
+
+**Kiến thức (thuật toán):** quét lưới, khóa sắp xếp ghép, trừ khoảng (interval subtraction), đệ quy tham lam, optimistic concurrency bằng `UPDATE ... WHERE status=...` rồi đếm `rowcount`.
+
+**Test:** `tests/test_proposal_state_machine.py`, `test_split_task.py`, `test_priority_queue.py`, `test_scheduling_engine.py`, `test_free_slots_accuracy.py`.
+
+--- ProposalError
+M: Lỗi nghiệp vụ mang mã HTTP.
+F: `status_code`, `detail`.
+K: Tách domain error khỏi framework.
+E: Raise `HTTPException` trong service làm khó tái sử dụng.
+--- ProposalError.__init__
+M: Khởi tạo lỗi.
+F: Gọi `super` với detail.
+K: Exception tùy biến.
+E: Không đáng kể.
+--- ConfirmResult
+M: Gói kết quả xác nhận.
+F: proposal, events, reminders (cùng thứ tự).
+K: Dataclass kết quả.
+E: Đảo thứ tự list làm router ghép sai.
+--- _slots_of
+M: Mọi khối giờ của proposal.
+F: Khối chính + `extra_slots_json`, giờ VN.
+K: Lưu cấu trúc phụ trong cột JSON.
+E: Khối chính lưu UTC trong cột, còn JSON lưu ISO có offset: hai quy ước khác nhau.
+--- _search_window
+M: Đổi cửa sổ ngày của NLU thành datetime.
+F: Khi ngày chỉ là mặc định và đang reschedule thì lấy từ ngày của đề xuất cũ; end loại trừ (0h hôm sau); start không ở quá khứ (làm tròn 15 phút).
+K: Khoảng nửa mở.
+E: Cửa sổ hoàn toàn quá khứ cho `start > end`.
+--- _score
+M: Điểm một khung (thấp hơn là tốt).
+F: 0 buổi ưa thích (nằm trọn), 1 giờ 8-21h, 2 ngoài đó, 3 chạm buổi cần tránh.
+K: Hàm chi phí heuristic.
+E: Đổi thang điểm ảnh hưởng thứ tự gợi ý và test.
+--- _parse_hhmm_minutes
+M: "HH:MM" thành phút.
+F: Tách và tính.
+K: Biểu diễn giờ bằng số nguyên.
+E: Chuỗi sai định dạng ném `ValueError`.
+--- _pick_slot
+M: Chọn một khối liên tục tốt nhất.
+F: Trượt cửa sổ bước 15 phút trên mỗi khoảng trống; nếu có khung giờ yêu cầu thì bắt nằm trong (hoặc khớp đúng khi qua đêm) và ưu tiên khớp giờ bắt đầu; bỏ khối trùng `excluded`; so khóa `(điểm, start)`.
+K: Sliding window; tuple comparison.
+E: Chỉ có một trong hai đầu khung giờ thì trả `None`.
+--- _clip_gaps_to_clock_window
+M: Giao khoảng trống với khung giờ hằng ngày.
+F: Duyệt từng ngày, hỗ trợ qua đêm.
+K: Interval intersection.
+E: Phần qua đêm bắt đầu từ ngày trước khoảng trống không được xét.
+--- _subtract
+M: Trừ các khoảng bị loại khỏi khoảng trống.
+F: Với mỗi excluded, cắt mỗi gap thành tối đa 2 mảnh.
+K: Interval subtraction O(n*m).
+E: Mảnh sau cắt có thể lệch lưới hoặc quá ngắn.
+--- split_task
+M: Chia task thành nhiều khối.
+F: Đệ quy: chọn mảnh lớn nhất (<= cap), tránh để đuôi < `min_block`; chừa giờ nghỉ quanh mảnh (làm tròn lên bội bước); quá 6 mảnh hoặc không đủ chỗ thì `None`.
+K: Greedy + đệ quy, không quay lui toàn phần nên có thể bỏ sót nghiệm.
+E: Quên `min_break` tạo các khối dính nhau.
+--- _ancestor_slots
+M: Mọi khung đã đề xuất trong chuỗi reschedule.
+F: Đi theo `parent_id`, lọc owner, chống vòng bằng `seen`.
+K: Duyệt danh sách liên kết trong DB.
+E: Một truy vấn mỗi tổ tiên.
+--- get_proposal
+M: Lấy proposal theo owner.
+F: Không có thì `ProposalError(404)`.
+K: Anti-IDOR.
+E: Không đáng kể.
+--- _require_live_task
+M: Task đã soft delete thì cấm thao tác.
+F: Kiểm `deleted_at`.
+K: Toàn vẹn tham chiếu mềm.
+E: Soft delete không kích hoạt cascade của DB.
+--- _is_past
+M: Giờ bắt đầu đã qua quá dung sai chưa.
+F: So với `now` (hoặc hiện tại) trừ 15 phút.
+K: Time hook cho test.
+E: Bỏ tham số `now` làm test phụ thuộc đồng hồ.
+--- list_pending_proposals
+M: Đề xuất còn chờ.
+F: JOIN task, lọc owner hai phía, task còn sống, `PROPOSED`, chưa quá hạn; sắp theo giờ.
+K: SQLAlchemy join.
+E: Bản ghi cũ vẫn giữ status PROPOSED trong DB.
+--- create_proposal
+M: Tạo đề xuất (AI không ghi events).
+F: Kế thừa ngữ cảnh khi reschedule (chỉ đổi tên thì giữ nguyên giờ; đổi tên/thời lượng thì task mới); loại khung tổ tiên và khung đã hứa; lấy khoảng trống; có khung giờ yêu cầu thì ép trong khung, nếu không thì chọn khối, không được thì chia; tạo Task khi cần; ghi rationale; `flush`. Không chỗ thì `None`.
+K: Điều phối nhiều quy tắc; JSON column.
+E: Việc đánh dấu parent `RESCHEDULED` là trách nhiệm của caller (router assistant).
+--- _validate_slots_against_calendar
+M: Ném 409 nếu trùng.
+F: `find_conflicting_events`.
+K: Guard dùng chung.
+E: Không tự khóa lịch.
+--- _sanitize_proposal_title
+M: Làm sạch tiêu đề.
+F: Bỏ ký tự điều khiển; 1..255.
+K: Input sanitization.
+E: Không đáng kể.
+--- _to_vn_aware
+M: Chuẩn hóa múi giờ.
+F: Naive coi là VN.
+K: Quy ước đầu vào.
+E: Nhầm với dữ liệu DB naive UTC.
+--- update_proposal
+M: Sửa trực tiếp proposal đang chờ.
+F: Kiểm trạng thái; đổi title (sửa trên task); đổi giờ/thời lượng thì kiểm 15..720, không quá khứ, không trùng; xóa `extra_slots_json`.
+K: PATCH nghiệp vụ.
+E: Sửa title của task dùng chung ảnh hưởng mọi proposal cùng task; sửa giờ làm mất các khối đã chia.
+--- request_proposal_slot
+M: Tạo đề xuất con tại giờ người dùng yêu cầu.
+F: Kiểm trạng thái, khoảng, quá khứ (dung sai 5 phút), trùng; task mới nếu đổi tên/thời lượng; trùng giờ ngủ chỉ ghi chú; parent thành `RESCHEDULED`.
+K: Chuỗi phiên bản đề xuất.
+E: Dung sai quá khứ ở đây (5 phút) khác `PAST_TOLERANCE` (15).
+--- _create_events
+M: Kiểm trùng rồi chèn Event + Reminder.
+F: Mỗi khối một event `TASK`, `is_hard=False`; flush lấy id.
+K: Giao dịch nhiều dòng.
+E: Gọi ngoài khóa lịch có thể ghi trùng.
+--- confirm_proposal
+M: PROPOSED -> CONFIRMED nguyên tử.
+F: `UPDATE ... WHERE status=PROPOSED`; `rowcount != 1` thì 409; kiểm task sống, quá khứ, trùng; tạo events; task `SCHEDULED`. Lỗi sau đó được router rollback cả "claim".
+K: Compare-and-set chống double click.
+E: Gọi service mà không rollback khi lỗi sẽ giữ trạng thái CONFIRMED không có event.
+--- reject_proposal
+M: PROPOSED -> REJECTED.
+F: Cùng kỹ thuật claim.
+K: Idempotency lỗi 409.
+E: Không đáng kể.
+--- create_manual_event
+M: Đặt thủ công khi AI lỗi.
+F: Yêu cầu aware, tiêu đề, lưới 15 phút, không quá khứ, vừa khoảng; tạo Task `SCHEDULED`, Proposal `CONFIRMED`, event `MANUAL`.
+K: Giữ nhất quán mô hình dữ liệu dù không qua AI.
+E: Lưới được kiểm sau khi bỏ giây.
+--- sort_queue
+M: Sắp task theo ưu tiên ổn định.
+F: Khóa `(priority, thiếu created, created, id)`.
+K: Stable sort.
+E: So naive với aware ném `TypeError` (đã chuẩn hóa).
+--- sort_queue.sort_key
+M: Khóa so sánh một task.
+F: Đổi `created_at` sang VN, fallback `datetime.max`.
+K: Key function.
+E: Không đáng kể.
+--- BatchResult
+M: Kết quả xếp hàng loạt.
+F: proposals và unscheduled kèm lý do.
+K: Partial success.
+E: Không đáng kể.
+--- schedule_pending_tasks
+M: Cấp giờ cho mọi task pending, ưu tiên cao trước.
+F: Bỏ task đang chờ proposal hoặc có trạng thái cuối REJECTED/RESCHEDULED; sắp hàng; gọi `create_proposal` với khung đã hứa cộng đệm nghỉ; không chỗ thì ghi lý do.
+K: Greedy scheduling theo priority.
+E: Greedy không tối ưu toàn cục; N task là N lần quét lịch.

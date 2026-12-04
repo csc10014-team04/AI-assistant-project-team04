@@ -1,0 +1,384 @@
+=== sourceCode/FE/event_store.py
+**Vai trò.** Kho sự kiện phía client (thuần Python): khi đăng nhập lấy từ backend, khi chưa thì dùng dữ liệu demo; giữ thêm `suggestions` (khối đề xuất chưa trả lời) và thông báo cho màn hình qua listener. Singleton `store`.
+
+**Được dùng bởi:** `calendar_screen.py`, `search_screen.py`, `chat_screen.py`, `auth_screen.py`. **Test:** `tests/test_fe_event_store.py`.
+
+**Kiến thức:** observer pattern, cache theo cửa sổ thời gian, chia đôi khoảng khi chạm trần phân trang (kỹ thuật DE), khử trùng bản ghi, xử lý bất đồng bộ bằng bộ đếm pending.
+
+--- normalize
+M: Đưa event backend/mock về một hình dạng.
+F: Bỏ bản ghi thiếu giờ hợp lệ; suy `is_hard`, kẹp priority.
+K: Schema normalization.
+E: Thêm trường mới ở BE mà không thêm ở đây thì UI không thấy.
+--- EventStore
+M: Trạng thái dữ liệu lịch.
+F: events, suggestions, cờ demo, lỗi, cửa sổ cache, listener.
+K: Single source of truth.
+E: Sửa trực tiếp list mà không báo listener.
+--- EventStore.__init__
+M: Khởi tạo rỗng.
+F: `is_demo=True`.
+K: Không đáng kể.
+E: Không đáng kể.
+--- EventStore.set_events
+M: Thay danh sách và báo thay đổi.
+F: normalize, sắp theo chuỗi ISO, gọi listener.
+K: Sắp chuỗi ISO chỉ đúng khi cùng offset/định dạng.
+E: Trộn offset khác nhau làm sai thứ tự.
+--- EventStore.use_demo
+M: Nạp dữ liệu giả.
+F: Import trễ `mock_data`, xóa cache và suggestions.
+K: Demo mode phải gắn nhãn rõ.
+E: Người dùng tưởng dữ liệu thật.
+--- EventStore.by_date
+M: Nhóm theo ngày bắt đầu.
+F: `defaultdict(list)`.
+K: Index trong bộ nhớ.
+E: Sự kiện qua nửa đêm chỉ hiện ở ngày đầu.
+--- EventStore.on_change
+M: Đăng ký listener.
+F: Không thêm trùng.
+K: Observer.
+E: Không có hủy đăng ký.
+--- EventStore.refresh
+M: Tải lại quanh hôm nay (-31/+150 ngày).
+F: Chưa đăng nhập thì demo; gọi `_fetch_range`, rồi `refresh_suggestions`.
+K: Windowed sync.
+E: `start/end` gửi không offset, server hiểu là +07:00.
+--- EventStore.refresh.ok
+M: Nhận dữ liệu.
+F: Cập nhật cache và events.
+K: Callback.
+E: Không đáng kể.
+--- EventStore.refresh.fail
+M: Ghi lỗi.
+F: Giữ dữ liệu cũ.
+K: Stale data khi lỗi.
+E: UI không hiện `last_error`.
+--- EventStore.refresh_suggestions
+M: Tải proposal đang chờ thành khối SUGGESTED.
+F: Bung khối chính và `extra_slots`; lỗi thì xóa hết.
+K: Đồng bộ trạng thái (AGENTS.md 10.3).
+E: Quên gọi sau thao tác proposal.
+--- EventStore.refresh_suggestions.apply
+M: Gán và báo listener.
+F: Như trên.
+K: Không đáng kể.
+E: Không đáng kể.
+--- EventStore.refresh_suggestions.ok
+M: Chuyển proposal thành block.
+F: Dùng `normalize` với kind SUGGESTED.
+K: Mapping.
+E: Không đáng kể.
+--- EventStore._fetch_range
+M: Lấy đủ mọi event trong khoảng.
+F: Nếu trả đủ 200 thì chia đôi và hỏi lại; khử trùng theo id; gọi đúng một callback.
+K: Recursive partitioning, fan-out/fan-in bất đồng bộ.
+E: Hơn 200 event trong một ngày vẫn bị cắt.
+--- EventStore._fetch_range.request
+M: Gửi một yêu cầu con.
+F: Tăng `pending`, gọi API.
+K: Đếm in-flight.
+E: Không đáng kể.
+--- EventStore._fetch_range.request.ok
+M: Xử lý trang.
+F: Chia hoặc gom; khi `pending=0` thì hoàn tất.
+K: Thứ tự: tạo con trước khi giảm pending.
+E: Giảm trước khi tạo con sẽ hoàn tất sớm.
+--- EventStore._fetch_range.request.abort
+M: Dừng một lần duy nhất.
+F: Cờ `failed`.
+K: Idempotent failure.
+E: Không đáng kể.
+--- EventStore._fetch_range.request.failed
+M: Server từ chối.
+F: Lấy `detail`.
+K: Không đáng kể.
+E: Không đáng kể.
+--- EventStore._fetch_range.request.error
+M: Lỗi mạng.
+F: Gọi abort.
+K: Không đáng kể.
+E: Không đáng kể.
+--- EventStore.ensure_date_loaded
+M: Tải thêm khi xem ngoài cửa sổ.
+F: Trong cache thì thôi.
+K: Cache hit.
+E: Trong lúc đang tải có thể gọi trùng.
+
+=== sourceCode/FE/fallback.py
+**Vai trò.** Dự phòng phía client khi AI quá chậm/mất mạng (P1-9): giới hạn thời gian, parser offline tối giản, cắt khung trống theo thời lượng. Thuần Python.
+
+**Biến môi trường:** `ASSISTANT_AI_TIMEOUT` (mặc định 9 s). **Được dùng bởi:** `api_client.py`, `chat_screen.py`, `event_modals.py`. **Test:** `tests/test_fe_fallback.py`, `tests/test_frontend.py`.
+
+**Kiến thức:** defense in depth (client và server đều có timeout), trùng lặp có chủ ý với `services/nlu.py` (nguy cơ lệch hành vi).
+
+--- _has_clock_marker
+M: Khớp có dấu hiệu giờ thật không.
+F: Có buổi hoặc `h/giờ/:`.
+K: Phân biệt "5 đến 6 tiếng" và "5h đến 6h".
+E: Không đáng kể.
+--- _strip_clock
+M: Che giờ.
+F: Thay khoảng và mốc.
+K: Như NLU server.
+E: Không đáng kể.
+--- _hour24
+M: Sang 24h.
+F: Quy tắc am/pm/buổi.
+K: Không đáng kể.
+E: Khác nhẹ bản server ở "12 pm".
+--- parse_clock_window
+M: Khoảng giờ ra phút.
+F: Duyệt mọi khớp có marker, suy chiều.
+K: Không đáng kể.
+E: Giờ 24 được chấp nhận ở đầu cuối.
+--- parse_clock_constraint
+M: Thêm mốc một phía.
+F: Như server.
+K: Parity test.
+E: Sửa một bên quên bên kia.
+--- _ceil_15m
+M: Làm tròn lên lưới.
+F: Có giây thì lên phút kế.
+K: Không đáng kể.
+E: Không đáng kể.
+--- _range_minutes
+M: Độ dài khoảng.
+F: Hiệu hai đầu.
+K: Không đáng kể.
+E: Không đáng kể.
+--- clip_slot_to_window
+M: Đặt task đúng khung giờ yêu cầu trong khoảng trống đã chọn.
+F: Khung nằm trọn thì cắt; làm tròn; giới hạn theo thời lượng.
+K: Interval clipping.
+E: Không đủ chỗ thì trả khoảng ngắn hơn thời lượng.
+--- slice_slots_to_duration
+M: Cắt khoảng rộng thành khối.
+F: Ưu tiên trong khung yêu cầu, không có thì toàn khoảng; tối đa 12.
+K: Tương tự `_slice_fallback_slots` ở server.
+E: Không đáng kể.
+--- is_timeout
+M: Phân biệt timeout và không kết nối.
+F: Kiểm kiểu và chuỗi.
+K: Phân loại lỗi mạng.
+E: Thông báo bản địa hóa không chứa "timeout".
+--- _word_to_int
+M: Số bằng lời.
+F: Tra bảng.
+K: Không đáng kể.
+E: Không đáng kể.
+--- _extract_casual_duration
+M: Thời lượng thông tục.
+F: Như server.
+K: Không đáng kể.
+E: Không đáng kể.
+--- parse_request
+M: Parser offline cho picker thủ công.
+F: Trích thời lượng (mặc định 60), làm sạch tiêu đề, thêm khung giờ; `fallback_mode=True`.
+K: Best-effort extraction.
+E: Tiêu đề rỗng thành "Activity".
+
+=== sourceCode/FE/mock_data.py
+**Vai trò.** Danh sách `mock_events` giả cho chế độ demo khi chưa đăng nhập. Không có hàm. **Dùng bởi:** `event_store.use_demo`. **Cần học:** fixture/demo data; tuyệt đối không trộn với dữ liệu thật.
+
+=== sourceCode/FE/notifier.py
+**Vai trò.** Nhắc lịch cục bộ trên thiết bị (P2-9): hẹn timer, thông báo hệ thống, popup xác nhận/báo lại, báo audit về server, phối hợp với Android service qua `alarm_queue`.
+
+**Phụ thuộc:** `alarm_queue`; tùy chọn Kivy, `jnius`, `plyer`, `android.permissions`. **Test:** `tests/test_fe_notifier.py`.
+
+**Tình trạng:** phần Android (jnius, `AndroidService`) ghi rõ **chưa chạy trên máy thật**.
+
+**Kiến thức:** local notification so với push, Android NotificationChannel (API 26+), quyền POST_NOTIFICATIONS (API 33+), PendingIntent immutable, foreground service, dependency injection để test thời gian.
+
+--- get_snooze_interval
+M: Đọc phút báo lại.
+F: Biến module.
+K: Global setting.
+E: Không lưu qua lần mở app (tại module này).
+--- set_snooze_interval
+M: Đặt phút báo lại.
+F: Tối thiểu 1.
+K: `global`.
+E: Chuỗi không phải số ném `ValueError`.
+--- DeviceNotificationModal
+M: Popup nhắc với Confirm/Snooze, tự snooze sau 60 s.
+F: ModalView.
+K: Kivy widget tree.
+E: Không có Kivy thì lớp nền là `object`.
+--- DeviceNotificationModal.__init__
+M: Dựng UI và đồng hồ đếm.
+F: Nhãn, nút, `Clock.schedule_interval`.
+K: KivyMD 2.0 API.
+E: Quên hủy interval khi đóng.
+--- DeviceNotificationModal._tick
+M: Đếm ngược.
+F: Hết giờ gọi snooze.
+K: Timer.
+E: Không đáng kể.
+--- DeviceNotificationModal.confirm_action
+M: Xác nhận.
+F: Hủy đếm, đóng, callback.
+K: Không đáng kể.
+E: Không đáng kể.
+--- DeviceNotificationModal.snooze_action
+M: Báo lại.
+F: Tương tự, gọi `on_snooze`.
+K: Không đáng kể.
+E: Không đáng kể.
+--- _default_timer
+M: Hẹn giờ.
+F: `Clock.schedule_once` hoặc `threading.Timer`.
+K: UI thread và thread nền.
+E: Timer chết cùng process.
+--- _android_notify
+M: Thông báo native.
+F: jnius tạo channel, builder, PendingIntent.
+K: Pyjnius autoclass.
+E: Chỉ chạy trong build Android.
+--- _default_notify
+M: Thông báo theo nền tảng.
+F: Android native, rồi plyer, rồi print.
+K: Fallback chain.
+E: plyer im lặng trên một số máy.
+--- ReminderScheduler
+M: Quản lý timer theo event.
+F: Dependency inject reporter/notify/timer/now.
+K: Testability.
+E: Một timer mỗi event.
+--- ReminderScheduler.__init__
+M: Khởi tạo trạng thái.
+F: dict armed, epoch, set đã báo.
+K: Không đáng kể.
+E: Không đáng kể.
+--- ReminderScheduler.schedule
+M: Đặt báo.
+F: Hủy cũ; naive coi VN; quá 5 phút thì bỏ; hẹn timer; đăng ký Android; báo `scheduled`.
+K: Grace period.
+E: Hai thiết bị cùng báo.
+--- ReminderScheduler._is_valid_event_id
+M: id hợp lệ để gọi API.
+F: Số nguyên dương, không phải bool.
+K: Chặn id demo.
+E: Không đáng kể.
+--- ReminderScheduler.schedule_snooze
+M: Báo lại.
+F: Tính delay, hẹn, đăng ký Android.
+K: Không đáng kể.
+E: Không cập nhật `fire_at` trên server.
+--- ReminderScheduler._format_start_time
+M: Hiển thị "HH:MM (dd/mm)".
+F: Đổi `Z`, sang VN.
+K: Không đáng kể.
+E: Lỗi trả rỗng.
+--- ReminderScheduler.schedule_from_confirm
+M: Đặt báo từ response confirm.
+F: Ghép reminder với event theo id.
+K: Hợp đồng API.
+E: Đổi tên `event_id` ở BE.
+--- ReminderScheduler.cancel
+M: Hủy báo.
+F: Bỏ timer và bản ghi queue.
+K: Hai nơi lưu phải đồng bộ.
+E: Không đáng kể.
+--- ReminderScheduler.cancel_all
+M: Hủy tất cả.
+F: Lặp.
+K: Logout.
+E: Không đáng kể.
+--- ReminderScheduler.sync_from_backend
+M: Đồng bộ báo từ server.
+F: Báo cáo giao của service trước; lấy audit; hủy hết; đặt lại các nhắc chưa giao.
+K: Reconciliation.
+E: Lỗi mạng bị nuốt.
+--- ReminderScheduler.sync_from_backend._on_ok
+M: Xử lý danh sách.
+F: Bỏ đã giao hoặc service đã hiện; schedule.
+K: Dedup theo (id, epoch).
+E: Không đáng kể.
+--- ReminderScheduler.pending
+M: Id đang hẹn.
+F: Sắp.
+K: Không đáng kể.
+E: Không đáng kể.
+--- ReminderScheduler._fire
+M: Đến giờ.
+F: Giành từ service; thông báo; báo delivered; mở popup trên UI thread.
+K: Exactly-once ở mức ứng dụng chỉ gần đúng.
+E: Nội dung system notification chỉ gồm tiêu đề và số phút.
+--- ReminderScheduler._take_over_from_service
+M: Tránh hiện hai lần.
+F: Xóa khỏi queue, kiểm đã giao.
+K: Coordination qua file.
+E: Race được giảm bởi `claim_due`.
+--- ReminderScheduler.report_service_deliveries
+M: Báo server các nhắc service đã hiện.
+F: Đọc delivered; gửi kèm giờ; chỉ xóa khi server ack.
+K: Outbox/at-least-once.
+E: Không đăng nhập thì giữ lại.
+--- ReminderScheduler.apply_cancellations
+M: Hủy theo `cancelled_reminders`.
+F: Lặp.
+K: Server-driven invalidation.
+E: Không gọi sau re-import thì báo cũ còn.
+--- ReminderScheduler._on_confirmed
+M: Người dùng xác nhận.
+F: Báo delivered một lần.
+K: Idempotence.
+E: Không đáng kể.
+--- ReminderScheduler._on_snoozed
+M: Người dùng snooze.
+F: `schedule_snooze`.
+K: Không đáng kể.
+E: Không đáng kể.
+--- request_android_notification_permission
+M: Xin quyền thông báo.
+F: Chỉ trên Android; trả False trên PC.
+K: Runtime permission.
+E: Người dùng từ chối.
+--- _get_alarm_queue_path
+M: Đường dẫn queue chung.
+F: `getFilesDir` qua activity hoặc service; fallback.
+K: Android app-private storage.
+E: App và service ra hai đường khác nhau thì không thấy nhau.
+--- _device_queue
+M: Chỉ trả đường dẫn khi trên Android.
+F: Kiểm platform.
+K: Không đáng kể.
+E: Không đáng kể.
+--- android_alarm
+M: Ghi báo vào queue và khởi động service.
+F: `alarm_queue.put`; `AndroidService.start`.
+K: Tên gọi không phải `AlarmManager` thật.
+E: Nhà sản xuất tắt service để tiết kiệm pin.
+--- cancel_android_alarm
+M: Xóa khỏi queue.
+F: `alarm_queue.remove`.
+K: Không đáng kể.
+E: Không đáng kể.
+
+=== sourceCode/FE/service/main.py
+**Vai trò.** Foreground service Android: cứ 10 s đọc `alarm_queue.json` và hiện thông báo kể cả khi app đóng. Khai báo trong `buildozer.spec`. **Chưa được thử trên máy thật.**
+
+**Kiến thức:** vòng đời Android service, battery optimization, polling, `sys.path` trong p4a.
+
+--- _get_queue_path
+M: Đường dẫn queue từ phía service.
+F: `mService` rồi `mActivity`, fallback.
+K: Phải trùng với `notifier._get_alarm_queue_path`.
+E: Lệch đường dẫn.
+--- _send_notification
+M: Hiện thông báo.
+F: Channel, builder, PendingIntent; trả bool.
+K: Notification id.
+E: Thiếu quyền thông báo.
+--- _fire_alarm
+M: Xử lý một báo đã claim.
+F: Gửi; thất bại thì bỏ đánh dấu delivered.
+K: Compensating action.
+E: Báo thất bại không được xếp lại hàng.
+--- _run_loop
+M: Vòng chính.
+F: Chờ 3 s; lặp claim và fire; bắt lỗi để không chết.
+K: Daemon loop.
+E: Trễ tối đa khoảng 10 s.

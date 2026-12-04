@@ -1,0 +1,356 @@
+=== sourceCode/FE/calendar_screen.py
+**Vai trò.** Màn Lịch chính: lưới tháng, timeline tuần (2dp mỗi phút), banner deadline, khối SUGGESTED, chọn nhanh tháng/năm, menu thêm sự kiện/import.
+
+**Phụ thuộc:** `event_store.store`, `api_client`, `event_modals` (import trễ để tránh vòng), `side_bar_menu`.
+
+**Chạy riêng:** `python calendar_screen.py`.
+
+**Kiến thức:** custom widget, `FloatLayout` định vị tuyệt đối, hệ tọa độ Kivy (gốc dưới trái), `GridLayout`, `Clock.create_trigger`, observer `store.on_change`, `calendar.monthdatescalendar`.
+
+**Test:** `tests/test_frontend.py`, `tests/test_project_health.py::test_PH03...` (trước đây file từng có định nghĩa trùng).
+
+--- EventIndicatorLine
+M: Vạch màu chỉ loại sự kiện trong ô ngày.
+F: Hình chữ nhật cố định.
+K: Canvas.
+E: Không đáng kể.
+--- EventIndicatorLine.__init__
+M: Vẽ vạch.
+F: Màu truyền vào.
+K: Không đáng kể.
+E: Không đáng kể.
+--- EventIndicatorLine.update_canvas
+M: Đồng bộ.
+F: pos/size.
+K: Không đáng kể.
+E: Không đáng kể.
+--- HoverClickLabel
+M: Tiêu đề tháng/tuần bấm được, có hover.
+F: `ButtonBehavior`.
+K: Mixin.
+E: Hover chỉ có trên desktop.
+--- HoverClickLabel.__init__
+M: Dựng nhãn.
+F: `adaptive_size`.
+K: Auto sizing.
+E: Không đáng kể.
+--- HoverClickLabel.text
+M: Property đọc chuỗi hiển thị (getter).
+F: Trả `lbl.text`.
+K: `@property`.
+E: Không đáng kể.
+--- HoverClickLabel.text#2
+M: Setter của `text`.
+F: Gán, `texture_update`, chỉnh size.
+K: `@text.setter`.
+E: Quên cập nhật texture làm size sai.
+--- HoverClickLabel.on_parent
+M: Bind/unbind chuột theo vòng đời.
+F: Cờ `_is_bound`.
+K: Tránh rò rỉ listener trên `Window`.
+E: Không unbind gây memory leak.
+--- HoverClickLabel._on_mouse_pos
+M: Đổi màu khi hover.
+F: `collide_point`.
+K: Tọa độ cửa sổ so với widget.
+E: Không đổi hệ tọa độ trong layout lồng.
+--- NavTab
+M: Tab đáy (bản riêng của màn lịch).
+F: Giống ở chat/search.
+K: Trùng mã giữa các màn: cơ hội refactor.
+E: Sửa một nơi quên nơi khác.
+--- NavTab.__init__
+M: Dựng tab.
+F: Màu theo active.
+K: Không đáng kể.
+E: Không đáng kể.
+--- NavTab.update_canvas
+M: Đồng bộ.
+F: pos/size.
+K: Không đáng kể.
+E: Không đáng kể.
+--- NavTab.on_release
+M: Chuyển màn.
+F: Hướng theo chỉ số.
+K: Không đáng kể.
+E: Không đáng kể.
+--- DayNode
+M: Một ô ngày trong lưới tháng.
+F: `MDCard`, được tái sử dụng khi đổi tháng.
+K: Widget recycling.
+E: Không đáng kể.
+--- DayNode.__init__
+M: Dựng ô và đăng ký sự kiện.
+F: `register_event_type('on_release')`.
+K: Custom event.
+E: Thiếu method `on_release` mặc định gây lỗi.
+--- DayNode.update_data
+M: Gán ngày và style.
+F: Hôm nay, ngoài tháng.
+K: Không đáng kể.
+E: Không đáng kể.
+--- DayNode.set_events
+M: Vẽ vạch theo loại và dấu "!".
+F: Loại duy nhất, sắp theo `KIND_ORDER`.
+K: Tổng hợp để hiển thị.
+E: Không đáng kể.
+--- DayNode.on_touch_down
+M: Bắt đầu chạm.
+F: Bỏ qua cuộn chuột; grab.
+K: Phân biệt tap/scroll.
+E: Không đáng kể.
+--- DayNode.on_touch_up
+M: Nhận tap.
+F: Dịch chuyển < 10dp thì dispatch.
+K: Touch slop.
+E: Không đáng kể.
+--- DayNode.on_release
+M: Handler mặc định rỗng.
+F: pass.
+K: Kivy event.
+E: Không đáng kể.
+--- MonthItemButton
+M: Nút tháng.
+F: Đánh dấu tháng đang xem.
+K: Không đáng kể.
+E: Không đáng kể.
+--- MonthItemButton.__init__
+M: Dựng.
+F: Màu, nhãn.
+K: Không đáng kể.
+E: Không đáng kể.
+--- MonthItemButton.update_canvas
+M: Đồng bộ.
+F: pos/size.
+K: Không đáng kể.
+E: Không đáng kể.
+--- MonthYearSelectorModal
+M: Popup chọn tháng/năm.
+F: Lưới 12 tháng responsive.
+K: Responsive.
+E: Không đáng kể.
+--- MonthYearSelectorModal.__init__
+M: Kích thước theo PC/mobile.
+F: Gọi `setup_ui`.
+K: Không đáng kể.
+E: Không đáng kể.
+--- MonthYearSelectorModal.setup_ui
+M: Dựng lại toàn bộ.
+F: Header năm, lưới 3 hoặc 2 cột.
+K: Rebuild.
+E: Lambda cần `m=m`.
+--- MonthYearSelectorModal.update_bg
+M: Nền.
+F: pos/size.
+K: Không đáng kể.
+E: Không đáng kể.
+--- MonthYearSelectorModal.change_year
+M: Đổi năm.
+F: Rebuild.
+K: Không đáng kể.
+E: Không đáng kể.
+--- MonthYearSelectorModal.select_month
+M: Chọn tháng.
+F: Callback, đóng.
+K: Không đáng kể.
+E: Không đáng kể.
+--- WeekTimeSlotRow
+M: Một hàng giờ trong timeline.
+F: Cao 120dp.
+K: Thang thời gian.
+E: Không đáng kể.
+--- WeekTimeSlotRow.__init__
+M: Dựng hàng 7 cột có đường kẻ.
+F: Trigger cập nhật đường.
+K: Gom cập nhật.
+E: Lambda cần `c=cell`.
+--- WeekTimeSlotRow._update_cell_lines
+M: Vẽ viền ô.
+F: Đặt `points`.
+K: Static method.
+E: Không đáng kể.
+--- EventBlock
+M: Khối sự kiện trên timeline.
+F: Màu theo kind, SUGGESTED mờ và có "?".
+K: Mã hóa trực quan.
+E: Sự kiện chồng nhau vẽ đè lên nhau.
+--- EventBlock.__init__
+M: Dựng khối.
+F: Tiêu đề kèm phòng, font theo bề rộng, dấu quan trọng.
+K: Không đáng kể.
+E: Chữ dài bị cắt.
+--- EventBlock.update_canvas
+M: Vẽ bóng, nền, viền, vạch ngăn.
+F: Tính lại `text_size`.
+K: Layout thủ công.
+E: Không đáng kể.
+--- EventBlock.on_release
+M: Bấm khối.
+F: SUGGESTED chuyển sang chat; khác mở chi tiết.
+K: Import trễ tránh vòng import.
+E: Không đáng kể.
+--- DeadlineListModal
+M: Danh sách deadline cùng ngày.
+F: Modal.
+K: Không đáng kể.
+E: Không đáng kể.
+--- DeadlineListModal.__init__
+M: Dựng danh sách.
+F: Cao theo số mục, tối đa 400dp.
+K: ScrollView.
+E: Không đáng kể.
+--- DeadlineListModal._open_detail
+M: Mở chi tiết.
+F: Đóng rồi mở `EventDetailModal`.
+K: Không đáng kể.
+E: Không đáng kể.
+--- DeadlineBanner
+M: Banner deadline đầu cột.
+F: Một hoặc nhiều ("DLS:n").
+K: Không đáng kể.
+E: Không đáng kể.
+--- DeadlineBanner.__init__
+M: Dựng banner.
+F: Rút gọn tiêu đề, dấu quan trọng.
+K: Truncation.
+E: Không đáng kể.
+--- DeadlineBanner.update_canvas
+M: Đồng bộ.
+F: pos/size.
+K: Không đáng kể.
+E: Không đáng kể.
+--- DeadlineBanner.on_release
+M: Mở danh sách hoặc chi tiết.
+F: Theo số lượng.
+K: Không đáng kể.
+E: Không đáng kể.
+--- CalendarHomeScreen
+M: Màn lịch chính.
+F: Quản lý tháng/tuần hiển thị.
+K: View controller.
+E: Không đáng kể.
+--- CalendarHomeScreen.__init__
+M: Trạng thái ngày, đăng ký listener, hoãn dựng.
+F: `store.on_change`.
+K: Observer.
+E: Listener gọi trước khi UI dựng (đã guard).
+--- CalendarHomeScreen.build_ui
+M: Dựng khung.
+F: Top bar, month view, week view, add menu, nav.
+K: Layout lớn.
+E: Không đáng kể.
+--- CalendarHomeScreen._update_top_menu_bg
+M: Nền top bar.
+F: Guard `hasattr`.
+K: Không đáng kể.
+E: Không đáng kể.
+--- CalendarHomeScreen.update_add_btn_bg
+M: Nền nút thêm.
+F: pos/size.
+K: Không đáng kể.
+E: Không đáng kể.
+--- CalendarHomeScreen.open_add_menu
+M: Mở menu thêm.
+F: `open`.
+K: Không đáng kể.
+E: Không đáng kể.
+--- CalendarHomeScreen.add_menu_callback
+M: Xử lý lựa chọn.
+F: Mở thêm sự kiện hoặc import; nhận nhãn Việt/Anh.
+K: So chuỗi nhãn.
+E: Đổi nhãn quên cập nhật.
+--- CalendarHomeScreen.update_top_title
+M: Tiêu đề theo view.
+F: Tháng hoặc khoảng tuần.
+K: Định dạng ngày.
+E: Không đáng kể.
+--- CalendarHomeScreen.on_pre_enter
+M: Vẽ lại trước khi hiện.
+F: Redraw.
+K: Không đáng kể.
+E: Không đáng kể.
+--- CalendarHomeScreen.on_enter
+M: Refresh dữ liệu.
+F: Hoãn 50 ms.
+K: Fetch on focus.
+E: Nhiều request khi chuyển tab liên tục.
+--- CalendarHomeScreen._redraw_events
+M: Vẽ lại view hiện tại.
+F: Guard chưa dựng.
+K: Không đáng kể.
+E: Không đáng kể.
+--- CalendarHomeScreen.on_menu_or_back
+M: Nút trái: menu hoặc về tháng.
+F: Theo view.
+K: Không đáng kể.
+E: Không đáng kể.
+--- CalendarHomeScreen.on_day_selected
+M: Mở tuần chứa ngày.
+F: Tính thứ Hai.
+K: `weekday()`.
+E: Không đáng kể.
+--- CalendarHomeScreen.render_month_view
+M: Vẽ lưới tháng.
+F: Gom event theo ngày; gán vào node; ẩn node thừa.
+K: Index theo ngày.
+E: Tháng 6 tuần cần đủ 42 node.
+--- CalendarHomeScreen.render_week_view
+M: Vẽ tiêu đề tuần rồi nạp event.
+F: Nhãn thứ, đậm hôm nay.
+K: Không đáng kể.
+E: Không đáng kể.
+--- CalendarHomeScreen.load_week_events
+M: Vẽ khối của tuần.
+F: Lọc theo cột; deadline vào banner; còn lại `EventBlock`; hoãn tính vị trí.
+K: Mapping thời gian sang tọa độ.
+E: Giờ dùng theo offset trong chuỗi, không đổi múi giờ máy.
+--- CalendarHomeScreen.recalculate_event_positions
+M: Tính x/y/size.
+F: Cột = (rộng − 32dp)/7; y tính từ đỉnh vì gốc ở dưới.
+K: Hình học layout.
+E: Chạy khi rộng chưa xác định (đã guard).
+--- CalendarHomeScreen._ensure_loaded_for
+M: Đảm bảo có dữ liệu cho ngày.
+F: `store.ensure_date_loaded`.
+K: Không đáng kể.
+E: Không đáng kể.
+--- CalendarHomeScreen.change_time_period
+M: Lùi/tiến tháng hoặc tuần.
+F: Theo view.
+K: Không đáng kể.
+E: Không đáng kể.
+--- CalendarHomeScreen.shift_week_view_by_day
+M: Dịch tuần theo ngày (vuốt).
+F: Cộng delta.
+K: Không đáng kể.
+E: Tuần có thể không bắt đầu thứ Hai.
+--- CalendarHomeScreen.change_month
+M: Đổi tháng, qua năm.
+F: Kẹp 1..12.
+K: Không đáng kể.
+E: Không đáng kể.
+--- CalendarHomeScreen.open_month_selector
+M: Mở popup.
+F: Truyền năm/tháng.
+K: Không đáng kể.
+E: Không đáng kể.
+--- CalendarHomeScreen.on_month_selected_from_modal
+M: Áp lựa chọn.
+F: Tải và vẽ.
+K: Không đáng kể.
+E: Không đáng kể.
+--- CalendarHomeScreen.reset_view
+M: Reset khi logout.
+F: Về tháng hiện tại.
+K: Không đáng kể.
+E: Không đáng kể.
+--- TestApp
+M: Harness chạy riêng.
+F: Khối `__main__`.
+K: Không đáng kể.
+E: Không đáng kể.
+--- TestApp.build
+M: Trả màn lịch.
+F: Theme.
+K: Không đáng kể.
+E: Không đáng kể.

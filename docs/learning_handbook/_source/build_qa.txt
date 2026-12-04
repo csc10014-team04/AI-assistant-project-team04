@@ -1,0 +1,496 @@
+=== sourceCode/BE/Dockerfile
+Image production của backend: `python:3.12-slim`, cài Tesseract + `vie`/`eng`, cài `requirements-backend.txt`, copy mã, `uvicorn main:app` cổng 8080. **Cần học:** layer cache (copy requirements trước), image slim, quyền (container chạy root vì không đặt `USER`). **Test:** PH07, PH08.
+
+=== sourceCode/BE/.dockerignore
+Loại `.venv`, cache, `.env`, `logs/`, `tests/`, `data/rag/` khỏi build context để không nướng bí mật hay index cá nhân vào image. `data/academic_profiles` vẫn được copy.
+
+=== sourceCode/BE/requirements-backend.txt
+Phụ thuộc runtime của backend (khoảng phiên bản). **Cần học:** semantic versioning, ghim phiên bản, vì sao `cryptography` cần cho MySQL 8 và Fernet.
+
+=== requirements-fullStack.txt
+Bộ cài cho developer: backend, `-r requirements-endUser.txt`, pytest, beautifulsoup4. Python 3.12 hoặc 3.13. vLLM cài riêng trên Linux/WSL2 có GPU. Test PH06 kiểm import của BE có trong file này.
+
+=== requirements-endUser.txt
+Chỉ UI: Kivy 2.3.1, KivyMD 2.0.0 và các gói đi kèm, `requests`, `plyer`, `pywin32`. Kivy trên Windows có wheel tới cp313.
+
+=== sourceCode/FE/buildozer.spec
+**Vai trò.** Cấu hình đóng gói APK: package `org.team04.universityassistant`, `source.include_exts = py,png,jpg,jpeg,kv,atlas,json,xml`, requirements ghim, API 34/min 26, NDK 27b, `arm64-v8a,armeabi-v7a`, quyền, foreground service `service/main.py`, `network_security_config.xml`.
+
+**Cảnh báo bảo mật:** vì `json` nằm trong `include_exts` và `source.dir = .`, build trực tiếp từ thư mục đang dùng sẽ đóng gói `auth_session.json` và `chat_history_db.json` vào APK. Build từ bản clone sạch.
+
+**Đã kiểm:** các comment tiếng Việt ở phần đầu file đang bị lỗi mã hóa (mojibake); các dòng cấu hình đọc được. **Chưa thử:** APK trên máy thật.
+
+**Cần học:** Buildozer, python-for-android, Android SDK/NDK, ABI, permission.
+
+=== sourceCode/FE/android_res/xml/network_security_config.xml
+Cho phép HTTP cleartext cho mọi domain để thử qua LAN/emulator. Khi phát hành nên dùng HTTPS và tắt cleartext hoặc chỉ mở theo `domain-config`. **Lưu ý:** spec dùng `android.add_resources`; chưa kiểm trong APK rằng manifest thực sự tham chiếu `networkSecurityConfig`.
+
+=== .github/workflows/build_android.yml
+**Vai trò.** CI build APK debug trên Ubuntu khi push `main`/`Front-end` có đổi `sourceCode/FE/**` hoặc chạy tay: làm sạch file phiên, Python 3.12, Java 17, SDK, buildozer, clone và vá python-for-android cho Python 3.12, cache, build, upload artifact `university-life-assistant-apk`.
+
+**Ghi chú:** `git clone` p4a nhánh mặc định không ghim commit nên bản vá có thể hỏng (assert sẽ báo); workflow không chạy pytest; trạng thái chạy trên GitHub chưa được kiểm trong lần viết tài liệu này.
+
+**Cần học:** GitHub Actions (trigger, job, step, cache, artifact), shell, vá mã build.
+
+=== .gitignore
+Quy tắc bỏ qua: bytecode, venv, `.env`, `*.log`, `*.spec` (lưu ý `buildozer.spec` vẫn được theo dõi vì đã add trước/ép add), `sourceCode/BE/logs/`, `sourceCode/BE/data/`, file phiên và lịch sử chat của FE.
+
+=== .gitattributes
+Chuẩn hóa xuống dòng LF cho file text, đánh dấu nhị phân cho ảnh/PDF. **Cần học:** CRLF/LF trên Windows (AGENTS.md 10.6).
+
+=== AGENTS.md
+Hợp đồng kiến trúc bắt buộc (file khóa, anti-IDOR, mô hình lịch, state machine proposal, parser, múi giờ, soft delete, fallback AI, PIC, guardrail). Fresher đọc trước khi sửa bất kỳ gì.
+
+=== sourceCode/BE/AGENTS.md
+Bản luật tương tự đặt trong thư mục backend.
+
+=== scripts/check_readmes.py
+**Vai trò.** Kiểm mọi README: không rỗng, không nêu thành viên đã rời, README gốc liệt kê đủ nhóm, link tương đối tồn tại. **Chạy:** `python scripts/check_readmes.py --list`.
+
+--- readmes
+M: Danh sách README.
+F: `rglob` bỏ thư mục môi trường.
+K: pathlib.
+E: Không bỏ `.claude/` nên bản sao worktree cũng bị quét.
+--- broken_links
+M: Link hỏng trong một README.
+F: Regex link Markdown; bỏ URL ngoài; kiểm tồn tại.
+K: Link checking.
+E: Link tới file chỉ có ở máy cục bộ vẫn qua ở máy đó.
+--- problems
+M: Gom mọi vấn đề.
+F: Rỗng, thành viên cũ, link, đội hình.
+K: Không đáng kể.
+E: Danh sách đội phải cập nhật tay.
+--- main
+M: CLI, exit 1 khi có lỗi.
+F: `--list`.
+K: CI-friendly exit code.
+E: Không đáng kể.
+
+=== QA  docs/api_checks.py
+**Vai trò.** Kiểm black-box API trên backend **đang chạy** (auth, IDOR, event, assistant, manual, search, import, AI outage, latency). Tạo user `qa_*` thật: chỉ dùng database bỏ đi. Ghi `api_check_results.json`.
+
+**Chạy:** `python "QA  docs\api_checks.py" --base http://127.0.0.1:8080`. **Cần học:** black-box testing, mã HTTP, percentile.
+
+--- iso
+M: Datetime ra chuỗi +07:00.
+F: `strftime`.
+K: ISO 8601.
+E: Không đáng kể.
+--- Client
+M: HTTP client nhỏ cho kiểm thử.
+F: Giữ base URL.
+K: requests.
+E: Không đáng kể.
+--- Client.__init__
+M: Lưu base.
+F: Bỏ `/` cuối.
+K: Không đáng kể.
+E: Không đáng kể.
+--- Client.call
+M: Gọi và đo thời gian.
+F: Trả status, headers, body, ms.
+K: `perf_counter`.
+E: Không đáng kể.
+--- check
+M: Ghi một kết quả.
+F: Append và in.
+K: Test reporting.
+E: Không đáng kể.
+--- new_user
+M: Đăng ký user tạm.
+F: Tên ngẫu nhiên.
+K: Test data.
+E: Trùng tên ngẫu nhiên; mật khẩu thử phải đạt chính sách.
+--- run
+M: Chạy toàn bộ kịch bản.
+F: Tuần tự theo nhóm; lưu JSON; exit code.
+K: Scenario testing.
+E: Kết quả phụ thuộc model thật.
+--- run.commit
+M: Commit một lô import thử.
+F: Dựng một dòng CLASS.
+K: Không đáng kể.
+E: Không đáng kể.
+--- run.exact
+M: Đếm event đúng tiêu đề.
+F: Qua search.
+K: Verification qua API.
+E: Search có xếp hạng, lọc đúng tiêu đề.
+--- run.pc
+M: Percentile.
+F: Nearest rank, bỏ NaN.
+K: p50/p95/p99.
+E: Ít mẫu.
+
+=== QA  docs/db_checks.py
+**Vai trò.** Kiểm trên MySQL thật: differential test 200 lịch ngẫu nhiên giữa `find_user_free_slots` và engine thuần, cô lập/soft delete/tùy chọn, cascade. Tạo và xóa user `QA_db_checks_*`. **Cần học:** differential testing, seed cố định.
+
+--- check
+M: Ghi kết quả.
+F: Append và in.
+K: Không đáng kể.
+E: Không đáng kể.
+--- mk_user
+M: User thử kèm preference.
+F: add + flush.
+K: FK.
+E: Không đáng kể.
+--- add_event
+M: Thêm event thử.
+F: Chuyển UTC; tùy chọn soft delete.
+K: Không đáng kể.
+E: Không đáng kể.
+--- slots
+M: TimeSlot ra tuple để so.
+F: List comprehension.
+K: Không đáng kể.
+E: Không đáng kể.
+--- main
+M: Chạy 3 nhóm kiểm và dọn dẹp.
+F: `finally` xóa user thử.
+K: Cleanup.
+E: Xóa theo `LIKE` trên database thật phải cẩn thận.
+
+=== QA  docs/kb_quality.py
+**Vai trò.** Đo chất lượng dữ liệu bảng `kb_*` (khối lượng, completeness, uniqueness, consistency, privacy, grounding, currentness, coverage), xuất JSON và mẫu CSV để hai người chấm. Chỉ đọc DB. **Cần học (DE):** ISO/IEC 25012, khoảng tin cậy Wilson, Cohen's kappa, SQL tổng hợp.
+
+--- load_env
+M: Đọc `.env` triển khai.
+F: Regex KEY=VALUE.
+K: Không in giá trị bí mật.
+E: Không đáng kể.
+--- connect
+M: Kết nối PyMySQL.
+F: Cổng 3307.
+K: DB-API.
+E: Mặc định user root khi thiếu `.env`.
+--- fold
+M: Chuẩn hóa so khớp.
+F: Bỏ dấu.
+K: Không đáng kể.
+E: Không đáng kể.
+--- wilson
+M: Khoảng tin cậy tỉ lệ.
+F: Công thức Wilson.
+K: Thống kê.
+E: n=0 trả NaN.
+--- pct
+M: Chuỗi "k/n = %".
+F: Kèm CI.
+K: Báo cáo.
+E: Không đáng kể.
+--- main
+M: Chạy mọi phép đo.
+F: Truy vấn, tổng hợp, ghi file.
+K: Data quality pipeline.
+E: Ghi đè kết quả đã commit.
+--- main.q
+M: Chạy SQL trả list dict.
+F: Cursor.
+K: Tham số hóa.
+E: Tên bảng/cột được chèn bằng f-string (chỉ từ hằng trong mã).
+--- main.one
+M: Một giá trị.
+F: Hàng đầu cột đầu.
+K: Không đáng kể.
+E: Rỗng ném lỗi.
+--- main.page_text
+M: Text trang nguồn đã fold (có cache).
+F: Đọc file theo `markdown_file`.
+K: Memoization.
+E: Thiếu file trả None.
+
+=== QA  docs/locustfile.py
+**Vai trò.** Kịch bản tải Locust: mỗi user đăng ký, gửi prompt xếp lịch (trọng số 3, rồi confirm/reject ngẫu nhiên) và tìm giờ trống (2). **Chạy:** `pip install locust` rồi `locust -f "QA  docs/locustfile.py" --host http://127.0.0.1:8080`. Kết quả mẫu ở `slo_*.csv`. **Cần học:** load testing, SLO, think time.
+
+--- SingleStudentUser
+M: Người dùng ảo.
+F: `wait_time` 1-2 s.
+K: `HttpUser`.
+E: Tạo rất nhiều tài khoản thật.
+--- SingleStudentUser.on_start
+M: Đăng ký và lấy token.
+F: POST register.
+K: Setup per user.
+E: Không đáng kể.
+--- SingleStudentUser.schedule_with_ai
+M: Luồng xếp lịch.
+F: `catch_response`; confirm/reject.
+K: Đặt tên endpoint gộp.
+E: Confirm 409 bị tính lỗi.
+--- SingleStudentUser.check_free_slots
+M: Tìm giờ trống ngày mai.
+F: POST free-slots.
+K: Tải không dùng LLM.
+E: Không đáng kể.
+
+=== QA  docs/repro_clarification_deadlock.py
+**Vai trò.** Script tái hiện bug lịch sử B-15 (deadlock DDL trên `pending_clarifications`). Docstring nhắc `_ensure_clarification_table` trong router assistant; mã hiện tại không còn hàm này, nên đây là tài liệu lịch sử. **Phá hủy** (DROP TABLE, KILL connection): chỉ chạy trên DB bỏ đi. **Cần học:** metadata lock của MySQL, `SHOW PROCESSLIST`.
+
+--- root_conn
+M: Kết nối root.
+F: Đọc mật khẩu từ `.env`.
+K: Quyền quản trị.
+E: Không dùng trên DB chung.
+--- main
+M: Drop bảng, gọi API, in lock, sửa lại.
+F: Timeout 15 s là dấu hiệu bug.
+K: Reproduction script.
+E: Dựa vào `init.sql` để tạo lại bảng.
+
+=== QA  docs/run_qa.ps1
+**Vai trò.** Một lệnh chạy mọi bộ test, mỗi bộ một tiến trình (vì hai `conftest.py` và test Kivy có thể làm sập process), đánh giá NLU luật, tùy chọn coverage/lint/benchmark, log vào `last_run\`. **Chạy:** `.\"QA  docs"\run_qa.ps1 -Coverage -Lint`. **Cần học:** tham số PowerShell, exit code. Hàm PowerShell: `Test-Import`, `Add-Result`, `Run-Pytest` (không nằm trong phạm vi kiểm `ast`).
+
+=== QA  docs/requirements-qa.txt
+Công cụ QA: pytest, pytest-cov, pyflakes, ruff, mypy, bandit, radon, sqlglot, beautifulsoup4.
+
+=== tests/requirements-ci.txt
+Gói thêm cho CI runner (pytest).
+
+=== tests/README.md
+Mô tả bộ test hệ thống, cách chạy, ánh xạ file -> ID ca kiểm. Ghi kết quả lần chạy gần nhất của nhóm (2026-12-02: 985 pass, 25 skip); tài liệu này không chạy lại toàn bộ.
+
+=== sourceCode/BE/tests/README.md
+Cách dùng fixture MySQL/SQLite, savepoint isolation, `PERSIST_TEST_DATA`, `REQUIRE_MYSQL`. Một số đoạn nhắc `test_search_engine.py` chưa tồn tại.
+
+=== sourceCode/BE/README.md
+Tài liệu trung tâm của nhóm backend: cài đặt, cấu trúc, phân công PIC, API. **Lưu ý:** `BE_team_task_description.md` có lệnh `pip install -r ../../requirements.txt` nhưng gốc repo chỉ có `requirements-fullStack.txt` và `requirements-endUser.txt`.
+
+=== sourceCode/BE/BE_team_task_description.md
+Bảng phân công Phase 1/2 và logic nền tảng. Xem lưu ý về file requirements ở mục README backend.
+
+=== sourceCode/BE/feature_information_searching.md
+Đặc tả tính năng tìm kiếm (SQL + vector 2 tầng, RAG học vụ).
+
+=== sourceCode/BE/feature_scheduling_with_ai.md
+Đặc tả tính năng xếp lịch với AI (NLU, bộ nhớ từ chối, sort-and-sweep).
+
+=== sourceCode/BE/feature_techniques_and_rag_guide.md
+Cẩm nang regex, vector, RAG và chẩn đoán.
+
+=== sourceCode/BE/test_prompts_scheduling_with_ai.md
+Bộ câu thử thủ công cho tính năng xếp lịch.
+
+=== sourceCode/BE/test_scenarios_stage0.md
+Kịch bản kiểm thử thủ công giai đoạn 0.
+
+=== sourceCode/BE/test_scenarios_stage1.md
+Kịch bản kiểm thử thủ công giai đoạn 1.
+
+=== sourceCode/BE/assets/schedule_query.puml
+Nguồn PlantUML sơ đồ luồng tra cứu. Render bằng PlantUML.
+
+=== sourceCode/BE/assets/schedule_query.svg
+Ảnh sơ đồ xuất từ file `.puml` tương ứng.
+
+=== sourceCode/BE/assets/scheduling_with_AI.puml
+Nguồn PlantUML sơ đồ xếp lịch với AI.
+
+=== sourceCode/BE/assets/scheduling_with_AI.svg
+Ảnh sơ đồ xuất từ `.puml`.
+
+=== sourceCode/BE/bench_results.json
+Kết quả benchmark đã lưu (đầu ra của `bench_pure.py`). Số đo phụ thuộc máy.
+
+=== sourceCode/README.md
+Giới thiệu cấu trúc `sourceCode/`.
+
+=== sourceCode/FE/README.md
+Cách chạy app, cấu hình địa chỉ server, bảng file, giới hạn đã biết (APK và nhắc lịch chưa thử máy thật; service không tự khởi động sau reboot).
+
+=== sourceCode/FE/assets/icon.ico
+Icon Windows (dùng khi đóng gói `.exe`; build chưa được thử).
+
+=== sourceCode/FE/assets/icon.png
+Icon Android/app (`buildozer.spec`).
+
+=== sourceCode/FE/assets/logo.png
+Logo màn đăng nhập (`auth_screen.py`).
+
+=== README.md
+README gốc: đội, kiến trúc, bắt đầu nhanh cho người dùng và host, OAuth, cấu hình, xử lý sự cố. Nên đọc trước handbook.
+
+=== database/README.md
+Giải thích thư mục dữ liệu ngoài `sourceCode`.
+
+=== database/UniInfo/README.md
+Mô tả dữ liệu công khai đã thu thập.
+
+=== database/UniInfo/index.json
+Chỉ mục trang đã crawl (site, url, title, file, fetched_at, sha256). Sinh bởi `kb_crawler.rebuild_index`; không sửa tay.
+
+=== database/UniInfo/structured/achievements.json
+Thành tích/công bố/nhóm nghiên cứu trích bởi `kb_extract.py`, nạp bởi `kb_load.py` vào `kb_achievements`.
+
+=== database/UniInfo/structured/departments.json
+Bộ môn, nạp vào `kb_departments`.
+
+=== database/UniInfo/structured/faculties.json
+Mô tả khoa, cập nhật `kb_faculties`.
+
+=== database/UniInfo/structured/lecturers.json
+Giảng viên (tên, học vị, chức vụ, bộ môn, bio, nguồn). Dữ liệu công khai nhưng vẫn là dữ liệu cá nhân.
+
+=== database/UniInfo/structured/programs.json
+Chương trình đào tạo, nạp vào `kb_programs`.
+
+=== database/user_data/README.md
+Quy định không commit dữ liệu người dùng thật.
+
+=== database/user_data/.gitignore
+Chặn mọi thứ trừ README và mẫu giả.
+
+=== database/user_data/samples/timetable_sample.csv
+Mẫu thời khóa biểu 9 cột dữ liệu giả.
+
+=== docs/README.md
+Mục lục thư mục `docs`. **Lưu ý:** nhắc "guides 1-6"; các file `docs/Guide_*.md` hiện chỉ có ở máy cục bộ (bị loại bởi `.git/info/exclude`), bản clone mới sẽ không có.
+
+=== docs/architecture.md
+Mô tả kiến trúc hệ thống.
+
+=== docs/UI_design_and_BE_integration.md
+Thiết kế UI và hợp đồng tích hợp FE-BE.
+
+=== docs/RUN_AND_HEALTH_CHECK.md
+Cách chạy và kiểm tra sức khỏe từng thành phần.
+
+=== docs/ACADEMIC_QNA_SEARCH_MATRIX.md
+Ma trận câu hỏi học vụ để kiểm tìm kiếm/RAG.
+
+=== docs/Subagent_Test_Generation_Prompt.md
+Prompt dùng để sinh test bằng tác tử AI.
+
+=== docs/BE_feedback/Harry_audit_fixes_for_Lam.txt
+Ghi chú audit và đề xuất sửa gửi PIC.
+
+=== docs/Database_and_AI_Host_Code_Guide.docx
+Tài liệu Word hướng dẫn mã Database và AI host (file nhị phân; handbook không trích nội dung).
+
+=== docs/Tester_Code_Guide.docx
+Tài liệu Word cho tester (nhị phân; không trích).
+
+=== docs/Problem_analysis.pdf
+Phân tích bài toán (nhị phân; không trích).
+
+=== docs/SLO_team04.pdf
+Tài liệu SLO của nhóm (nhị phân; không trích).
+
+=== docs/duties.pdf
+Phân công nhiệm vụ (nhị phân; không trích).
+
+=== QA  docs/QA_README.md
+Tóm tắt nhanh cách chạy QA, vị trí các phép đo, vấn đề đã biết (đợt 19/11, phần lớn đã được sửa theo ghi chú 02/12).
+
+=== QA  docs/QA_Guide.md
+Hướng dẫn QA từng bước.
+
+=== QA  docs/QA_Report.md
+Báo cáo QA.
+
+=== QA  docs/BE_QA.md
+Quy tắc và ca kiểm phía backend.
+
+=== QA  docs/FE_QA.md
+Ca kiểm phía frontend.
+
+=== QA  docs/QA_Test_Summary_Report.pdf
+Báo cáo tổng kết test (PDF, không trích).
+
+=== QA  docs/Simulation_Evaluation_Test_Team04.pdf
+Phiếu mô phỏng/đánh giá/test (PDF, không trích).
+
+=== QA  docs/SLO_Report_Draft.docx
+Bản nháp báo cáo SLO (Word, không trích).
+
+=== QA  docs/SLO_Report_Official_EN.docx
+Báo cáo SLO tiếng Anh (Word, không trích).
+
+=== QA  docs/SLO_Report_Team_VI.docx
+Báo cáo SLO tiếng Việt (Word, không trích).
+
+=== QA  docs/api_check_results.json
+Đầu ra đã lưu của `api_checks.py`.
+
+=== QA  docs/bench_results.json
+Đầu ra đã lưu của benchmark.
+
+=== QA  docs/kb_quality_results.json
+Đầu ra đã lưu của `kb_quality.py`.
+
+=== QA  docs/kb_sample_for_review.csv
+Mẫu ngẫu nhiên có seed để người chấm đối chiếu trang nguồn.
+
+=== QA  docs/last_run/nlu_llm_runs.json
+Kết quả đo NLU với model thật đã lưu.
+
+=== QA  docs/real_user_prompts.jsonl
+Câu thật từ người thử (dữ liệu đánh giá).
+
+=== QA  docs/slo_1user_exceptions.csv
+Đầu ra Locust: ngoại lệ, kịch bản 1 người dùng.
+
+=== QA  docs/slo_1user_failures.csv
+Đầu ra Locust: request lỗi, 1 người dùng.
+
+=== QA  docs/slo_1user_stats.csv
+Đầu ra Locust: thống kê độ trễ/RPS, 1 người dùng.
+
+=== QA  docs/slo_1user_stats_history.csv
+Đầu ra Locust: chuỗi thời gian, 1 người dùng.
+
+=== QA  docs/slo_sim_exceptions.csv
+Đầu ra Locust: ngoại lệ, kịch bản mô phỏng.
+
+=== QA  docs/slo_sim_failures.csv
+Đầu ra Locust: request lỗi, mô phỏng.
+
+=== QA  docs/slo_sim_stats.csv
+Đầu ra Locust: thống kê, mô phỏng.
+
+=== QA  docs/slo_sim_stats_history.csv
+Đầu ra Locust: chuỗi thời gian, mô phỏng.
+
+=== QA  docs/proof of test and bugs/RAG.png
+Ảnh minh chứng kiểm RAG.
+
+=== QA  docs/proof of test and bugs/data quality.png
+Ảnh minh chứng đo chất lượng dữ liệu.
+
+=== QA  docs/proof of test and bugs/deadline phải là vàng nhưng lưu dạng task tím.png
+Ảnh bug: deadline hiển thị sai loại.
+
+=== QA  docs/proof of test and bugs/dđể sau 1h test prompt lại thì AI bận và không đọc được event nữa.png
+Ảnh bug: sau một thời gian AI báo bận và không đọc được event.
+
+=== QA  docs/proof of test and bugs/encrypt.png
+Ảnh minh chứng mã hóa.
+
+=== QA  docs/proof of test and bugs/giao diện chat thoả điều kiện.png
+Ảnh giao diện chat đạt yêu cầu.
+
+=== QA  docs/proof of test and bugs/giao diện có địa chỉ server (xoá khi deploy).png
+Ảnh giao diện hiện địa chỉ server (cần ẩn khi phát hành).
+
+=== QA  docs/proof of test and bugs/không upload được file png.png
+Ảnh bug upload PNG.
+
+=== QA  docs/proof of test and bugs/lỗi connect server (thường xuyên).png
+Ảnh lỗi kết nối server.
+
+=== QA  docs/proof of test and bugs/parser.png
+Ảnh minh chứng parser.
+
+=== QA  docs/proof of test and bugs/split_task .png
+Ảnh minh chứng chia nhỏ task.
+
+=== QA  docs/proof of test and bugs/vẫn check được conflict khi AI bận.png
+Ảnh: kiểm trùng lịch vẫn hoạt động khi AI bận.
+
+=== QA  docs/proof of test and bugs/Độ chính xác bộ phân tích câu lệnh.png
+Ảnh số đo độ chính xác NLU.
+
+=== QA  docs/proof of test and bugs/độ trễ.png
+Ảnh số đo độ trễ.

@@ -1,0 +1,177 @@
+=== sourceCode/BE/services/search_engine.py
+**Vai trò.** Ba phần: (1) tìm lịch cá nhân bằng SQL + vector, không LLM (PIC khoi); (2) hỏi đáp học vụ bằng RAG đầy đủ trên bảng `kb_*` và vector index dùng chung `owner_id=0` (PIC khoi); (3) engine tìm khung giờ trống xác định (PIC lam).
+
+**Phụ thuộc:** `database`, `models`, `services.rag`, `kb_models`, `llm_config`, `inference_queue`, `privacy`, `normalizer`, `temporal`, `ai_logging`, `telemetry`; tùy chọn `sentence_transformers`.
+
+**Biến môi trường:** `ENABLE_NEURAL_SEARCH_FALLBACK`, `SEARCH_NEURAL_EMBED_MODEL`, cùng các biến LLM.
+
+**Kiến thức:** information retrieval (lexical, vector, hybrid, rerank), RAG (retrieve -> pack -> generate -> cite), grounding và từ chối trả lời, interval merging, `zip_longest` để xen kẽ nguồn.
+
+**Test:** `tests/test_be_ingestion_search.py`, `test_rag_quality.py`, `test_scheduling_engine.py`, `test_free_slots_accuracy.py`, `test_kb_structured.py`, `sourceCode/BE/tests/test_events_and_search_coverage.py`; eval `tests/search_eval.jsonl`.
+
+**Các hằng số cần hiểu:** `VECTOR_SIMILARITY_THRESHOLD=0.25`, `NEURAL_FALLBACK_THRESHOLD=0.42`, `MIN_TIER1_RESULTS=1`, `MAX_RAG_CONTEXT_CHARS=2400`; các từ điển `COURSE_ABBREVIATIONS`, `SEMANTIC_CONCEPT_CLUSTERS`, `_KB_ABBREVIATIONS` là nơi bổ sung tri thức miền.
+
+--- _expand_course_abbreviations
+M: Mở rộng viết tắt môn thành tên đầy đủ.
+F: Khóa dài trước, thay nguyên từ không phân biệt hoa thường.
+K: Query expansion.
+E: Biên dịch regex mỗi lần gọi (tốn CPU); viết tắt trùng từ thường.
+--- _extract_concept_tags
+M: Gắn nhãn khái niệm cho văn bản.
+F: Fold; khớp cụm từ hoặc tiền tố mã môn với cụm trong `SEMANTIC_CONCEPT_CLUSTERS`.
+K: Ontology thủ công.
+E: Thiếu cụm thì môn không được nhóm.
+--- _build_semantic_vector
+M: Vector có tăng trọng số khái niệm.
+F: Nối nhãn lặp 2 lần rồi `rag.embed`.
+K: Feature boosting.
+E: Tăng quá mức làm mọi môn cùng nhóm giống nhau.
+--- _cosine_similarity
+M: Độ tương đồng.
+F: Tích vô hướng.
+K: Cosine trên vector đã chuẩn hóa.
+E: `zip` cắt âm thầm khi khác chiều (model neural và hash).
+--- is_scheduling_command
+M: Câu trong tab Search có phải lệnh xếp lịch.
+F: Chuẩn hóa rồi regex.
+K: Intent routing.
+E: Câu hỏi quy chế có chữ "đăng ký lịch" có thể bị định tuyến nhầm.
+--- _compute_neural_fallback_scores
+M: Điểm từ sentence-transformer khi tầng 1 ít kết quả.
+F: Lazy load một lần nếu bật cờ; mọi lỗi trả 0.
+K: Tiered retrieval, lazy singleton.
+E: Lần đầu có thể tải model từ Internet; không có trong requirements.
+--- _detect_time_of_day
+M: Buổi trong câu tìm.
+F: Regex.
+K: Filter extraction.
+E: "tối" trong "tối đa".
+--- _detect_event_kind
+M: Suy loại thi/deadline.
+F: Regex marker rõ ràng.
+K: Chỉ lọc khi chắc.
+E: Không đáng kể.
+--- optimize_search_query
+M: Câu tìm tự do thành bộ lọc có cấu trúc.
+F: Sanitize, normalize, mở viết tắt; tách phòng, ngày (cho phép quá khứ), buổi, loại; phần còn lại là từ khóa.
+K: Query understanding.
+E: Buổi chỉ áp dụng khi có ngày.
+--- _compute_lexical_score
+M: Điểm khớp từ.
+F: Cụm nguyên 1.0; nếu không thì 0.85 × tỉ lệ token trúng.
+K: Token overlap.
+E: Token 1 ký tự bị bỏ (ví dụ "1" trong "vật lý 1").
+--- execute_local_search
+M: Tìm sự kiện của user.
+F: SQL lọc owner/thời gian/kind/phòng; không từ khóa trả theo thời gian; có từ khóa: lexical + vector, bỏ hit thuần vector khi đã có lexical cho truy vấn cụ thể; fallback neural; sắp theo điểm rồi giờ; ghi `_scores` vào dict filter.
+K: Hybrid ranking, SQL pre-filter.
+E: Hàm sửa dict đầu vào; embed mọi ứng viên mỗi request. `ilike` với `%` hay `_` trong phòng được hiểu là wildcard.
+--- verify_and_format_search_results
+M: Kiểm lại bất biến và serialize.
+F: Lọc lần hai; đổi giờ VN; gắn điểm.
+K: Defense in depth.
+E: Không đáng kể.
+--- _is_academic_rag_refusal
+M: Câu trả lời có phải từ chối hoàn toàn.
+F: Khớp mẫu từ chối trên bản bỏ dấu; có "tuy nhiên/ngoài ra" kèm nội dung đủ dài thì không coi là từ chối.
+K: Output classification.
+E: Mô hình đổi cách diễn đạt sẽ lọt.
+--- _get_academic_kb_dir
+M: Thư mục index học vụ.
+F: `RAG_DIR/academic_kb` trừ khi truyền vào.
+K: Test isolation.
+E: Volume Docker phải giữ thư mục này.
+--- ingest_academic_document
+M: Nạp tài liệu vào KB dùng chung.
+F: `rag.ingest_file(0, ...)`.
+K: Namespace dùng chung.
+E: Tài liệu sai nội dung ảnh hưởng mọi user.
+--- _expand_kb_abbreviations
+M: Ghép mã môn bị tách và mở viết tắt học vụ.
+F: "CSC 10001" thành "CSC10001"; mở viết tắt môn rồi viết tắt KB.
+K: Normalization.
+E: "may", "exam" tiếng Anh/Việt bị dịch ngoài ý.
+--- _contains_whole_phrase
+M: Cụm xuất hiện nguyên từ.
+F: Lookaround.
+K: Regex.
+E: Không đáng kể.
+--- _is_direct_entity_lookup
+M: Truy vấn ngắn chỉ hỏi tên/mã.
+F: 1..5 token và không có cụm hỏi quy định/vai trò.
+K: Routing heuristic.
+E: Không đáng kể.
+--- _is_personal_schedule_query
+M: Câu hỏi lịch cá nhân lạc sang tab học vụ.
+F: Không có từ khóa học vụ và khớp mẫu đại từ/ngày.
+K: Guard clause.
+E: Câu có cả hai loại bị coi là học vụ.
+--- _pack_rag_context
+M: Đóng gói ngữ cảnh trong ngân sách ký tự.
+F: Đánh số nguồn, cắt đoạn cuối.
+K: Context window budgeting (vLLM chạy cửa sổ khoảng 2048 token theo ghi chú trong mã).
+E: Ký tự không phải token; tiếng Việt tốn nhiều token hơn.
+--- _token_set
+M: Tập token.
+F: `re.findall(\w+)`.
+K: Không đáng kể.
+E: Không đáng kể.
+--- _retrieve_structured_kb_hits
+M: Tìm trong bảng `kb_*` đã duyệt.
+F: Nạp khoa/bộ môn/nguồn; giảng viên active + APPROVED cùng thành tích; bộ môn, chương trình, môn APPROVED; chấm điểm theo khớp tên/vai trò/token; định dạng thành `Hit` kèm URL nguồn; mọi lỗi trả rỗng.
+K: Scoring thủ công, lineage thành citation.
+E: Tải cả bảng mỗi truy vấn; `except Exception` che lỗi schema; bảng khoa không lọc review.
+--- _is_english_academic_query
+M: Có nên dịch câu hỏi.
+F: Có dấu tiếng Việt thì False; bỏ mã môn; đếm từ gợi ý Anh/Việt không dấu.
+K: Language identification theo từ điển.
+E: Câu ngắn mơ hồ.
+--- _translate_query_to_vietnamese_keywords
+M: Dịch câu tiếng Anh sang từ khóa Việt qua LLM.
+F: Timeout <= 4 s, endpoint riêng, qua broker, log; lỗi trả rỗng.
+K: Query translation.
+E: Thêm một lượt LLM làm tăng độ trễ.
+--- ask_academic_knowledge_base
+M: Pipeline RAG 6 bước.
+F: Sanitize/normalize; chuyển hướng lệnh xếp lịch và câu cá nhân; dịch nếu tiếng Anh; lấy hit cấu trúc + vector, tỉa khi hỏi đích danh, xen kẽ và khử trùng; đóng gói; gọi LLM (temperature 0.1, 300 token); chặn từ chối sai; lỗi: ghi `AiErrorLog` (flush), JSONL, trả trích đoạn với `fallback_mode=True`.
+K: Grounded generation, citation, graceful degradation.
+E: Router phải commit để giữ log; không có hit thì trả "không tìm thấy" mà không gọi LLM.
+--- _align_up_to_step
+M: Làm tròn lên lưới.
+F: Có giây thì cộng 1 phút trước, rồi lên bội.
+K: Không bao giờ lùi vào khoảng bận.
+E: Khác `database.round_up_to_15m` ở xử lý giây.
+--- _align_down_to_step
+M: Làm tròn xuống.
+F: Bỏ giây, trừ phần dư.
+K: Như trên.
+E: Không đáng kể.
+--- _build_sleep_intervals
+M: Khoảng ngủ hằng ngày trong cửa sổ.
+F: Hỗ trợ qua đêm (bắt đầu từ ngày trước), cắt theo cửa sổ; hai mốc bằng nhau tức tắt.
+K: Recurring interval generation.
+E: Giờ ngủ diễn giải theo VN.
+--- find_free_slots
+M: Khoảng trống >= thời lượng.
+F: Lấy sự kiện chặn, nới theo giờ nghỉ; thêm giờ ngủ; sort và merge; quét khe; căn lưới; O(n log n).
+K: Merge intervals (bài toán kinh điển).
+E: Giờ nghỉ không áp cho giờ ngủ; kết quả là khoảng trống lớn, chưa cắt theo thời lượng.
+--- find_user_free_slots
+M: Bản có DB của engine.
+F: Đọc preference; truy vấn event với đệm giờ nghỉ; gọi `find_free_slots` theo giờ VN.
+K: Tách IO khỏi thuật toán.
+E: `respect_preferences=False` bỏ cả giờ ngủ, giờ nghỉ và bước lưới.
+
+=== sourceCode/BE/tools/__init__.py
+File rỗng đánh dấu package `tools`.
+
+=== sourceCode/BE/tools/eval_nlu.py
+**Vai trò.** Đánh giá độ chính xác NLU trên `tests/data/nlu_eval.jsonl` (offline bằng luật hoặc với LLM thật). **Chạy:** trong `sourceCode/BE`: `..\..\.venv\Scripts\python.exe -m tools.eval_nlu --help`.
+
+**Kiến thức (ML eval):** tập đánh giá JSONL, accuracy theo trường, so baseline luật với LLM, tránh rò rỉ few-shot vào tập test.
+
+--- evaluate
+M: Chạy tập 200 câu qua NLU và tính độ chính xác.
+F: `rules_only=True` dùng `rule_based_understand` trên câu đã normalize, ngược lại `understand_prompt` với mốc thời gian cố định (thứ Hai 19/10/2026 09:00 +07:00); đếm intent/duration/date_hint đúng, số fallback và số cụm ngày không có trong câu (`bad_dates`).
+K: Đánh giá xác định (fixed clock), schema adherence, temporal hallucination, `argparse` đơn giản qua `sys.argv`.
+E: Chạy chế độ LLM khi vLLM tắt sẽ đo fallback chứ không đo model; timeout được nới lên 20 s trong script nên không phản ánh SLO.

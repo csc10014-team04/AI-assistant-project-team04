@@ -1,0 +1,436 @@
+=== sourceCode/FE/side_bar_menu.py
+**Vai trò.** Menu bên trái: tùy chọn xếp lịch (giờ ngủ/dậy, nghỉ, khối tối đa, chương trình học, snooze), mở hàng đợi task, tài khoản (đổi username/mật khẩu, xóa, đăng xuất).
+
+**Cảnh báo bắt buộc (AGENTS.md 10.2):** `SideBarMenu` là lớp **đang chạy**; `SchedulePreferencesDialog` là lớp **cũ**. Sửa state/widget phải làm trong `SideBarMenu`. `SimpleTimePicker` không thấy được gọi từ file FE nào khác (tìm bằng grep).
+
+**Phụ thuộc:** `api_client`, `event_store`, `notifier`, `event_modals` (import trễ). **Lưu cục bộ:** `api.store` khóa `user_preferences_<id>`, `snooze_settings`.
+
+**Kiến thức:** drawer animation, local-first rồi đồng bộ server, proxy object tương thích ngược, `Spinner/DropDown`.
+
+**Test:** `tests/test_study_program.py` (SP12 kiểm AST), `tests/test_frontend.py`.
+
+--- _perform_local_signout
+M: Đăng xuất an toàn ở client.
+F: Đóng sidebar; hủy báo; reset các màn (chat không gọi reset server); logout hoặc xóa phiên; về demo; chuyển màn auth.
+K: Thứ tự cleanup để không đua request sau khi mất token.
+E: Mọi lỗi bị nuốt; màn mới thêm cần bổ sung vào danh sách reset.
+--- AccountSettingsModal
+M: Modal quản lý tài khoản.
+F: Ba khu: username, mật khẩu, xóa.
+K: Hành động nhạy cảm cần mật khẩu.
+E: Không đáng kể.
+--- AccountSettingsModal.__init__
+M: Dựng form.
+F: Các TextField mật khẩu và nút.
+K: `password=True`.
+E: Không đáng kể.
+--- AccountSettingsModal._set_status
+M: Thông báo.
+F: Màu theo lỗi.
+K: Không đáng kể.
+E: Không đáng kể.
+--- AccountSettingsModal._do_update_username
+M: Đổi username.
+F: Kiểm >=3; gọi API.
+K: Không đáng kể.
+E: 409 trùng.
+--- AccountSettingsModal._do_update_username._ok
+M: Lưu username mới.
+F: `save_session`.
+K: Không đáng kể.
+E: Không đáng kể.
+--- AccountSettingsModal._do_change_password
+M: Đổi mật khẩu.
+F: Kiểm >=8; API.
+K: Token mới.
+E: Không đáng kể.
+--- AccountSettingsModal._do_change_password._ok
+M: Lưu token mới.
+F: `save_session`.
+K: Rotation.
+E: Không lưu thì phiên chết.
+--- AccountSettingsModal._do_delete_account
+M: Xóa tài khoản.
+F: Gửi `confirm=True`.
+K: Không đảo ngược.
+E: Chỉ một lần bấm, không có bước xác nhận thứ hai trong hàm này.
+--- AccountSettingsModal._do_delete_account._ok
+M: Dọn cục bộ.
+F: Đóng và signout không gọi logout.
+K: Không đáng kể.
+E: Lịch sử chat cục bộ của user vẫn còn trên máy.
+--- UserAccountWidget
+M: Ô tài khoản cuối sidebar.
+F: Bấm để mở rộng.
+K: Accordion.
+E: Không đáng kể.
+--- UserAccountWidget.__init__
+M: Dựng.
+F: Tên hiển thị, nút Account/Logout.
+K: Không đáng kể.
+E: Không đáng kể.
+--- UserAccountWidget._set_expanded
+M: Mở/đóng.
+F: Chỉnh height/opacity/disabled.
+K: Ẩn mà vẫn nhận chạm nếu không disable.
+E: Không đáng kể.
+--- UserAccountWidget.on_release
+M: Toggle.
+F: Theo height.
+K: Không đáng kể.
+E: Không đáng kể.
+--- UserAccountWidget.open_account_settings
+M: Mở modal.
+F: Thu gọn trước.
+K: Không đáng kể.
+E: Không đáng kể.
+--- UserAccountWidget.do_logout
+M: Logout.
+F: `_perform_local_signout`.
+K: Không đáng kể.
+E: Không đáng kể.
+--- SimpleTimePicker
+M: Lưới giờ 15 phút (4 cột).
+F: Modal.
+K: Không đáng kể.
+E: Có vẻ không còn được dùng.
+--- SimpleTimePicker.__init__
+M: Dựng 96 nút.
+F: Responsive.
+K: Không đáng kể.
+E: Không đáng kể.
+--- SimpleTimePicker._choose
+M: Chọn giờ.
+F: Callback `(time, mode)`.
+K: Không đáng kể.
+E: Callback chữ ký khác được thử ở nhánh except.
+--- DownwardDropDown
+M: DropDown luôn mở xuống.
+F: Giới hạn cao 160dp.
+K: Override định vị.
+E: Gần đáy màn hình bị che.
+--- DownwardDropDown.__init__
+M: Cấu hình.
+F: max_height, auto_width.
+K: Không đáng kể.
+E: Không đáng kể.
+--- DownwardDropDown._reposition
+M: Đặt vị trí.
+F: Tọa độ cửa sổ của widget.
+K: `to_window`.
+E: Phụ thuộc method private của Kivy.
+--- DownwardSpinnerOption
+M: Style mục chọn.
+F: Cao 38dp.
+K: Không đáng kể.
+E: Không đáng kể.
+--- DownwardSpinnerOption.__init__
+M: Style.
+F: Màu.
+K: Không đáng kể.
+E: Không đáng kể.
+--- DurationSpinnerModal
+M: Chọn số phút theo bước.
+F: Spinner và nút ±; alias `DurationGridPickerModal`.
+K: Alias tương thích.
+E: Không đáng kể.
+--- DurationSpinnerModal.__init__
+M: Dựng với danh sách giá trị hợp lệ.
+F: Từ min đến max theo step.
+K: Không đáng kể.
+E: Giá trị hiện tại ngoài danh sách.
+--- DurationSpinnerModal._update_spinner_border
+M: Viền.
+F: pos/size.
+K: Không đáng kể.
+E: Không đáng kể.
+--- DurationSpinnerModal._decrement
+M: Lùi một bước.
+F: Chỉ số.
+K: Không đáng kể.
+E: Không đáng kể.
+--- DurationSpinnerModal._increment
+M: Tiến một bước.
+F: Chỉ số.
+K: Không đáng kể.
+E: Không đáng kể.
+--- DurationSpinnerModal._on_spinner_text
+M: Đồng bộ khi chọn từ dropdown.
+F: Parse "n mins".
+K: Không đáng kể.
+E: Không đáng kể.
+--- DurationSpinnerModal._confirm
+M: Xác nhận.
+F: Callback, đóng.
+K: Không đáng kể.
+E: Không đáng kể.
+--- SchedulePreferencesDialog
+M: (Cũ) hộp thoại tùy chọn.
+F: Không phải đường chạy chính.
+K: Dead/legacy code.
+E: Sửa ở đây không có hiệu lực.
+--- SchedulePreferencesDialog.__init__
+M: Dựng dialog cũ.
+F: Nút giờ, nghỉ, khối.
+K: Không đáng kể.
+E: Không đáng kể.
+--- SchedulePreferencesDialog.tf_break
+M: Proxy `.text` cho mã cũ.
+F: Trả `_TfProxy`.
+K: Adapter.
+E: Không đáng kể.
+--- SchedulePreferencesDialog.tf_break._TfProxy
+M: Đối tượng giả text field.
+F: Đọc/ghi `break_minutes`.
+K: Proxy.
+E: Không đáng kể.
+--- SchedulePreferencesDialog.tf_break._TfProxy.__init__
+M: Giữ parent.
+F: Gán.
+K: Không đáng kể.
+E: Không đáng kể.
+--- SchedulePreferencesDialog.tf_break._TfProxy.text
+M: Getter.
+F: Chuỗi số phút.
+K: property.
+E: Không đáng kể.
+--- SchedulePreferencesDialog.tf_break._TfProxy.text#2
+M: Setter.
+F: Ép int và cập nhật nhãn.
+K: property setter.
+E: Giá trị sai bị bỏ qua.
+--- SchedulePreferencesDialog.tf_max_duration
+M: Proxy cho khối tối đa.
+F: Như trên.
+K: Adapter.
+E: Không đáng kể.
+--- SchedulePreferencesDialog.tf_max_duration._TfProxy
+M: Lớp proxy.
+F: Như trên.
+K: Proxy.
+E: Không đáng kể.
+--- SchedulePreferencesDialog.tf_max_duration._TfProxy.__init__
+M: Giữ parent.
+F: Gán.
+K: Không đáng kể.
+E: Không đáng kể.
+--- SchedulePreferencesDialog.tf_max_duration._TfProxy.text
+M: Getter.
+F: Chuỗi.
+K: property.
+E: Không đáng kể.
+--- SchedulePreferencesDialog.tf_max_duration._TfProxy.text#2
+M: Setter.
+F: Ép int.
+K: property.
+E: Không đáng kể.
+--- SchedulePreferencesDialog.show_time_picker
+M: Chọn giờ ngủ/dậy.
+F: `Time30mPickerModal`.
+K: Không đáng kể.
+E: Không đáng kể.
+--- SchedulePreferencesDialog.on_time_save
+M: Lưu giờ.
+F: Cập nhật nhãn.
+K: Không đáng kể.
+E: Không đáng kể.
+--- SchedulePreferencesDialog.show_break_picker
+M: Chọn nghỉ.
+F: Picker 0..360.
+K: Không đáng kể.
+E: Không đáng kể.
+--- SchedulePreferencesDialog.on_break_save
+M: Lưu.
+F: Gán.
+K: Không đáng kể.
+E: Không đáng kể.
+--- SchedulePreferencesDialog.show_max_duration_picker
+M: Chọn khối.
+F: 15..720.
+K: Không đáng kể.
+E: Không đáng kể.
+--- SchedulePreferencesDialog.on_max_duration_save
+M: Lưu.
+F: Gán.
+K: Không đáng kể.
+E: Không đáng kể.
+--- SchedulePreferencesDialog.save_preferences
+M: Gửi lên server.
+F: Payload.
+K: Không đáng kể.
+E: Không gửi `study_program` ở bản cũ nếu không có.
+--- SideBarMenu
+M: Sidebar đang dùng.
+F: ModalView trượt từ trái.
+K: Active runtime class.
+E: Xem cảnh báo.
+--- SideBarMenu.__init__
+M: Dựng toàn bộ sidebar.
+F: Header, tùy chọn, chương trình, snooze, tasks, tài khoản.
+K: Hàm dài; đọc theo khối.
+E: Không đáng kể.
+--- SideBarMenu._update_header_canvas
+M: Nền header.
+F: pos/size.
+K: Không đáng kể.
+E: Không đáng kể.
+--- SideBarMenu._on_snooze_changed
+M: Đổi giờ/phút snooze.
+F: Parse, tính phút, `set_snooze_interval`, lưu.
+K: Input sanitization.
+E: Chuỗi rỗng coi 0, tối thiểu 1.
+--- SideBarMenu.tf_break
+M: Proxy tương thích.
+F: Như lớp cũ.
+K: Adapter.
+E: Không đáng kể.
+--- SideBarMenu.tf_break._TfProxy
+M: Lớp proxy.
+F: Đọc/ghi `break_minutes`.
+K: Proxy.
+E: Không đáng kể.
+--- SideBarMenu.tf_break._TfProxy.__init__
+M: Giữ parent.
+F: Gán.
+K: Không đáng kể.
+E: Không đáng kể.
+--- SideBarMenu.tf_break._TfProxy.text
+M: Getter.
+F: Chuỗi.
+K: property.
+E: Không đáng kể.
+--- SideBarMenu.tf_break._TfProxy.text#2
+M: Setter.
+F: Cập nhật nút.
+K: property.
+E: Không đáng kể.
+--- SideBarMenu.tf_max_duration
+M: Proxy khối tối đa.
+F: Như trên.
+K: Adapter.
+E: Không đáng kể.
+--- SideBarMenu.tf_max_duration._TfProxy
+M: Lớp proxy.
+F: Như trên.
+K: Proxy.
+E: Không đáng kể.
+--- SideBarMenu.tf_max_duration._TfProxy.__init__
+M: Giữ parent.
+F: Gán.
+K: Không đáng kể.
+E: Không đáng kể.
+--- SideBarMenu.tf_max_duration._TfProxy.text
+M: Getter.
+F: Chuỗi.
+K: property.
+E: Không đáng kể.
+--- SideBarMenu.tf_max_duration._TfProxy.text#2
+M: Setter.
+F: Cập nhật nút.
+K: property.
+E: Không đáng kể.
+--- SideBarMenu.show_time_picker
+M: Chọn giờ.
+F: Lấy giờ hiện tại từ nhãn nút rồi mở picker.
+K: Không đáng kể.
+E: Đọc trạng thái từ chuỗi nhãn là mong manh.
+--- SideBarMenu.on_time_save
+M: Nhận giờ.
+F: Cập nhật nhãn.
+K: Không đáng kể.
+E: Không đáng kể.
+--- SideBarMenu.set_program
+M: Đặt chương trình học.
+F: Chỉ giá trị hợp lệ.
+K: Whitelist.
+E: Không đáng kể.
+--- SideBarMenu.toggle_program
+M: Đổi qua lại.
+F: Hai giá trị.
+K: Không đáng kể.
+E: Chỉ lưu server khi bấm Save.
+--- SideBarMenu._open_tasks_queue
+M: Mở hàng đợi.
+F: `TasksQueueModal`.
+K: Import trễ.
+E: Không đáng kể.
+--- SideBarMenu.show_break_picker
+M: Picker nghỉ.
+F: 0..360 bước 15.
+K: Không đáng kể.
+E: Không đáng kể.
+--- SideBarMenu.on_break_save
+M: Lưu giá trị.
+F: Nhãn.
+K: Không đáng kể.
+E: Không đáng kể.
+--- SideBarMenu.show_max_duration_picker
+M: Picker khối.
+F: 15..720.
+K: Không đáng kể.
+E: Không đáng kể.
+--- SideBarMenu.on_max_duration_save
+M: Lưu.
+F: Nhãn.
+K: Không đáng kể.
+E: Không đáng kể.
+--- SideBarMenu.save_preferences
+M: Lưu cục bộ rồi gửi server.
+F: Parse nhãn; ghi store; POST nếu đăng nhập.
+K: Local-first.
+E: Xung đột cục bộ/server: server thắng khi tải.
+--- SideBarMenu.save_preferences.on_ok
+M: Đồng bộ theo server.
+F: Cập nhật nhãn và thông báo.
+K: Reconcile.
+E: Không đáng kể.
+--- SideBarMenu.save_preferences.on_fail
+M: Server từ chối.
+F: Hiện lỗi 4 s.
+K: Không đáng kể.
+E: Không đáng kể.
+--- SideBarMenu.save_preferences.on_local_only
+M: Offline.
+F: Thông báo.
+K: Không đáng kể.
+E: Không tự đẩy lại sau.
+--- SideBarMenu.load_preferences
+M: Nạp cục bộ rồi server.
+F: Khóa theo user.
+K: Cache-then-network.
+E: Không đáng kể.
+--- SideBarMenu.load_preferences.on_server_pref
+M: Áp tùy chọn server.
+F: Cập nhật UI và store.
+K: Không đáng kể.
+E: Không đáng kể.
+--- SideBarMenu.update_canvas
+M: Nền.
+F: pos/size.
+K: Không đáng kể.
+E: Không đáng kể.
+--- SideBarMenu.open
+M: Mở có hiệu ứng, nạp tùy chọn và snooze.
+F: Animate x.
+K: Không đáng kể.
+E: Không đáng kể.
+--- SideBarMenu.animate_close
+M: Trượt ra.
+F: Cờ chống lặp.
+K: Không đáng kể.
+E: Như `ChatHistorySideBar.animate_close`.
+--- SideBarMenu.on_touch_down
+M: Chạm ngoài ô tài khoản thì thu gọn.
+F: Gọi super.
+K: Event bubbling.
+E: Không đáng kể.
+--- TestApp
+M: Harness mở sidebar.
+F: Khối `__main__`.
+K: Không đáng kể.
+E: Không đáng kể.
+--- TestApp.build
+M: Màn có một nút mở sidebar.
+F: Trả screen.
+K: Không đáng kể.
+E: Không đáng kể.

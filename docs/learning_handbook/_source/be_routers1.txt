@@ -1,0 +1,384 @@
+=== sourceCode/BE/routers/__init__.py
+Đánh dấu thư mục `routers` là package Python; chỉ chứa comment. **Kiến thức:** package và import tuyệt đối khi chạy từ `sourceCode/BE`.
+
+=== sourceCode/BE/routers/events.py
+**Vai trò.** `/api/v1/events` (tạo thủ công, sửa, soft delete, audit nhắc) và `/api/v1/user/preferences` (đọc/lưu ràng buộc, gồm phân tích câu tiếng Việt/Anh bằng regex). PIC: lam.
+
+**Phụ thuộc:** `database`, `routers.reminders` (`ReminderChange`, `_audit`, `fire_time`), `services.validator` (`find_conflicting_events`, `lock_user_calendar`). **Client:** `FE/api_client.py`, `calendar_screen.py`, `event_modals.py`, `side_bar_menu.py`.
+
+**Quy tắc:** mọi thời gian không có offset được hiểu là +07:00; `DEADLINE` luôn thời lượng 0; sự kiện cứng (CLASS/EXAM) cần `allow_hard_edit` mới đổi giờ; trùng lịch trả 409 trừ khi `allow_conflict`.
+
+**Test:** `sourceCode/BE/tests/test_events_and_search_coverage.py`, `test_assistant_reminders_api.py`, `tests/test_priority2_fixes.py`.
+
+**Kiến thức:** REST PATCH (cập nhật từng phần), khóa lịch chống ghi đè song song (`SELECT ... FOR UPDATE`), savepoint, regex có nhóm và cờ `IGNORECASE`, HTTP header tùy biến.
+
+--- CreateEventRequest
+M: Body tạo sự kiện thủ công.
+F: `title`, `kind` (mặc định TASK), `start_time`, `end_time`, tùy chọn `room`, `is_important`, `allow_conflict`, `priority`, `is_hard`; có khai báo `recurrence_rule`, `description` nhưng bị từ chối.
+K: Pydantic `Field` constraints.
+E: Gửi `recurrence_rule` tưởng được lặp: nhận 422.
+--- EventPatchRequest
+M: Body sửa một phần.
+F: Mọi trường optional; thời gian là chuỗi ISO 8601.
+K: Ngữ nghĩa PATCH: `None` là "không đổi".
+E: Muốn xóa `room` phải gửi chuỗi rỗng, không phải null.
+--- ReminderAuditRequest
+M: Body ghi nhận máy đã đặt nhắc.
+F: `offset_minutes` 0..10080, `scheduled_on_device_at` tùy chọn.
+K: Giới hạn đầu vào.
+E: Offset âm bị 422.
+--- EventOut
+M: Hình dạng sự kiện trả cho app.
+F: Thời gian là chuỗi `+07:00`; `reminder` chỉ có khi máy cần đặt/chuyển/hủy báo.
+K: Contract API giữa BE và FE.
+E: Đổi tên trường làm vỡ FE.
+--- _reminder_state
+M: Chụp trạng thái nhắc `(offset, fire_at)` của sự kiện.
+F: Truy vấn offset theo `event_id` và `owner_id`; tính `fire_time`.
+K: So trạng thái trước/sau.
+E: Quên lọc owner.
+--- _reminder_change
+M: Sinh chỉ thị cho điện thoại từ chênh lệch trước/sau.
+F: Giống nhau thì `None`; mất nhắc thì `cancelled`; còn lại `updated` kèm `previous_fire_at`.
+K: Delta/sync protocol.
+E: Client bỏ qua trường này sẽ báo chuông sai giờ.
+--- _event_out
+M: Chuyển ORM `Event` sang `EventOut`.
+F: Đổi giờ UTC sang VN, lấy `.value` của enum.
+K: Serialization.
+E: Gọi trước khi `refresh` có thể thiếu giá trị mặc định từ DB.
+--- _get_event
+M: Lấy sự kiện còn sống của đúng owner, không có thì 404.
+F: `active_events_stmt(owner).where(id)`.
+K: Anti-IDOR: trả 404 thay vì 403 để không lộ sự tồn tại.
+E: Dùng `db.get`.
+--- _parse_aware_dt
+M: Đổi chuỗi/datetime thành aware.
+F: `fromisoformat`; sai thì 422; naive thì gắn `VN_TZ`.
+K: ISO 8601.
+E: Client gửi giờ UTC nhưng thiếu `Z` sẽ bị hiểu là giờ VN.
+--- create_event
+M: `POST /api/v1/events`.
+F: Strip title; từ chối recurrence/description; parse giờ; khóa lịch user; DEADLINE ép end=start, loại khác phải end>start và kiểm trùng; suy priority (EXAM/DEADLINE=1, CLASS=2, còn lại 3) và `is_hard` (CLASS/EXAM); lưu; nếu quan trọng thì thêm Reminder 30 phút; trả kèm chỉ thị nhắc.
+K: Check-then-insert phải nằm sau khóa; `flush` để lấy id.
+E: Bỏ `lock_user_calendar` làm hai request cùng tạo trùng giờ.
+--- patch_event
+M: `PATCH /api/v1/events/{id}`.
+F: Khóa lịch; lấy event; chặn đổi giờ sự kiện cứng; giữ bất biến deadline; kiểm trùng loại trừ chính nó; bật/tắt `is_important` đồng nghĩa tạo/xóa Reminder (savepoint chống trùng); đổi giờ thì reset `scheduled_on_device_at/delivered_at`; cập nhật title/room/priority/is_hard.
+K: `db.begin_nested()` (SAVEPOINT), exclude self khi kiểm trùng.
+E: Gửi `is_hard=false` cùng giờ mới sẽ vượt được chốt sự kiện cứng (theo điều kiện hiện tại).
+--- delete_event
+M: `DELETE /api/v1/events/{id}` soft delete.
+F: Đặt `deleted_at` UTC naive; nếu có nhắc trả 2 header `X-Reminder-*` để máy hủy báo.
+K: 204 không có body nên dùng header.
+E: Hàm này không gọi `lock_user_calendar`; client web cần CORS expose header nếu muốn đọc.
+--- reminder_audit
+M: `POST /{event_id}/reminder-audit`: máy báo đã đặt nhắc.
+F: Đánh dấu sự kiện quan trọng; upsert Reminder (savepoint, xử lý `IntegrityError`); ghi audit; trả `fire_at`.
+K: Upsert an toàn khi đua.
+E: Gọi endpoint này làm đổi `is_important` (tác dụng phụ).
+--- UserPreferencesPayload
+M: Body lưu tùy chọn, chấp nhận nhiều dạng.
+F: `sleep_schedule` dạng chuỗi hoặc `sleep_start/end`; số phút có thể là chuỗi; câu tự nhiên; `study_program`.
+K: Tolerant reader.
+E: Giá trị rác bị bỏ qua im lặng.
+--- _parse_time_str
+M: Lấy `HH:MM` đầu tiên trong chuỗi.
+F: Regex, kiểm khoảng giờ/phút.
+K: Regex `\d{1,2}:\d{2}`.
+E: "23h30" không khớp.
+--- _match_to_time
+M: Đổi nhóm regex (giờ, phút, am/pm) thành `time`.
+F: Chỉnh 12h/24h; `24:00` thành 23:59; ngoài khoảng trả `None`.
+K: Quy ước AM/PM.
+E: "12am" là 00:00.
+--- _parse_natural_language_preference
+M: Rút ràng buộc từ câu tiếng Việt/Anh, không dùng LLM.
+F: Lần lượt khớp 4 regex (giờ ngủ, giờ dậy, nghỉ, khối tối đa), kẹp giá trị, trả danh sách trường đã áp dụng.
+K: Walrus `:=`, biểu thức chính quy có/không dấu.
+E: Mẫu `nghỉ\s*(\d+)\s*...m` rộng, câu khác có thể bị bắt nhầm; Unicode tổ hợp (NFD) không khớp.
+--- get_user_preferences
+M: `GET /api/v1/user/preferences`.
+F: Chưa có thì tạo mặc định rồi trả.
+K: Lazy initialization trong GET (có ghi).
+E: Không idempotent tuyệt đối khi gọi song song lần đầu.
+--- save_user_preferences
+M: `POST /api/v1/user/preferences`.
+F: Áp dụng lần lượt các nguồn: program, `sleep_schedule`, `sleep_start/end` (đè), số phút (kẹp), câu tự nhiên (đè cuối); câu không hiểu và không có trường cấu trúc thì 422.
+K: Thứ tự ưu tiên khi hợp nhất cấu hình.
+E: `0` phút trong `max_block_minutes` là falsy nên chuyển sang `max_continuous_minutes`.
+
+=== sourceCode/BE/routers/tasks.py
+**Vai trò.** `/api/v1/tasks`: tạo task linh hoạt, liệt kê theo hàng đợi ưu tiên, đổi ưu tiên, soft delete, xếp lịch hàng loạt. PIC: lam.
+
+**Phụ thuộc:** `services.proposals` (`sort_queue`, `schedule_pending_tasks`), `services.nlu.rule_based_understand`, `routers.proposals`. **Test:** `tests/test_priority_queue.py`, `tests/test_split_task.py`.
+
+**Kiến thức:** priority queue, soft delete, response lồng nhau.
+
+--- TaskCreate
+M: Body tạo task.
+F: `duration_minutes` 15..720; priority tùy chọn.
+K: Ràng buộc phía API chặt hơn DB.
+E: Thời lượng không chia hết 15 vẫn qua schema.
+--- PriorityUpdate
+M: Body đổi ưu tiên.
+F: 1..3.
+K: Validation.
+E: Không đáng kể.
+--- TaskOut
+M: Task trả về client.
+F: Enum được đổi thành chuỗi.
+K: DTO.
+E: Không đáng kể.
+--- ScheduleRequest
+M: Cửa sổ ngày cần xếp (tùy chọn).
+F: Hai `date`.
+K: `model_validator(mode="after")`.
+E: Hiểu `window_end` là loại trừ trong khi mô tả là bao gồm.
+--- ScheduleRequest.validate_window_order
+M: Chặn `window_end < window_start`.
+F: Ném `ValueError` thành 422.
+K: Cross-field validation.
+E: Quên `return self`.
+--- UnscheduledOut
+M: Task không xếp được kèm lý do.
+F: `task`, `reason`.
+K: Báo lỗi từng phần (partial success).
+E: UI bỏ qua danh sách này khiến người dùng tưởng đã xếp hết.
+--- ScheduleResponse
+M: Kết quả xếp lịch hàng loạt.
+F: `proposals` theo thứ tự ưu tiên và `unscheduled`.
+K: Response tổng hợp.
+E: Như trên.
+--- task_out
+M: ORM sang DTO.
+F: Copy trường.
+K: Mapping.
+E: Task chưa flush có `id=None`.
+--- _own_task
+M: Lấy task của owner hoặc 404.
+F: `active_tasks_stmt(...).where(id)`.
+K: Anti-IDOR.
+E: Như `_get_event`.
+--- create_task
+M: `POST /api/v1/tasks`.
+F: Priority người dùng, nếu không thì suy từ tiêu đề bằng luật (nguồn AI), cuối cùng 3 (DEFAULT).
+K: Rule-based NLU, provenance.
+E: Tiêu đề toàn khoảng trắng qua `min_length` rồi bị strip thành rỗng.
+--- list_tasks
+M: `GET /api/v1/tasks`.
+F: Lấy hết task còn sống rồi `sort_queue`.
+K: Sắp xếp ở ứng dụng thay vì SQL.
+E: Không phân trang.
+--- set_priority
+M: `PATCH /{id}`.
+F: Ghi priority, `priority_source=USER`.
+K: Người dùng đè AI.
+E: Proposal đã tạo không tự xếp lại.
+--- delete_task
+M: `DELETE /{id}` soft delete.
+F: Đặt `deleted_at`.
+K: Soft delete.
+E: Không tự đụng tới event/proposal liên quan.
+--- schedule
+M: `POST /schedule` xếp mọi task pending.
+F: Abandon proposal đang chờ; gọi service với `now` UTC và cửa sổ; commit; trả đề xuất và task trượt.
+K: Orchestration mỏng, logic ở service.
+E: Người dùng mất đề xuất cũ khi gọi.
+
+=== sourceCode/BE/routers/proposals.py
+**Vai trò.** `/api/v1/proposals`: xem, sửa trực tiếp, xin khung giờ khác, confirm, reject, tạo thủ công (khi AI lỗi). Lớp router mỏng, nghiệp vụ nằm ở `services/proposals.py`. PIC: lam.
+
+**Phụ thuộc:** `services.proposals`, `services.validator.lock_user_calendar`. **Client:** `FE/chat_screen.py`, `calendar_screen.py`.
+
+**Kiến thức:** state machine qua endpoint hành động, mapping exception nghiệp vụ sang HTTP, transaction.
+
+**Test:** `tests/test_proposal_state_machine.py`, `tests/test_be_proposals.py`, `tests/test_free_slots_accuracy.py`.
+
+--- ProposalOut
+M: Đề xuất trả về app.
+F: Gồm `task_title`, thời lượng, giờ +07:00, `extra_slots`.
+K: DTO tổng hợp nhiều bảng (proposal + task).
+E: Truy cập `p.task` gây lazy load; khi liệt kê nhiều bản ghi có thể thành N+1.
+--- EventOut
+M: Sự kiện sinh ra khi confirm.
+F: Dùng `event_id` (khác `EventOut.id` ở `routers/events.py`).
+K: Hai DTO cùng tên khác hình dạng.
+E: FE nhầm `id` và `event_id`.
+--- ReminderOut
+M: Nhắc mặc định để máy đặt báo.
+F: `event_id`, `offset_minutes`, `fire_at`.
+K: Local notification.
+E: Không đáng kể.
+--- ConfirmResponse
+M: Kết quả confirm.
+F: proposal + events + reminders.
+K: Trả đủ để client cập nhật mà không phải gọi lại.
+E: Không đáng kể.
+--- ManualEventRequest
+M: Body chọn giờ thủ công.
+F: Tiêu đề, thời lượng, khoảng trống đã chọn.
+K: Fallback UI.
+E: Khoảng chọn ngắn hơn thời lượng bị service từ chối.
+--- UpdateProposalRequest
+M: Sửa proposal đang chờ.
+F: Mọi trường optional.
+K: PATCH.
+E: Đổi giờ vẫn phải qua kiểm trùng ở service.
+--- RequestProposalSlotRequest
+M: Xin khung giờ thay thế do người dùng chỉ định.
+F: `start_time`, `end_time`, tiêu đề tùy chọn.
+K: Reschedule không dùng LLM.
+E: Giờ trong giờ ngủ bị từ chối.
+--- proposal_out
+M: ORM sang `ProposalOut`.
+F: Đổi giờ sang VN; `extra_slots_json or []`.
+K: Serialization.
+E: `extra_slots_json` đã là chuỗi ISO sẵn, không đổi múi giờ lại.
+--- _confirm_out
+M: Ghép `ConfirmResult` thành response.
+F: Map event; map reminder bằng `zip(reminders, events)`.
+K: `zip` dựa trên thứ tự.
+E: Nếu số reminder khác số event hoặc lệch thứ tự thì ghép sai.
+--- _confirm_out.ev
+M: Map một `Event` sang DTO.
+F: Giờ VN, source dạng chuỗi.
+K: Hàm lồng.
+E: Không đáng kể.
+--- _confirm_out.rem
+M: Tính `fire_at` của một reminder.
+F: Giờ bắt đầu trừ offset.
+K: `timedelta`.
+E: Không đáng kể.
+--- _run
+M: Khuôn chung gọi service.
+F: Gọi `fn(db, *args)`, commit; `ProposalError` thì rollback và đổi thành `HTTPException`.
+K: Unit of work, higher-order function.
+E: Exception loại khác không rollback tường minh (session đóng sẽ hủy transaction).
+--- list_pending
+M: `GET /api/v1/proposals`.
+F: Danh sách proposal đang `PROPOSED`.
+K: Calendar vẽ khối SUGGESTED từ đây.
+E: FE quên refresh sau thao tác (AGENTS.md mục 10.3).
+--- read_proposal
+M: `GET /{id}`.
+F: Qua `_run(get_proposal)`.
+K: Ownership ở service.
+E: Không đáng kể.
+--- patch_proposal
+M: `PATCH /{id}` sửa không qua AI.
+F: Chuyển các trường cho `update_proposal`.
+K: Truyền tham số vị trí.
+E: Đổi thứ tự tham số service mà quên router.
+--- request_slot
+M: `POST /{id}/request-slot` tạo proposal mới tại giờ yêu cầu.
+F: Gọi `request_proposal_slot`.
+K: Chuỗi proposal qua `parent_id`.
+E: Gọi với proposal đã đóng.
+--- confirm
+M: `POST /{id}/confirm`.
+F: Khóa lịch user rồi `confirm_proposal` (kiểm trùng lại), trả events + reminders; trùng thì 409.
+K: TOCTOU: dữ liệu có thể đổi từ lúc đề xuất tới lúc xác nhận.
+E: Client không xử lý 409.
+--- reject
+M: `POST /{id}/reject`.
+F: Chuyển `REJECTED`.
+K: State transition.
+E: Reject hai lần bị từ chối.
+--- manual
+M: `POST /manual` đặt task thủ công.
+F: Khóa lịch, `create_manual_event`, trả 201.
+K: Graceful degradation.
+E: Bỏ qua kiểm lưới 15 phút ở client.
+
+=== sourceCode/BE/routers/reminders.py
+**Vai trò.** `/api/v1/reminders`: đặt/đổi nhắc, máy báo "đã đặt"/"đã hiện", xem dấu vết; kèm audit file JSONL. PIC: lam.
+
+**Phụ thuộc:** `database`, `models`, `services.security`. **Được dùng bởi:** `routers/events.py`, `routers/auth.py` (scrub), `FE/notifier.py`, `FE/service/main.py`.
+
+**Biến môi trường:** `REMINDER_AUDIT_LOG_PATH`.
+
+**Test:** `tests/test_reminders_audit.py`, `sourceCode/BE/tests/test_assistant_reminders_api.py`.
+
+**Kiến thức:** upsert, SAVEPOINT, ghi file nguyên tử (tmp + `fsync` + `os.replace`), SQL JOIN.
+
+--- ReminderUpsert
+M: Body đặt offset.
+F: 0..7 ngày.
+K: Validation.
+E: Không đáng kể.
+--- DeviceReport
+M: Báo cáo từ thiết bị.
+F: `at` tùy chọn.
+K: Đồng hồ thiết bị khác đồng hồ server.
+E: Thời gian thiếu offset bị 422.
+--- DeviceReport.require_aware_timestamp
+M: Bắt buộc `at` có múi giờ.
+F: Validator.
+K: Aware datetime.
+E: Gửi `2026-01-01T08:00:00` không offset.
+--- ReminderOut
+M: Trạng thái nhắc.
+F: `fire_at` và 2 mốc thiết bị.
+K: DTO.
+E: Không đáng kể.
+--- ReminderChange
+M: Chỉ thị cho điện thoại cập nhật/hủy báo cục bộ.
+F: `action` là `Literal["updated","cancelled"]`.
+K: `typing.Literal`.
+E: Bỏ qua `previous_fire_at` khiến báo cũ còn sống.
+--- fire_time
+M: Tính giờ báo từ giờ bắt đầu UTC naive.
+F: Đổi sang VN rồi trừ offset, trả ISO.
+K: Datetime arithmetic.
+E: Truyền giờ VN naive.
+--- _audit
+M: Ghi một dòng audit.
+F: Dưới lock, append JSON; lỗi đĩa chỉ cảnh báo.
+K: Append-only log.
+E: Lock chỉ trong một process.
+--- scrub_user_reminder_audit
+M: Xóa bản ghi audit của một user (khi xóa tài khoản).
+F: Đọc, lọc theo `owner_id`, giữ dòng hỏng; ghi file tạm, `fsync`, `os.replace`; trả số dòng xóa.
+K: Atomic file replace; right to erasure.
+E: Windows có thể từ chối `replace` khi file đang mở bởi chương trình khác.
+--- _get_event
+M: Event còn sống của owner hoặc 404.
+F: Như ở router events.
+K: Anti-IDOR.
+E: Không đáng kể.
+--- _get_reminder
+M: Nhắc của event hoặc 404.
+F: Kiểm event trước rồi tìm reminder theo owner.
+K: Kiểm sở hữu hai tầng.
+E: Không đáng kể.
+--- _out
+M: Ghép reminder + event thành DTO.
+F: Tính `fire_at`, đổi múi giờ các mốc.
+K: Serialization.
+E: Mốc `None` phải được giữ `None`.
+--- upsert_reminder
+M: `PUT /{event_id}`.
+F: Tạo hoặc sửa nhắc duy nhất; reset mốc thiết bị; xử lý đua bằng savepoint + `IntegrityError`; commit; audit.
+K: Idempotent PUT.
+E: Quên reset mốc khiến báo cáo cũ che nhắc mới.
+--- _report
+M: Dùng chung cho `scheduled` và `delivered`.
+F: `scheduled` được tự tạo nhắc 30 phút nếu chưa có; `delivered` yêu cầu nhắc tồn tại; `setattr` mốc thời gian; commit; audit.
+K: `setattr` theo tên cột.
+E: Sai tên field chỉ tạo thuộc tính Python, không ghi DB.
+--- report_scheduled
+M: `POST /{event_id}/scheduled`.
+F: Gọi `_report` với `scheduled_on_device_at`.
+K: Ack từ thiết bị.
+E: Không đáng kể.
+--- report_delivered
+M: `POST /{event_id}/delivered`.
+F: Gọi `_report` với `delivered_at`.
+K: Ack hiển thị.
+E: Gọi cho event không có nhắc nhận 404.
+--- audit_trail
+M: `GET /audit`: danh sách nhắc của user kèm mốc.
+F: `JOIN` reminders với events, lọc owner cả hai bảng và `deleted_at`.
+K: SQL JOIN, ORDER BY.
+E: Route tĩnh `/audit` không đụng `/{event_id}` vì khác method; nếu thêm `GET /{event_id}` phải để `/audit` khai báo trước.

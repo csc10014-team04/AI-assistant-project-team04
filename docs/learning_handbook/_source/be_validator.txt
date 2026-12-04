@@ -1,0 +1,111 @@
+=== sourceCode/BE/services/validator.py
+**Vai trò.** Bộ kiểm ràng buộc cứng và nạp thời khóa biểu: bung lịch lặp (tuần, k tuần, tháng, trừ kỳ nghỉ), phát hiện xung đột, khóa lịch chống ghi đè song song, và "smart diff" khi commit import. PIC: khoi.
+
+**Phụ thuộc:** `database`, `models`, `services.academic_profile.get_excluded_ranges_for_dates`. **Được dùng bởi:** `routers/ingestion.py`, `events.py`, `proposals.py`, `assistant.py`, `services/proposals.py`.
+
+**Kiến thức:** sweep line theo ngày, độ phức tạp, `SELECT ... FOR UPDATE`, mức cô lập REPEATABLE READ và snapshot, CDC/upsert theo chữ ký (DE), soft delete, regex chu kỳ lặp, `calendar.monthrange`.
+
+**Ghi chú:** một số comment trỏ tới `sourceCode/BE/learning/*.txt`; thư mục này không nằm trong các file được git theo dõi.
+
+**Test:** `sourceCode/BE/tests/test_validator.py`, `tests/test_parser_import.py`, `tests/test_scheduling_engine.py`, `tests/test_priority1_fixes.py`.
+
+--- _resolve_row_weekday
+M: Xác định thứ của một dòng.
+F: Dùng `row.weekday`, nếu trống thì suy từ `first_date`.
+K: `date.weekday()`.
+E: `weekday` mâu thuẫn `first_date` thì weekday thắng.
+--- _parse_recurrence_spec
+M: Nhận diện chu kỳ lặp ghi trong tiêu đề/phòng/mã môn.
+F: Thứ tự: n tháng, hàng tháng, n tuần, cách tuần; mặc định hàng tuần; trả `(mode, step)`.
+K: In-band metadata; regex nhiều nhóm.
+E: Tiêu đề tình cờ chứa "[2w]" hay "mỗi tháng" làm đổi chu kỳ.
+--- _nth_weekday_of_month
+M: Ngày của thứ X lần thứ n trong tháng.
+F: Tính lệch từ ngày 1; vượt tháng thì lùi 7 ngày.
+K: Số học lịch.
+E: nth=5 thành lần cuối, không bỏ qua tháng.
+--- _iter_row_dates
+M: Liệt kê ngày diễn ra cụ thể của một dòng.
+F: CLASS: dời tới thứ đúng đầu tiên, theo tuần hoặc tháng, bỏ ngày trong kỳ nghỉ của lịch học vụ; loại khác chỉ `first_date`.
+K: Recurrence expansion (giống RRULE rút gọn).
+E: Tuần bị loại không được bù ở cuối kỳ.
+--- _iter_row_dates._is_excluded
+M: Ngày có thuộc khoảng nghỉ không.
+F: `any(start <= d <= end)`.
+K: Closure.
+E: Không đáng kể.
+--- _expand_row_slots
+M: Đổi dòng thành các `TimeSlot` để so trùng.
+F: DEADLINE hoặc thời lượng 0 trả rỗng; ghép ngày và giờ VN; bỏ khoảng `end <= start`.
+K: `datetime.combine` với tzinfo.
+E: Lớp qua nửa đêm bị bỏ khỏi kiểm xung đột.
+--- _format_time_range
+M: Chuỗi `HH:MM-HH:MM`.
+F: `strftime`.
+K: Format.
+E: Không đáng kể.
+--- check_hard_conflict
+M: Sự kiện cứng nào giao với khung ứng viên.
+F: Lọc `is_hard`, `blocks_availability`, `overlaps`.
+K: Hàm thuần, O(n).
+E: TASK/EVENT mềm không được tính ở đây (khác `find_conflicting_events`).
+--- lock_user_calendar
+M: Tuần tự hóa "kiểm rồi ghi" theo từng user.
+F: `commit` để kết thúc snapshot cũ; `SELECT ... FOR UPDATE` dòng preference (không có thì dòng user); khóa nhả ở commit/rollback kế tiếp.
+K: InnoDB row lock, MVCC, critical section.
+E: Gọi sau khi đã `add` thay đổi thì `commit` ghi luôn thay đổi đó. SQLite bỏ qua `FOR UPDATE` nên test không chứng minh được hành vi khóa.
+--- find_conflicting_events
+M: Sự kiện chặn lịch giao với bất kỳ slot nào.
+F: Truy vấn cửa sổ bao (đệm 1 giờ), loại id cho trước, so từng cặp, khử trùng.
+K: Lọc thô ở SQL, lọc tinh ở Python.
+E: Cửa sổ rất rộng (cả học kỳ) nạp nhiều dòng; O(slots × events).
+--- _bucket_slots_by_vn_date
+M: Gom khoảng theo ngày VN để giảm số cặp so sánh.
+F: Một khoảng nhiều ngày được đưa vào mỗi ngày; sắp theo giờ.
+K: Bucketing/partitioning.
+E: Cặp có thể xuất hiện ở nhiều bucket nên cần set khử trùng.
+--- detect_import_conflicts
+M: Tìm xung đột trong file mới và giữa file mới với lịch cũ.
+F: Bung slot; bucket; quét cặp trong batch; mỗi cặp chuỗi chỉ sinh một thẻ; quét hai danh sách đã sắp với tập đang hoạt động; trả `non_conflicting_rows` và `conflict_cards`.
+K: Sweep line, deduplication theo series key.
+E: `option_a/b` là object Python, router phải serialize.
+--- _normalize_key_text
+M: Chuẩn hóa chuỗi làm khóa.
+F: Strip, lower, gộp trắng.
+K: Canonicalization.
+E: Không chuẩn hóa Unicode NFC/NFD.
+--- _subject_keys_for_row
+M: Khóa nhận diện môn của một dòng mới.
+F: `(kind, code:...)` (trừ "general") và `(kind, title:...)`.
+K: Nhiều khóa thay thế để khớp giữa nguồn có và không có mã.
+E: Hai môn trùng tiêu đề bị coi là một.
+--- _subject_keys_for_event
+M: Khóa tương ứng cho event trong DB.
+F: Tra mã môn qua `course_id`.
+K: Đưa hai kiểu dữ liệu về cùng chuẩn.
+E: Course đã soft delete không có trong map.
+--- _build_incoming_subject_windows
+M: Khoảng ngày mỗi môn trong file mới.
+F: Min `first_date`, max `last_date` theo khóa.
+K: Aggregation.
+E: Hai kỳ cách xa trong một file tạo cửa sổ phủ cả khoảng giữa.
+--- _is_event_covered_by_incoming_subjects
+M: Event cũ có thuộc phạm vi đang cập nhật không.
+F: Trùng khóa và ngày VN nằm trong cửa sổ.
+K: Scoped replacement (tương tự partition overwrite).
+E: Đổi tên môn trong file mới khiến lịch cũ không bị thay (nếu không có mã).
+--- filter_existing_for_conflict_check
+M: Lịch hiện có cần đem so, loại phần sắp bị thay.
+F: `replace=True` bỏ mọi IMPORTED; ngược lại chỉ bỏ IMPORTED thuộc phạm vi.
+K: Tránh xung đột giả với chính mình.
+E: Phải dùng cùng cờ ở check và commit.
+--- _event_occurrence_sig
+M: Chữ ký một buổi cụ thể.
+F: `(kind, title, room, start UTC, end UTC)`.
+K: Natural key để diff O(1).
+E: Đổi phòng làm chữ ký khác nên tạo dòng mới.
+--- commit_resolved_import
+M: Đồng bộ lịch import vào DB theo diff.
+F: Nạp course/event còn sống; chọn ứng viên cũ theo phạm vi; map theo chữ ký; bung dòng mới (tạo/cập nhật Course; CLASS cứng priority 2, EXAM cứng 1, EVENT mềm 3, DEADLINE thời lượng 0 priority 1); tái dùng dòng trùng chữ ký; soft delete phần còn lại; soft delete course mồ côi; commit.
+K: Idempotent load (nạp lại cùng file không tạo bản sao), CDC, giữ khóa nhắc của dòng không đổi.
+E: Hàm tự `commit` (khác quy ước service khác) và nhả khóa lịch; gọi `rows` rỗng với `replace=True` sẽ soft delete toàn bộ lịch import.

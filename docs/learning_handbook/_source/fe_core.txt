@@ -1,0 +1,243 @@
+=== sourceCode/FE/main.py
+**Vai trò.** Điểm vào app Kivy/KivyMD (`MainApp`). Trên Android vô hiệu ripple FBO của KivyMD (tránh crash driver Adreno theo ghi chú trong mã), xin quyền thông báo, xử lý nút Back/Esc.
+
+**Phụ thuộc:** `kivy`, `kivymd`, `notifier`, `screen_manager`. **Chạy (PC):** `py -3.12 -m pip install -r requirements-endUser.txt` rồi trong `sourceCode/FE`: `..\..\.venv\Scripts\python.exe main.py`. Cần backend đang chạy.
+
+**Android:** buildozer dùng chính file này; `service/main.py` là foreground service nhắc lịch.
+
+**Kiến thức:** vòng đời app Kivy (`build`, `run`), event binding, `Clock`, canvas instructions, monkey patching, phát hiện nền tảng.
+
+--- MainApp
+M: Lớp ứng dụng chính, kế thừa `MDApp`.
+F: `build` trả widget gốc.
+K: Kivy App.
+E: Tạo widget trước khi `build` (chưa có theme).
+--- MainApp.build
+M: Khởi tạo theme, trạng thái back, quyền Android, `AppScreenManager`, bắt phím.
+F: Trả `self.sm`.
+K: `Window.softinput_mode`.
+E: Quên `return` cho màn hình đen.
+--- MainApp._on_keyboard
+M: Xử lý phím 27.
+F: Ưu tiên đóng modal/lùi màn; ở màn gốc yêu cầu nhấn 2 lần trong 2 s.
+K: Trả `True` để chặn hành vi mặc định.
+E: Dùng `time.time` bị ảnh hưởng chỉnh giờ; ở đây dùng `monotonic`.
+--- MainApp._show_exit_toast
+M: Hiện thông báo thoát.
+F: Tạo Label, vẽ nền bo góc, bind pos/size, thêm vào Window, hẹn ẩn.
+K: `canvas.before`.
+E: Không cập nhật hình nền khi layout đổi nếu quên bind.
+--- MainApp._hide_exit_toast
+M: Gỡ toast.
+F: Kiểm `parent` rồi remove.
+K: Idempotent cleanup.
+E: Không đáng kể.
+
+=== sourceCode/FE/screen_manager.py
+**Vai trò.** `AppScreenManager` giữ 4 màn: `auth_screen`, `calendar_home`, `search_home`, `chat_home`; điều hướng Back. **Phụ thuộc:** các file màn hình, `api_client.api`.
+
+**Kiến thức:** `ScreenManager`, `NoTransition`, `ModalView`. Chuỗi `redirect_target` từ backend (`search_home`, `chat_home`) phải khớp đúng tên màn hình ở đây.
+
+--- AppScreenManager
+M: Bộ điều phối màn hình.
+F: Kế thừa `ScreenManager`.
+K: Navigation.
+E: Đổi tên screen làm vỡ redirect từ API.
+--- AppScreenManager.__init__
+M: Đăng ký màn hình và mở màn xác thực.
+F: Tắt animation, `add_widget` bốn màn.
+K: Khởi tạo eager mọi màn khi mở app.
+E: Lỗi import ở một màn làm cả app không mở.
+--- AppScreenManager.handle_back_button
+M: Xử lý Back.
+F: Đóng ModalView trên cùng; màn phụ về lịch; còn lại trả `False`.
+K: Back stack thủ công.
+E: Popup không phải ModalView không được đóng.
+
+=== sourceCode/FE/secure_store.py
+**Vai trò.** Mã hóa có xác thực cho dữ liệu app ghi xuống đĩa (token, lịch sử chat), khóa ngẫu nhiên trong `.device_key`. Thuần Python để chạy trên Android.
+
+**Được dùng bởi:** `api_client.py`, `chat_screen.py`/`chat_history_sidebar.py`. **Test:** `tests/test_crypto.py`, `tests/test_security_and_ops.py`.
+
+**Giới hạn (ghi trong mã):** ai đọc được cả thư mục app thì giải mã được; bước tiếp theo là Android Keystore. Đây là mật mã tự dựng (SHA-256 counter mode + HMAC) để học nguyên lý; sản phẩm thật nên dùng thư viện đã kiểm chứng. **Không commit** `.device_key`, `auth_session.json`, `chat_history_db.json`.
+
+**Kiến thức:** stream cipher, nonce, encrypt-then-MAC, tách khóa bằng HMAC, so sánh constant-time, quyền file `0o600`.
+
+--- _device_key
+M: Đọc hoặc tạo khóa 32 byte.
+F: Đọc file; thiếu/sai độ dài thì `urandom` và ghi quyền 0600.
+K: CSPRNG.
+E: File khóa hỏng bị thay mới: dữ liệu cũ không giải mã được. Quyền POSIX ít tác dụng trên Windows.
+--- _keys
+M: Hai khóa con cho mã hóa và MAC.
+F: HMAC của master với nhãn.
+K: Key separation.
+E: Dùng chung một khóa cho hai mục đích.
+--- _xor
+M: XOR dữ liệu với keystream.
+F: Keystream = SHA-256(key|nonce|counter); XOR qua số nguyên lớn.
+K: CTR mode.
+E: Tái dùng nonce làm lộ dữ liệu.
+--- seal
+M: Mã hóa chuỗi thành `sec:v1:...`.
+F: nonce 16 byte, XOR, tag HMAC, base64.
+K: Có version prefix để nâng cấp.
+E: Không đáng kể.
+--- unseal
+M: Giải mã, trả `None` nếu hỏng.
+F: Kiểm prefix, tách tag, `compare_digest`, giải.
+K: Xác thực trước khi giải.
+E: Coi `None` là rỗng rồi ghi đè.
+--- save_sessions
+M: Lưu lịch sử chat đã mã hóa.
+F: JSON rồi `seal` vào JsonStore.
+K: Kivy `JsonStore`.
+E: Không đáng kể.
+--- load_sessions
+M: Đọc lịch sử.
+F: Hỗ trợ bản ghi cũ dạng rõ; không giải được thì dời sang khóa `__unreadable` và trả rỗng.
+K: Không phá dữ liệu.
+E: Người dùng thấy lịch sử trống sau khi mất `.device_key`.
+--- seal_plaintext_history
+M: Migration mã hóa bản ghi rõ cũ.
+F: Duyệt khóa, bản ghi có `sessions` thì lưu lại dạng seal.
+K: One-off data migration idempotent.
+E: Không đáng kể.
+
+=== sourceCode/FE/oauth_flow.py
+**Vai trò.** Phía app của OAuth: mở HTTP server loopback `127.0.0.1:8765/oauth/callback` nhận `code`. Thuần Python nên test được. PIC: khoi.
+
+**Biến môi trường:** `OAUTH_REDIRECT_PORT`. Redirect URI này phải đăng ký đúng trong console Google/GitHub.
+
+**Test:** `tests/test_fe_oauth_flow.py`, `tests/test_oauth_flow.py`. Theo bàn giao: **chưa chạy thử với provider thật**.
+
+**Kiến thức:** loopback redirect cho native app (RFC 8252), `http.server`, thread, CSRF `state`, `SO_REUSEADDR` trên Windows.
+
+--- CallbackResult
+M: Kết quả nhận được.
+F: `code` hoặc `error`.
+K: Frozen dataclass.
+E: Không đáng kể.
+--- redirect_port
+M: Cổng redirect.
+F: Env hoặc 8765.
+K: Cấu hình.
+E: Đổi cổng mà không đổi ở console.
+--- _Server
+M: `HTTPServer` có `expected_state` và `result`.
+F: Tắt `allow_reuse_address` trên Windows.
+K: Port hijacking.
+E: Cổng đang bận ném `OSError`.
+--- _Handler
+M: Xử lý request callback.
+F: `timeout=2`.
+K: `BaseHTTPRequestHandler`.
+E: Pre-connection của trình duyệt.
+--- _Handler.do_GET
+M: Nhận redirect.
+F: Sai path 404; sai state 400 và tiếp tục chờ; có code hoặc error thì lưu.
+K: Chống CSRF/injection code.
+E: Không đáng kể.
+--- _Handler._reply
+M: Trả trang HTML ngắn.
+F: Header `Cache-Control: no-store`.
+K: HTTP response thủ công.
+E: Chèn dữ liệu người dùng vào HTML (ở đây chỉ chuỗi cố định).
+--- _Handler.log_message
+M: Tắt log.
+F: Không làm gì.
+K: Không ghi authorization code vào log.
+E: Bật lại log sẽ lộ code.
+--- LoopbackReceiver
+M: Một lần thử đăng nhập.
+F: Bind cổng, dựng `redirect_uri`.
+K: Resource lifecycle.
+E: Không `cancel` giữ cổng.
+--- LoopbackReceiver.__init__
+M: Khởi tạo server.
+F: Bind 127.0.0.1, timeout poll 0.25 s.
+K: Chỉ lắng nghe loopback.
+E: Bind 0.0.0.0 sẽ lộ ra LAN.
+--- LoopbackReceiver.wait
+M: Lắng nghe nền.
+F: Yêu cầu state; chạy thread.
+K: Callback từ thread khác: UI phải chuyển về main thread bằng `Clock`.
+E: Cập nhật widget trực tiếp trong callback.
+--- LoopbackReceiver._serve
+M: Vòng lặp nhận.
+F: Đến khi hủy, có kết quả hoặc hết 300 s; đóng server; gọi callback nếu chưa hủy.
+K: Cooperative cancellation.
+E: Không đáng kể.
+--- LoopbackReceiver.cancel
+M: Hủy và giải phóng cổng.
+F: Set event; join 3 s.
+K: Không join chính thread hiện tại.
+E: Không đáng kể.
+
+=== sourceCode/FE/alarm_queue.py
+**Vai trò.** Hàng đợi báo thức dạng 2 file JSON (`alarm_queue.json`, `alarm_delivered.json`) dùng chung giữa tiến trình app và Android service, có lockfile. Thuần Python.
+
+**Được dùng bởi:** `notifier.py`, `service/main.py`. **Test:** `tests/test_fe_notifier.py`.
+
+**Kiến thức:** IPC qua file, khóa bằng `O_CREAT|O_EXCL`, stale lock, ghi nguyên tử, at-most-once delivery, epoch time.
+
+--- _locked
+M: Khóa liên tiến trình.
+F: Tạo file lock độc quyền; lock cũ quá 5 s bị xóa; chờ tối đa 2 s rồi `TimeoutError`; luôn giải phóng.
+K: Mutex bằng filesystem.
+E: Tiến trình chậm hơn 5 s có thể bị cướp khóa.
+--- _delivered_path
+M: Đường dẫn file đã giao.
+F: Cùng thư mục queue.
+K: Không đáng kể.
+E: Không đáng kể.
+--- _read
+M: Đọc danh sách dict.
+F: Lỗi/không phải list thì rỗng.
+K: Phòng thủ.
+E: File hỏng bị coi rỗng và lần ghi sau đè mất.
+--- _write
+M: Ghi nguyên tử.
+F: File tạm theo pid, `os.replace`.
+K: Atomic rename.
+E: Không `fsync`.
+--- _same
+M: Hai bản ghi cùng một lần báo.
+F: Cùng event và epoch lệch < 1 s.
+K: So float có dung sai.
+E: So `==` float.
+--- pending
+M: Danh sách đang chờ.
+F: Đọc không khóa.
+K: Đọc nhờ ghi nguyên tử.
+E: Không đáng kể.
+--- put
+M: Thêm/thay báo của một event.
+F: Khóa, lọc, thêm.
+K: Upsert.
+E: Một event chỉ một báo.
+--- remove
+M: Xóa báo.
+F: Trả `True` nếu có xóa.
+K: Không đáng kể.
+E: Không đáng kể.
+--- claim_due
+M: Lấy các báo đến hạn và ghi nhận đã giao trong cùng khóa.
+F: Lọc theo epoch; ghi lại queue; log tối đa 100.
+K: Claim để tránh hiển thị trùng.
+E: Crash sau claim trước khi hiện thì mất báo, trừ khi gọi `forget_delivered`.
+--- delivered
+M: Báo đã hiện chưa báo cáo backend.
+F: Đọc file.
+K: Outbox pattern.
+E: Quá 100 bị cắt.
+--- was_delivered
+M: Đã giao chưa.
+F: `any(_same)`.
+K: Dedup.
+E: Không đáng kể.
+--- forget_delivered
+M: Xóa bản ghi đã giao.
+F: Khóa và lọc.
+K: Ack.
+E: Không đáng kể.

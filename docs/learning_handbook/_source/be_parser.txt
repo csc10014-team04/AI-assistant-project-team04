@@ -1,0 +1,240 @@
+=== sourceCode/BE/services/parser.py
+**Vai trò.** Parser thời khóa biểu nhiều định dạng (CSV/TSV/TXT/Markdown, PDF, ảnh OCR) ra hợp đồng `ParseBatchResult`, cách ly dòng lỗi thay vì dừng cả lô. PIC: lam.
+
+**Phụ thuộc:** `models`, `services.academic_profile.resolve_semester_dates`; tùy chọn `pdfplumber`, `Pillow`, `pytesseract` + binary Tesseract (gói ngôn ngữ `vie`, `eng`). **Được dùng bởi:** `routers/ingestion.py`, `services/rag.py`, `services/search_engine.py`.
+
+**Biến môi trường:** `MAX_PDF_PAGES` (20), `OCR_TIMEOUT_SECONDS` (15), `TESSERACT_CMD`.
+
+**Luồng:** `parse_timetable_file` chọn theo đuôi file. PDF: từng trang (bảng -> text -> OCR). Ảnh: dựng lại bảng từ lưới + tọa độ từ OCR, rồi các mức lùi. Văn bản: `parse_timetable_content` nhận diện header theo bí danh, nếu không thì đúng 9 cột. Mọi đường đều kết thúc ở `_parse_and_validate_row`.
+
+**Kiến thức (DE là trọng tâm):** schema mapping theo header alias, data validation, error quarantine, encoding (UTF-8 BOM, latin-1), `csv.Sniffer`, regex thời gian, chuẩn hóa Unicode, magic bytes, xử lý ảnh (ngưỡng pixel, phát hiện lưới), OCR confidence, giới hạn tài nguyên chống file bom.
+
+**Chạy thử:** trong `sourceCode/BE`: `..\..\.venv\Scripts\python.exe -c "from services.parser import parse_timetable_file as p; d=open(r'..\..\database\user_data\samples\timetable_sample.csv','rb').read(); r=p(d,'t.csv'); print(len(r.valid_rows), len(r.invalid_rows))"`.
+
+**Test:** `tests/test_parser_formats.py`, `tests/test_parser_import.py`, `sourceCode/BE/tests/parser_test.py`, `test_audit_fixes.py`.
+
+--- _validate_file_magic_bytes
+M: File có đúng chữ ký theo đuôi không.
+F: So các byte đầu của PDF/PNG/JPEG/BMP/WEBP/TIFF; sai thì `ValueError`.
+K: Không tin tên file/MIME.
+E: Đổi đuôi `.jpg` thành `.png` bị từ chối.
+--- _split_line_into_cells
+M: Một dòng text thành các ô.
+F: Dòng trống/kẻ bảng Markdown: `None`; Markdown theo `|`; tab; `;`; mặc định CSV; lỗi CSV thành `ValueError`.
+K: Phát hiện delimiter.
+E: Dòng có cả `;` và `,` sẽ tách theo phẩy.
+--- _is_header_row
+M: Có phải dòng header chuẩn.
+F: Ô đầu `course_code`, ô hai chứa `title`.
+K: Header detection.
+E: Header tiếng Việt do đường khác xử lý.
+--- _parse_time_cell
+M: Chuỗi giờ ra `time`.
+F: Cấm hậu tố múi giờ; AM/PM; `HH:MM`/`HH.MM`; `7h30`; cuối cùng `fromisoformat`.
+K: Chuẩn hóa định dạng.
+E: "24:00" ném lỗi.
+--- _parse_date_cell
+M: Chuỗi ngày ra `date`.
+F: `YYYY-MM-DD`/`YYYY/MM/DD` hoặc ngày trước `DD/MM/YYYY` (cả `.`, `-`).
+K: Quy ước day-first của Việt Nam.
+E: Dữ liệu Mỹ `MM/DD` bị hiểu sai nhưng vẫn "hợp lệ".
+--- _parse_date_range_cell
+M: "ngày -> ngày" trong một ô.
+F: Tách theo `->`, gạch dài, " to ", " đến "; đảo lại nếu ngược.
+K: Parse khoảng.
+E: Gạch nối không có khoảng trắng không được tách (tránh phá ISO date).
+--- _is_parseable_date_or_range
+M: Ô có phải ngày hoặc khoảng ngày.
+F: Kết hợp hai hàm.
+K: Predicate cho suy kiểu cột.
+E: Không đáng kể.
+--- _normalize_room_cell
+M: Bỏ tiền tố "Phòng", "P.", "@".
+F: Regex đầu chuỗi.
+K: Chuẩn hóa giá trị.
+E: Tên phòng thật bắt đầu bằng "P." bị cắt.
+--- _can_parse_date
+M: Thử parse ngày.
+F: try/except.
+K: Không đáng kể.
+E: Không đáng kể.
+--- _normalize_kind_token
+M: Ánh xạ từ đồng nghĩa ra `CsvRowKind`.
+F: Chuẩn hóa nhãn rồi tra bảng.
+K: Controlled vocabulary.
+E: Từ mới trả `None` -> `INVALID_KIND`.
+--- _parse_and_validate_row
+M: Cổng kiểm duy nhất cho một dòng 9 ô; trả đúng một trong hai (hợp lệ, lỗi).
+F: Kiểm số cột; chuẩn bị `prefill`; title; kind; weekday; luật deadline; giờ; ngày; suy kind khi trống; CLASS thiếu thứ thì suy; kiểm chéo theo kind.
+K: Row-level validation, semantic validation, error code.
+E: Lớp qua nửa đêm bị coi `INVALID_TIME_RANGE`.
+--- _parse_and_validate_row._invalid
+M: Tạo bản ghi lỗi kèm prefill.
+F: Copy prefill hiện tại.
+K: Closure.
+E: Không đáng kể.
+--- _repair_ocr_rooms
+M: Sửa "(1.23)" thành "(I.23)".
+F: Regex đặc thù phòng HCMUS.
+K: Post-correction theo miền.
+E: Trường khác có tòa "1" thật sẽ bị đổi.
+--- _normalize_header_label
+M: Chuẩn hóa tên cột.
+F: Bỏ mã SV dính đầu, bỏ dấu, chỉ giữ chữ số; xử lý "lich lt/th" bị dính tiêu đề trang.
+K: Canonical header.
+E: Không đáng kể.
+--- _map_table_headers
+M: Header ra ánh xạ trường -> vị trí.
+F: Tra `_TABLE_HEADER_ALIASES`, giữ cột đầu khi trùng.
+K: Schema mapping.
+E: Alias quá chung ("ten", "to") có thể khớp nhầm.
+--- _is_canonical_nine_column_header
+M: Đúng header chuẩn 9 cột không.
+F: So danh sách đã chuẩn hóa.
+K: Nhánh tương thích ngược.
+E: Đảo thứ tự cột thì đi nhánh alias.
+--- _table_header_is_supported
+M: Header đủ để mô tả lịch không.
+F: Cần title cộng (cột lịch hoặc thứ+giờ).
+K: Minimal required columns.
+E: Bảng thiếu tên môn bị bỏ.
+--- _table_cell
+M: Đọc ô theo tên trường an toàn.
+F: Ngoài phạm vi trả rỗng.
+K: Ragged rows.
+E: Không đáng kể.
+--- _parse_weekday_token
+M: Token ra `Weekday`.
+F: "T 2" gộp; số 2..8 kiểu Việt (2 = thứ Hai, 8 = Chủ nhật); tra `WEEKDAY_LOOKUP`.
+K: Quy ước thứ tiếng Việt.
+E: "THU" là Thursday còn "THU 2" là thứ Hai.
+--- _schedule_entries_from_text
+M: Tách ô lịch nhiều buổi.
+F: Tìm mốc thứ, mỗi đoạn lấy khoảng giờ và phòng; lỗi ghi theo từng buổi.
+K: Tách một-thành-nhiều (explode).
+E: Chữ "Thu" trong tên phòng có thể bị coi là mốc thứ.
+--- _parse_timetable_table_rows
+M: Bảng có header bí danh ra kết quả parse.
+F: Tìm header trong 6 dòng đầu; nhường đường chuẩn cho header 9 cột; suy cột ngày không nhãn (>= 80% giá trị là ngày); điền xuống ô gộp; bung buổi; giải ngày theo batch default hoặc mã học kỳ; ghi lỗi mơ hồ; kiểm từng buổi.
+K: Forward fill, type inference, explode, enrichment từ lịch học vụ.
+E: Forward fill có thể gán nhầm tên môn khi ô trống thật.
+--- _table_rows_from_text
+M: Văn bản ra bảng.
+F: Có Markdown thì tách từng dòng, nếu không `_read_delimited_table`.
+K: Hai chiến lược đọc.
+E: Trả `None` để nhánh dòng-đơn xử lý.
+--- _parse_positional_table_rows
+M: Kiểm theo thứ tự 9 cột.
+F: Bỏ dòng trống/header; điền ngày mặc định; kiểm.
+K: Positional schema.
+E: `line_number` là chỉ số hàng logic, không phải dòng vật lý khi ô nhiều dòng.
+--- _parse_headered_text_table
+M: Thử nhận diện bảng trước khi parse từng dòng.
+F: Header chuẩn thì positional; header alias thì structured; còn lại positional.
+K: Strategy dispatch.
+E: Không đáng kể.
+--- parse_timetable_content
+M: Điểm vào cho text.
+F: Sinh batch id 16 hex; thử bảng; nếu không thì duyệt từng dòng, cách ly lỗi.
+K: Batch id, error isolation.
+E: Mỗi lần parse sinh batch id mới dù cùng nội dung.
+--- export_valid_rows_to_csv
+M: Xuất CSV chuẩn 9 cột.
+F: `csv.writer`, `lineterminator="\n"`.
+K: Round-trip.
+E: Mở bằng Excel cần UTF-8 BOM để hiện tiếng Việt; hàm không thêm BOM. Ô bắt đầu bằng `=` có nguy cơ CSV injection khi mở trong bảng tính.
+--- _extract_text_from_pdf
+M: PDF ra text.
+F: Cần pdfplumber; kiểm chữ ký, số trang; bảng nối bằng dấu phẩy; phát hiện mật khẩu.
+K: PDF text layer.
+E: Nối bằng `",".join` không quote nên ô có dấu phẩy làm lệch cột (đường này dùng cho RAG).
+--- _ocr_with_lang_fallback
+M: OCR thử `vie+eng`, rồi `eng`, rồi mặc định.
+F: Đặt timeout; thiếu binary thì ném ngay.
+K: Fallback.
+E: Thiếu gói `vie` cho chất lượng thấp mà không báo.
+--- _prepare_ocr_image
+M: Chuẩn bị ảnh.
+F: RGB; phóng 2-3 lần ảnh nhỏ, tối đa 4000 px; LANCZOS.
+K: Tiền xử lý OCR.
+E: Ảnh lớn tốn RAM.
+--- _sort_cell_words_by_line
+M: Sắp từ trong ô đúng thứ tự đọc.
+F: Gom theo tâm dọc với dung sai theo chiều cao trung vị; trong dòng sắp trái sang phải.
+K: Layout analysis.
+E: Chữ nghiêng/xoay.
+--- _extract_text_from_image
+M: Ảnh ra text.
+F: Kiểm thư viện, chữ ký; OCR; sửa mã môn; rỗng thì đọc theo lưới; lỗi thiếu Tesseract thành `ValueError`.
+K: OCR pipeline.
+E: Quên cài Tesseract (khác với `pip install pytesseract`).
+--- _grid_line_positions
+M: Tìm đường kẻ bảng.
+F: Đếm pixel tối trên mỗi hàng/cột, >= 72% chiều dài; gộp vị trí liền kề; thêm biên.
+K: Projection profile.
+E: Vòng lặp Python từng pixel, chậm với ảnh lớn; bảng không kẻ thì thất bại.
+--- _coordinate_band_index
+M: Tọa độ thuộc ô nào.
+F: Quét khoảng nửa mở.
+K: Binning.
+E: Ngoài lưới trả `None`.
+--- _fix_ocr_course_codes
+M: Viết hoa mã môn.
+F: Regex `AA?1234`.
+K: Post-processing.
+E: Chỉ sửa dạng 3 chữ cái + 4-5 số.
+--- _repair_ocr_weekdays
+M: "12" trong cột thứ thành "T2".
+F: Theo dõi cột dưới header "thu/weekday"; sửa mẫu `1|l|I` + 2..7.
+K: Sửa theo ngữ cảnh cột.
+E: Sửa in-place.
+--- _reread_empty_cells
+M: OCR lại ô trống nhưng có mực.
+F: Cắt ô, đo tỉ lệ tối từ histogram, `--psm 7`, tối đa 60 lần.
+K: Targeted retry.
+E: Tăng thời gian xử lý.
+--- _extract_image_table_rows
+M: Dựng bảng từ ảnh.
+F: Chuẩn bị ảnh; tìm lưới; `image_to_data`; gán từ vào ô theo tâm; ghi ô tin cậy thấp; đọc lại ô trống; sửa lỗi OCR.
+K: Bounding box, confidence.
+E: Không có lưới trả `None`.
+--- extract_raw_text_from_file
+M: Dispatcher trích text thô theo đuôi.
+F: PDF, ảnh, text (UTF-8-sig rồi latin-1); khác thì `ValueError`.
+K: Encoding fallback.
+E: latin-1 không bao giờ lỗi nên file nhị phân đuôi `.txt` ra rác.
+--- _read_delimited_table
+M: Đọc cả tài liệu phân tách, chọn delimiter tốt nhất.
+F: `Sniffer` gợi ý; thử `, \t ;` ở chế độ strict; chấm điểm theo độ nhất quán số cột.
+K: Dialect detection.
+E: File một cột.
+--- _table_rows_to_csv
+M: Bảng ra CSV có quote đúng.
+F: `writer.writerows`.
+K: Serialization.
+E: Không đáng kể.
+--- _combine_parse_results
+M: Gộp kết quả nhiều trang và đánh lại số dòng.
+F: Sắp theo số dòng cũ, gán tuần tự.
+K: Merge, surrogate key.
+E: Sửa trực tiếp object đầu vào.
+--- _result_has_rows
+M: Có dòng nào không.
+F: bool.
+K: Không đáng kể.
+E: Không đáng kể.
+--- _no_timetable_result
+M: Tạo lỗi tường minh khi không thấy lịch.
+F: Một invalid row `NO_TIMETABLE_DETECTED`.
+K: Không im lặng.
+E: Router đổi thành 422.
+--- _parse_pdf_timetable
+M: PDF ra lịch.
+F: Mỗi trang: bảng (alias hoặc positional), text, hoặc render 220 dpi rồi OCR; lỗi theo trang thành invalid row; gộp; phát hiện tài liệu không phải lịch.
+K: Multi-page pipeline, partial failure.
+E: Trang scan cần OCR.
+--- parse_timetable_file
+M: Điểm vào cho file upload.
+F: PDF; ảnh (lưới trước, text sau, kiểm có phải lịch); còn lại trích text rồi parse.
+K: Chuỗi fallback.
+E: Đuôi `.xlsx` không được hỗ trợ dù profile có liệt kê.

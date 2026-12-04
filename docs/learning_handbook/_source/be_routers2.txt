@@ -1,0 +1,133 @@
+=== sourceCode/BE/routers/assistant.py
+**Vai trò.** `/api/v1/assistant`: cửa vào hội thoại xếp lịch (`/understand`), reset ngữ cảnh, và đánh chỉ mục file cá nhân (`/index-file`). PIC: khoi.
+
+**Phụ thuộc:** `services.nlu`, `services.proposals`, `services.temporal`, `services.search_engine.find_user_free_slots`, `services.validator`, `services.rag`, `routers.proposals`. **Client:** `FE/chat_screen.py` qua `FE/api_client.py`.
+
+**Luồng tổng:** prompt -> khôi phục ngữ cảnh làm rõ (TTL 10 phút) -> phát hiện hủy/chủ đề mới -> NLU (LLM hoặc luật) -> quyết định: tạo proposal / hỏi lại / fallback chọn tay / chuyển tab Search.
+
+**Kiến thức:** hội thoại nhiều lượt trên server stateless, slot filling, heuristic bằng regex, graceful degradation, `run_in_threadpool` để không chặn event loop, upload multipart.
+
+**Test:** `sourceCode/BE/tests/test_assistant_reminders_api.py`, `test_ai_endpoints_audit.py`, `test_p2_ai.py`, `tests/test_ai_layer.py`.
+
+--- UnderstandRequest
+M: Body `/understand`.
+F: `prompt` 1..2000 ký tự, `reschedule_proposal_id` (khi bấm Reschedule), `reset_context` (khi mở chat mới).
+K: Giới hạn input cho LLM.
+E: Không gửi `reset_context` khi đổi thread làm ngữ cảnh cũ lẫn sang.
+--- FallbackSlotOut
+M: Khung giờ gợi ý để chọn tay.
+F: Giờ ISO và thời lượng.
+K: DTO.
+E: Không đáng kể.
+--- _slice_fallback_slots
+M: Cắt khoảng trống dài thành khối đúng thời lượng.
+F: Nếu người dùng nêu khoảng giờ: giao khoảng trống với khung giờ đó (căn lưới 15 phút, hỗ trợ qua đêm); không ra kết quả thì cắt trên toàn khoảng trống; tối đa `limit`.
+K: Giao khoảng (interval intersection), lưới thời gian.
+E: Chuỗi giờ sai định dạng rơi về nhánh toàn khoảng trống, người dùng thấy giờ ngoài yêu cầu.
+--- _describe_clashes
+M: Tạo câu liệt kê sự kiện đang chiếm khung giờ được yêu cầu.
+F: Chỉ chạy khi có `requested_start/end`; duyệt tối đa 14 ngày, bỏ khung đã qua; `find_conflicting_events`; nêu tối đa 3 tên.
+K: Giải thích được (explainability) cho kết quả âm.
+E: Trả chuỗi rỗng khi lý do thật là giờ ngủ chứ không phải trùng sự kiện.
+--- UnderstandResponse
+M: Kết quả `/understand`.
+F: `nlu`, `abandoned_proposals`, `message`, `proposal`, `available_slots`, `redirect_target`, `redirect_button_label`.
+K: Server-driven UI metadata.
+E: FE chỉ đọc `message` bỏ qua `available_slots`.
+--- understand
+M: `POST /understand`: điều phối toàn bộ một lượt hội thoại.
+F: (1) nạp `PendingClarification` (quá 10 phút thì xóa); (2) xử lý `reset_context`, lệnh hủy, chủ đề mới bằng regex; (3) reschedule: kiểm proposal còn PROPOSED (404/409); (4) nếu đang chờ làm rõ: ghép prompt gốc + câu trả lời, gọi NLU rồi vá các trường còn thiếu từ ngữ cảnh; ngược lại là chủ đề mới và `abandon_pending_proposals`; (5) chat này không xóa/dời sự kiện có sẵn -> hướng sang Search/Calendar; (6) lưu hoặc xóa ngữ cảnh làm rõ; (7) với reschedule mơ hồ thì suy intent và cửa sổ ngày; (8) fallback: tính `available_slots`; đủ thông tin thì `create_proposal`, đánh dấu parent `RESCHEDULED`; (9) commit; câu hỏi tra cứu thì trả `redirect_target=search_home`.
+K: State machine hội thoại; thứ tự ưu tiên giữa luật và kết quả LLM; một commit cuối đảm bảo nhất quán; `db.get` theo khóa chính.
+E: Đây là hàm dài nhất và dễ hồi quy nhất: sửa một regex có thể gây vòng lặp hỏi lại (xem `QA  docs/repro_clarification_deadlock.py`). Hàm đồng bộ gọi LLM nên chiếm một thread của threadpool trong lúc chờ.
+--- reset_assistant_context
+M: `POST /reset` khi mở chat mới.
+F: Xóa ngữ cảnh làm rõ, abandon proposal chờ, commit.
+K: Idempotent reset.
+E: FE không refresh khối SUGGESTED sau đó.
+--- index_file
+M: `POST /index-file`: đưa file của user vào vector index riêng.
+F: Đọc tối đa 10 MB + 1 byte để phát hiện quá cỡ (413); chạy `rag.ingest_file` trong threadpool; `ValueError` thành 422.
+K: Giới hạn upload, CPU-bound trong async, cô lập dữ liệu theo user.
+E: Không đọc giới hạn trước khi `read` làm tràn RAM; re-upload cùng tên là thay thế.
+
+=== sourceCode/BE/routers/search.py
+**Vai trò.** `/api/v1/search`: tìm lịch (SQL + vector, không LLM), Q&A học vụ bằng RAG, upload tài liệu học vụ (admin), và tìm khung giờ trống. PIC chia: khoi (tìm kiếm), lam (free-slots).
+
+**Phụ thuộc:** `services.search_engine`. **Client:** `FE/search_screen.py`.
+
+**Biến môi trường:** `ENABLE_ACADEMIC_UPLOAD_API`, `ACADEMIC_KB_ADMIN_KEY`.
+
+**Test:** `tests/test_be_ingestion_search.py`, `sourceCode/BE/tests/test_events_and_search_coverage.py`, `tests/test_search_schema.py`, `tests/test_free_slots_accuracy.py`.
+
+**Kiến thức:** query string, hybrid search, RAG, citation, phân quyền admin bằng khóa header.
+
+--- _coerce_vn_aware
+M: Chuẩn hóa datetime đầu vào về +07:00.
+F: `None` giữ nguyên; naive gắn VN; aware thì đổi múi.
+K: Dấu `+` trong query string phải encode `%2B`.
+E: Offset `+07:00` không encode bị đọc thành khoảng trắng.
+--- ScheduleSearchEventOut
+M: Một sự kiện trong kết quả tìm.
+F: Đủ trường lịch và `similarity_score`.
+K: DTO có điểm xếp hạng.
+E: `id` có thể `None` theo schema.
+--- ScheduleSearchResponse
+M: Kết quả tìm lịch.
+F: Truy vấn gốc, chuẩn hóa, từ khóa, danh sách, gợi ý chuyển tab.
+K: Trả cả dạng chuẩn hóa để debug.
+E: Không đáng kể.
+--- AcademicDocumentIndexResponse
+M: Kết quả đánh chỉ mục tài liệu.
+F: `filename`, `chunks_indexed`.
+K: DTO.
+E: Không đáng kể.
+--- AcademicRagRequest
+M: Câu hỏi học vụ.
+F: `query` <= 1000, `top_k` 1..10.
+K: top-k retrieval.
+E: top_k lớn làm prompt dài hơn context của model.
+--- AcademicCitationOut
+M: Một trích dẫn nguồn.
+F: `source`, `text`, `score`.
+K: Grounding.
+E: UI không hiển thị nguồn làm mất khả năng kiểm chứng.
+--- AcademicRagResponse
+M: Câu trả lời RAG.
+F: `answer`, `citations`, `fallback_mode`, điều hướng.
+K: Phân biệt câu trả lời sinh ra và trích đoạn fallback.
+E: Coi fallback như câu trả lời của LLM.
+--- search_schedule_events
+M: `GET /events` tìm lịch.
+F: Kiểm cửa sổ; `optimize_search_query`; nếu là lệnh xếp lịch thì trả redirect `chat_home`; tham số tường minh đè filter suy ra; `execute_local_search` rồi `verify_and_format_search_results`.
+K: Query understanding, lọc theo owner.
+E: `kind` tường minh luôn thắng suy luận.
+--- upload_academic_document
+M: `POST /academic/documents` (chỉ admin).
+F: Cần user đăng nhập **và** header `X-Admin-Key` khớp (so constant-time); tắt được bằng env; giới hạn 10 MB; nạp trong threadpool; `ValueError` thành 422.
+K: Shared knowledge base là mục tiêu poisoning nên phải khóa.
+E: Chưa đặt `ACADEMIC_KB_ADMIN_KEY` thì luôn 403 (mặc định an toàn).
+--- ask_academic_kb_endpoint
+M: `POST /academic/ask` hỏi đáp RAG.
+F: Gọi `ask_academic_knowledge_base`; nếu fallback thì commit để lưu `ai_error_logs`.
+K: Transaction chỉ commit khi cần ghi log.
+E: Bỏ commit làm mất log lỗi.
+--- FreeSlotsRequest
+M: Yêu cầu tìm giờ trống.
+F: Cửa sổ, thời lượng 15..720, có tôn trọng tùy chọn người dùng.
+K: Validation.
+E: Cửa sổ quá rộng tạo nhiều kết quả.
+--- TimeSlotOut
+M: Khung trống.
+F: Giờ ISO và số phút.
+K: DTO.
+E: Không đáng kể.
+--- FreeSlotsResponse
+M: Danh sách khung trống.
+F: `total`, `available_slots`.
+K: DTO.
+E: Không đáng kể.
+--- search_free_time_slots
+M: `POST /free-slots`.
+F: Chuẩn hóa giờ; `end > start` (422); gọi engine; trả giờ VN.
+K: Thuật toán sort-and-sweep (xem `services/validator.py`).
+E: Nhầm `duration_minutes` của kết quả (độ dài cả khoảng) với thời lượng yêu cầu.

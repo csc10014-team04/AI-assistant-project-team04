@@ -1,0 +1,156 @@
+=== sourceCode/BE/services/__init__.py
+Đánh dấu `services` là package. **Kiến thức:** tách tầng service (nghiệp vụ) khỏi router (HTTP).
+
+=== sourceCode/BE/services/ai_logging.py
+**Vai trò.** Ghi nhật ký AI dạng JSONL: lỗi (`ai_errors.jsonl`) và mọi lời gọi (`ai_calls.jsonl`), che PII, xóa log của user khi xóa tài khoản. PIC: lam.
+
+**Phụ thuộc:** `services.privacy.sanitize_prompt`, `services.llm_config.sanitize_endpoint_url`, `models.AiErrorType`. **Được dùng bởi:** `services/nlu.py`, `services/search_engine.py`, `main.py`, `routers/auth.py`.
+
+**Biến môi trường:** `AI_ERROR_LOG_PATH`, `AI_CALL_LOG_PATH`.
+
+**Kiến thức (DE):** structured logging, JSON Lines, taxonomy hai tầng (chi tiết ở file, thô ở DB vì `models.py` bị khóa), ghi file nguyên tử, redaction, lineage cho lời gọi model (latency, usage token).
+
+**Đọc log (PowerShell):** `Get-Content sourceCode\BE\logs\ai_calls.jsonl -Tail 5 | ForEach-Object { $_ | ConvertFrom-Json }`.
+
+--- log_ai_failure
+M: Ghi một lỗi AI vào file.
+F: Category phải thuộc `CATEGORY_TO_DB` (nếu không `ValueError`); che và cắt prompt, ngữ cảnh, output, lý do; append dưới lock; lỗi ghi không lan ra. Trả record. Hàm **không** ghi bảng `ai_error_logs`.
+K: Phân loại lỗi; ánh xạ category sang enum DB.
+E: Thêm category mới ở nơi gọi mà quên khai báo gây `ValueError` đúng lúc đang xử lý lỗi.
+--- get_call_log_path
+M: Chọn đường dẫn file log lời gọi.
+F: `CALL_LOG_PATH` (lúc import) > env `AI_CALL_LOG_PATH` > cạnh `LOG_PATH`.
+K: Hằng đọc lúc import và env đọc lúc chạy.
+E: Đổi env sau khi import không đổi `CALL_LOG_PATH` đã đặt.
+--- _sanitize_usage
+M: Chỉ giữ bộ đếm token nguyên.
+F: Lọc 3 khóa, loại bool (vì `bool` là lớp con của `int`).
+K: Allow-list dữ liệu từ dịch vụ ngoài.
+E: Token trả dạng chuỗi bị bỏ.
+--- log_ai_call
+M: Ghi bằng chứng một lần gọi AI (OK hoặc FALLBACK).
+F: Làm sạch endpoint, prompt, output, lý do; append JSONL; thêm một dòng `logger.info`.
+K: Observability: latency, HTTP status, model, nguồn (llm/rules).
+E: Mức log INFO không hiện nếu chưa cấu hình logging.
+--- read_recent_ai_calls
+M: Đọc N lời gọi gần nhất.
+F: `limit<=0` trả rỗng; đọc đuôi file; mới nhất trước.
+K: Tail file.
+E: Đọc toàn file vào RAM.
+--- _scrub_jsonl_file
+M: Xóa dòng log của một user và ghi lại file nguyên tử.
+F: Giữ dòng không parse được; file tạm, `fsync`, `os.replace`.
+K: Atomic rewrite.
+E: Dòng hỏng có thể vẫn chứa dữ liệu user.
+--- scrub_user_ai_logs
+M: Xóa log AI của user ở cả hai file.
+F: Giữ `_lock` rồi gọi `_scrub_jsonl_file` hai lần.
+K: Right to erasure.
+E: Log do process khác đang ghi không được khóa.
+
+=== sourceCode/BE/services/inference_queue.py
+**Vai trò.** Cổng FIFO: mỗi lúc chỉ một lời gọi model, request khác xếp hàng tối đa `INFERENCE_QUEUE_MAX_WAIT_SECONDS` (mặc định 1 s) để tổng độ trễ NLU tối đa khoảng 4 s. PIC: lam.
+
+**Phụ thuộc:** `threading`, `models.InferenceQueueLog`. **Được dùng bởi:** `services/nlu.py`, `services/search_engine.py`.
+
+**Biến môi trường:** `INFERENCE_QUEUE_MAX_WAIT_SECONDS`, `INFERENCE_QUEUE_LOGGING=1` (ghi DB).
+
+**Kiến thức:** concurrency, `threading.Condition` (wait/notify_all), công bằng FIFO, backpressure, latency budget, generic `TypeVar`. Giới hạn: broker theo process; chạy nhiều worker uvicorn thì mỗi worker một hàng đợi.
+
+**Test:** `tests/test_priority_queue.py`, `tests/test_ai_layer.py`.
+
+--- read_queue_wait_seconds
+M: Đọc thời gian chờ tối đa an toàn.
+F: Không đọc được, vô hạn/NaN hoặc ngoài 0..30 thì 1.0.
+K: Phòng thủ cấu hình; `math.isfinite`.
+E: Đặt quá lớn làm client timeout trước server.
+--- QueueWaitTimeout
+M: Exception khi chờ quá hạn.
+F: Caller chuyển sang fallback.
+K: Exception chuyên biệt.
+E: Bắt chung `Exception` làm mất phân biệt "bận" và "hỏng".
+--- InferenceBroker
+M: Hàng đợi ticket + condition variable.
+F: Giữ deque ticket, ticket đang chạy, recorder tùy chọn, bộ đếm.
+K: Vì `Lock` thường không bảo đảm thứ tự.
+E: Gọi `run` lồng trong `run` sẽ tự chờ chính mình đến timeout.
+--- InferenceBroker.__init__
+M: Khởi tạo trạng thái.
+F: `Condition`, `deque`, `_running=None`.
+K: Dependency injection (recorder) để test.
+E: Không đáng kể.
+--- InferenceBroker.depth
+M: Số yêu cầu đang chờ + đang chạy.
+F: Đọc dưới condition.
+K: Metric queue depth.
+E: Giá trị chỉ là ảnh chụp tức thời.
+--- InferenceBroker.run
+M: Chạy `fn` theo thứ tự đến.
+F: Kiểm `max_wait`; thêm ticket; chờ đến khi đứng đầu và model rảnh; hết hạn thì rút ticket, ghi TIMEOUT, ném `QueueWaitTimeout`; chạy `fn` ngoài khóa; `finally` giải phóng, notify, ghi COMPLETED/FAILED.
+K: `time.monotonic` cho deadline; spurious wakeup nên dùng vòng `while`.
+E: Quên giải phóng trong `finally` làm kẹt vĩnh viễn; ghi DB trong khóa làm nghẽn.
+--- InferenceBroker._record
+M: Gửi bản ghi cho recorder, không làm hỏng request.
+F: Bỏ qua nếu không có; bắt mọi lỗi và cảnh báo.
+K: Telemetry best effort.
+E: Lỗi DB chỉ thấy trong log cảnh báo.
+--- db_recorder
+M: Lưu một `InferenceQueueLog`.
+F: Mở session riêng ngắn; bỏ tzinfo; commit.
+K: Session tách khỏi transaction của request.
+E: `import os` lần hai ở cuối module là thừa (vô hại).
+
+=== sourceCode/BE/services/llm_config.py
+**Vai trò.** Nguồn cấu hình duy nhất cho LLM: nạp dotenv, chuẩn hóa endpoint OpenAI-compatible, model, API key, timeout; mô tả cấu hình không chứa bí mật. PIC: khoi.
+
+**Biến môi trường:** `VLLM_ENDPOINT`, `LLAMA_API_URL`, `LLM_MODEL`, `LLM_API_KEY`/`VLLM_API_KEY`, `LLM_TIMEOUT_SECONDS`, `ACADEMIC_LLM_TIMEOUT_SECONDS`, `LLM_ALLOWED_HOSTS`.
+
+**Lưu ý cổng:** endpoint mặc định là cổng 8000 trên localhost; nếu cũng chạy uvicorn backend ở 8000 trên cùng máy thì dò cổng có thể trỏ nhầm vào chính backend. Hãy đặt `VLLM_ENDPOINT` tường minh.
+
+**Kiến thức:** OpenAI-compatible API, URL parsing, TCP connect probe, thứ tự ưu tiên cấu hình.
+
+--- load_be_dotenv
+M: Nạp `.env` vào `os.environ` mà không đè biến đã có.
+F: Gộp deploy và BE `.env`; đã nạp và không `force` thì chỉ trả dict; `setdefault` cho giá trị khác rỗng.
+K: `os.environ.setdefault`.
+E: Sửa `.env` khi server đang chạy không có tác dụng: phải restart.
+--- normalize_chat_completions_url
+M: Chấp nhận URL gốc, `/v1` hoặc đầy đủ.
+F: Bỏ `/` cuối và thêm phần thiếu.
+K: Chuẩn đường dẫn `/v1/chat/completions`.
+E: URL có đường dẫn lạ vẫn bị nối thêm.
+--- sanitize_endpoint_url
+M: Bỏ credential, query, fragment trước khi log.
+F: Dựng lại netloc từ hostname/port, hỗ trợ IPv6.
+K: URL có thể chứa user:password.
+E: URL thiếu scheme được trả nguyên.
+--- resolve_vllm_endpoint
+M: Quyết định endpoint LLM.
+F: override > `VLLM_ENDPOINT` > `LLAMA_API_URL` > dò cổng 8000 (vLLM) rồi 11434 (Ollama) > mặc định.
+K: Socket `connect_ex`, timeout 0.1 s.
+E: Cổng mở chưa chắc là LLM (xem lưu ý cổng).
+--- resolve_llm_model
+M: Tên model gửi trong request.
+F: override > `LLM_MODEL` > mặc định Llama 3.1 8B AWQ INT4.
+K: Tên model phải trùng `--served-model-name`/repo mà vLLM đang phục vụ.
+E: Sai tên nhận 404 từ vLLM.
+--- resolve_llm_api_key
+M: Lấy khóa bearer tùy chọn.
+F: override > `LLM_API_KEY` > `VLLM_API_KEY`.
+K: `vllm serve --api-key`.
+E: In khóa ra log.
+--- build_llm_headers
+M: Header Authorization nếu có khóa.
+F: Trả dict hoặc `{}`.
+K: Bearer auth.
+E: Không đáng kể.
+--- resolve_llm_timeout
+M: Timeout theo tính năng (nlu 3 s, academic 8 s).
+F: override dương hữu hạn; nếu không thì env riêng rồi env chung; sai thì mặc định.
+K: Latency budget.
+E: `LLM_TIMEOUT_SECONDS` chung cũng ảnh hưởng RAG khi không đặt biến riêng.
+--- describe_runtime_ai_config
+M: Tóm tắt cấu hình cho debug.
+F: Endpoint đã làm sạch, model, timeout, endpoint có được phép không, có allow-list không.
+K: Diagnostics an toàn.
+E: Việc dò cổng chạy mỗi lần gọi.

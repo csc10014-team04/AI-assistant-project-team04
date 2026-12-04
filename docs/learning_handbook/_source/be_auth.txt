@@ -1,0 +1,275 @@
+=== sourceCode/BE/services/security.py
+**Vai trò.** Toàn bộ phần mật mã xác thực: băm mật khẩu bcrypt, phát/kiểm JWT (access + refresh), thu hồi token, guard `get_current_user`, kiểm tra cấu hình bí mật khi khởi động. PIC: khoi.
+
+**Phụ thuộc:** `bcrypt`, `pyjwt`, FastAPI security, `database`, `models.RevokedToken/UserTokenState/User`, `services.privacy`. **Được dùng bởi:** mọi router cần đăng nhập (`Depends(get_current_user)`), `routers/auth.py`, `routers/oauth.py`, `main.lifespan`.
+
+**Biến môi trường:** `JWT_SECRET_KEY`, `DATA_ENCRYPTION_KEY`, `APP_ENV`, `ACCESS_TOKEN_EXPIRE_MINUTES` (30), `REFRESH_TOKEN_EXPIRE_MINUTES` (10080). Lưu ý `JWT_SECRET_KEY` và thời hạn token được đọc **lúc import module**.
+
+**Kiến thức:** hash khác encryption; salt; bcrypt giới hạn 72 byte; cấu trúc JWT (header.payload.signature), HS256, claim `sub/exp/iat/jti`; OAuth2 password bearer; thu hồi token; timing attack.
+
+**Test:** `sourceCode/BE/tests/test_auth.py`, `tests/test_security_matrix.py`, `tests/test_security_and_ops.py`, `tests/test_release_blockers.py`.
+
+--- validate_security_config
+M: Không cho chạy production với bí mật mặc định/yếu.
+F: Xác định môi trường: "strict" khi `APP_ENV` là production/prod/staging hoặc giá trị lạ ngoài test. `APP_ENV` rỗng được coi là dev. Strict thì yêu cầu `JWT_SECRET_KEY` và `DATA_ENCRYPTION_KEY` khác mặc định và dài >= 32, không đạt thì `RuntimeError`; dev thì chỉ cảnh báo một lần.
+K: Fail fast; quản lý secret; sinh khóa bằng `secrets.token_urlsafe(48)`.
+E: Container thoát ngay khi `up` vì thiếu 2 biến này. Chạy uvicorn trực tiếp mà không đặt `APP_ENV` sẽ là chế độ dev (nới lỏng).
+--- hash_password
+M: Băm mật khẩu để lưu DB.
+F: Encode UTF-8; quá 72 byte thì `ValueError`; `gensalt` rồi `hashpw`; trả chuỗi.
+K: bcrypt, work factor, rainbow table.
+E: Đếm ký tự thay vì byte (tiếng Việt có dấu tốn 2-3 byte/ký tự).
+--- verify_password
+M: So mật khẩu với hash.
+F: Quá 72 byte trả `False`; `bcrypt.checkpw`; hash hỏng (`ValueError`) trả `False`.
+K: So sánh constant-time.
+E: So bằng `==` hai chuỗi hash mới băm (salt khác nên luôn sai).
+--- _utc_naive
+M: Đổi Unix timestamp thành datetime UTC naive để ghi cột `DATETIME`.
+F: `fromtimestamp(ts, UTC_TZ).replace(tzinfo=None)`.
+K: Epoch time.
+E: Dùng `fromtimestamp` không truyền tz sẽ ra giờ máy.
+--- revoke_token
+M: Thu hồi một token theo `jti`.
+F: Bỏ qua jti rỗng; dọn mục hết hạn trong dict bộ nhớ; thêm mục mới; nếu có `db`: xóa bản ghi hết hạn, thêm `RevokedToken`, commit; `IntegrityError` (request song song) thì rollback.
+K: Race condition, ràng buộc khóa chính làm trọng tài, denylist.
+E: Không truyền `db` thì thu hồi mất sau khi restart. Hàm commit session của caller nên object ORM bị expire.
+--- _current_generation
+M: Lấy thế hệ token hiện hành của user.
+F: Max giữa giá trị bộ nhớ và `user_token_state.generation`.
+K: Cache và nguồn sự thật; nhiều worker.
+E: Bỏ qua DB làm worker khác chấp nhận token đã vô hiệu.
+--- revoke_user_tokens
+M: Vô hiệu mọi token đã phát cho user.
+F: Tăng generation, ghi bộ nhớ và DB (insert hoặc update), commit.
+K: Token versioning; đọc-sửa-ghi không khóa.
+E: Gọi trước khi phát token mới là đúng thứ tự; ngược lại token mới cũng bị vô hiệu.
+--- clear_revoked_tokens
+M: Reset trạng thái bộ nhớ giữa các test.
+F: Xóa hai dict dưới khóa.
+K: Test isolation với global state.
+E: Gọi trong production sẽ "hồi sinh" token (nếu không có bản ghi DB).
+--- _is_token_revoked
+M: Quyết định token có bị từ chối không.
+F: jti nằm trong denylist bộ nhớ; hoặc `gen` cũ hơn hiện hành; hoặc có trong bảng `revoked_tokens`.
+K: Mỗi request có thêm 1-2 truy vấn: đánh đổi giữa stateless và khả năng thu hồi.
+E: DB chết thì xác thực cũng lỗi.
+--- create_access_token
+M: Tạo JWT ngắn hạn.
+F: Claims `sub` (chuỗi), `type=access`, `jti` ngẫu nhiên, `gen`, `iat`, `exp`; ký HS256.
+K: JWT chỉ được ký, không mã hóa: ai cũng đọc được payload.
+E: Nhét dữ liệu nhạy cảm vào payload; `sub` để dạng int bị PyJWT mới từ chối.
+--- create_refresh_token
+M: Tạo JWT dài hạn để xin access token mới.
+F: Như trên với `type=refresh` và hạn 7 ngày mặc định.
+K: Refresh token rotation.
+E: Lưu refresh token ở client dạng plaintext (xem `FE/secure_store.py`).
+--- decode_access_token_claims
+M: Xác minh access token và trả claims.
+F: `jwt.decode` với danh sách thuật toán cố định; yêu cầu `sub`; từ chối `type` khác access; kiểm thu hồi; mọi lỗi quy về 401 kèm `WWW-Authenticate`.
+K: Tấn công `alg=none`, nhầm loại token.
+E: Không truyền `algorithms` khi decode.
+--- decode_access_token
+M: Trả `user_id` từ access token.
+F: Gọi hàm claims rồi `int(sub)`.
+K: Như trên.
+E: Gọi không kèm `db` làm bỏ qua thu hồi đã lưu DB.
+--- decode_refresh_token
+M: Xác minh refresh token.
+F: Bắt buộc `type=refresh` và có `jti`; kiểm thu hồi; trả `(user_id, jti, exp)`.
+K: Chống replay.
+E: Dùng access token ở endpoint refresh nhận 401.
+--- get_current_user
+M: Dependency xác thực cho endpoint bảo vệ.
+F: Lấy bearer token qua `oauth2_scheme`, decode, truy vấn `User`; không có thì 401.
+K: Dependency injection của FastAPI; authentication khác authorization.
+E: Chỉ dùng guard này mà không lọc `owner_id` trong truy vấn: vẫn dính IDOR.
+
+=== sourceCode/BE/routers/auth.py
+**Vai trò.** API `/api/v1/auth`: đăng ký, đăng nhập (có khóa tạm), refresh, logout, đổi mật khẩu, đổi username, xóa tài khoản. PIC: khoi.
+
+**Phụ thuộc:** `services.security`, `services.rag`, `services.ai_logging.scrub_user_ai_logs`, `routers.reminders.scrub_user_reminder_audit`, `models`. **Client:** `sourceCode/FE/api_client.py` và `auth_screen.py`.
+
+**Biến môi trường:** `LOGIN_MAX_ATTEMPTS`, `LOGIN_WINDOW_SECONDS`, `LOGIN_LOCKOUT_SECONDS`.
+
+**Thử nhanh (PowerShell):** `Invoke-RestMethod -Method Post http://127.0.0.1:8000/api/v1/auth/register -ContentType application/json -Body (@{username='demo_user';password='<mat-khau-thu>';display_name='Demo'}|ConvertTo-Json)`.
+
+**Kiến thức:** REST, Pydantic v2 `Field`/`field_validator`, 201/401/409/422/429, rate limiting, user enumeration, transaction, hard delete và quyền xóa dữ liệu.
+
+--- reset_login_rate_limiter
+M: Xóa bộ đếm đăng nhập sai (cho test).
+F: Clear hai dict dưới `_LOGIN_LOCK`.
+K: Global state trong test.
+E: Quên gọi giữa các test gây 429 ngẫu nhiên.
+--- _login_rate_limit_config
+M: Đọc cấu hình khóa đăng nhập mỗi lần gọi.
+F: Trả `(max_attempts>=1, window>=1s, lockout>=1s)` từ biến môi trường, mặc định 5/300/300.
+K: Cấu hình 12-factor, kẹp giá trị.
+E: Giá trị không phải số làm `ValueError` và login trả 500.
+--- _validate_password_strength
+M: Chính sách mật khẩu.
+F: >= 8 ký tự, <= 72 byte, không thuộc danh sách phổ biến, >= 3 ký tự khác nhau, khác username, >= 2 loại ký tự.
+K: Chính sách mật khẩu, UTF-8.
+E: Ký tự có dấu không được tính vào lớp a-z/A-Z vì so theo khoảng ASCII.
+--- RegisterRequest
+M: Schema body đăng ký.
+F: `username` 3-255, `password` 8-128, `display_name` 1-100, `study_program` mặc định CLC.
+K: Pydantic model là hợp đồng API.
+E: Username không được strip/chuẩn hóa chữ hoa thường trong schema.
+--- RegisterRequest._check_password
+M: Validator trường `password`.
+F: Gọi `_validate_password_strength`; `ValueError` thành 422.
+K: `@field_validator` + `@classmethod`.
+E: Quên `return value`.
+--- RegisterResponse
+M: Body trả về khi đăng ký thành công.
+F: Gồm user và cặp token.
+K: `response_model` lọc trường thừa.
+E: Trả thẳng ORM object có thể lộ trường nhạy cảm.
+--- LoginRequest
+M: Body đăng nhập.
+F: Giới hạn độ dài để tránh payload lớn.
+K: Input validation.
+E: Áp chính sách mạnh khi login sẽ khóa tài khoản cũ; ở đây cố ý không áp.
+--- TokenResponse
+M: Body trả token.
+F: `access_token`, `refresh_token`, `user_id`, `username`, `display_name`.
+K: Chuẩn `token_type: bearer`.
+E: Client quên lưu refresh token mới sau rotation.
+--- RefreshTokenRequest
+M: Body `/refresh`.
+F: Một chuỗi token <= 2048.
+K: Gửi token trong body, không trong URL.
+E: Gửi nhầm access token.
+--- LogoutRequest
+M: Body tùy chọn của `/logout`.
+F: Có thể kèm refresh token.
+K: Optional body.
+E: Không gửi refresh token thì nó vẫn sống tới khi hết hạn.
+--- UpdateUsernameRequest
+M: Body đổi username.
+F: Cần `current_password` để xác nhận lại.
+K: Re-authentication cho thao tác nhạy cảm.
+E: Tài khoản chỉ OAuth không có password identity (404).
+--- UpdateUsernameResponse
+M: Phản hồi đổi username.
+F: `user_id`, `username`, `message`.
+K: Response schema.
+E: Không đáng kể.
+--- ChangePasswordRequest
+M: Body đổi mật khẩu.
+F: Mật khẩu cũ + mới.
+K: Như trên.
+E: Mới trùng cũ bị 400.
+--- ChangePasswordRequest._check_new_password
+M: Validator mật khẩu mới.
+F: Gọi hàm kiểm độ mạnh (chưa biết username; router kiểm lại).
+K: Validation hai tầng.
+E: Chỉ dựa vào validator sẽ lọt trường hợp trùng username.
+--- DeleteAccountRequest
+M: Body xóa tài khoản.
+F: Mật khẩu, hoặc `confirm=true` cho tài khoản OAuth.
+K: Xác nhận hành động không đảo ngược.
+E: Dùng `DELETE` kèm body: một số HTTP client không gửi body nếu không dùng `request()`.
+--- DeleteAccountResponse
+M: Phản hồi xóa tài khoản.
+F: `user_id`, `status=deleted`.
+K: Response schema.
+E: Không đáng kể.
+--- register_user
+M: `POST /register`.
+F: Chặn mật khẩu trùng username (422); kiểm username tồn tại (409); thêm `User`, `flush` lấy id; thêm `AuthIdentity` (bcrypt) và `UserPreference`; commit; phát token (201).
+K: `flush` khác `commit`; tính nguyên tử của transaction.
+E: Hai request cùng username đồng thời: `UNIQUE(provider, provider_user_id)` sẽ ném `IntegrityError` (500) vì chưa bắt.
+--- login_user
+M: `POST /login` có chống dò mật khẩu.
+F: Khóa theo `username|IP`; đang khóa trả 429 + `Retry-After`; tìm identity; luôn chạy bcrypt (hash giả nếu không có user); sai thì ghi vào cửa sổ trượt, đủ ngưỡng thì khóa; đúng thì xóa bộ đếm và phát token.
+K: Sliding window rate limit, `time.monotonic`, chống user enumeration theo thời gian.
+E: Bộ đếm nằm trong RAM: restart là mất, nhiều worker đếm riêng; sau reverse proxy mọi client có cùng IP.
+--- refresh_session_token
+M: `POST /refresh` đổi cặp token.
+F: Decode refresh; kiểm user còn; thu hồi jti cũ; trả cặp mới.
+K: Rotation.
+E: Client gọi refresh song song: lần sau nhận 401.
+--- logout_user
+M: `POST /logout`.
+F: Đọc `user_id` trước (tránh object expire sau commit); thu hồi access jti; nếu có refresh token cùng user thì thu hồi; lỗi refresh bị bỏ qua.
+K: Idempotent logout; expire-on-commit của SQLAlchemy.
+E: Chỉ xóa token phía client mà không gọi API.
+--- change_password
+M: `POST /change-password`.
+F: Cần password identity (404); mật khẩu cũ đúng (401); mới khác cũ (400); kiểm mạnh có username (422); cập nhật hash; commit; thu hồi mọi token; phát cặp mới.
+K: Session invalidation sau đổi mật khẩu.
+E: Client không thay token mới sẽ bị đăng xuất.
+--- update_username
+M: `PATCH /username`.
+F: Kiểm mật khẩu; kiểm trùng với user khác (409); cập nhật `provider_user_id`.
+K: Ràng buộc unique, kiểm trước và vẫn có race.
+E: Nhầm với đổi `display_name`.
+--- delete_account
+M: `DELETE /me` xóa vĩnh viễn tài khoản.
+F: Xác minh mật khẩu (hoặc `confirm`); xóa lần lượt Reminder, Event, gỡ `parent_id`, Proposal, Task, Course, PendingClarification, UserPreference, AuthIdentity, log AI/queue, User trong một commit; sau đó thu hồi token, xóa vector index cá nhân, scrub log file.
+K: Thứ tự xóa theo khóa ngoại; xóa dữ liệu ngoài DB (file index, JSONL) không nằm trong transaction.
+E: Thêm bảng mới có `owner_id` mà quên thêm vào đây. Xóa index lỗi bị bỏ qua nên cần kiểm tra thủ công.
+
+=== sourceCode/BE/routers/oauth.py
+**Vai trò.** Đăng nhập Google/GitHub theo Authorization Code flow, gồm 2 endpoint: `GET /api/v1/auth/oauth/{provider}/start` và `POST /{provider}/exchange`. PIC: khoi.
+
+**Phụ thuộc:** `httpx`, `jwt`, `services.security`. **Client:** `FE/oauth_flow.py` (mở trình duyệt, nhận callback) và `FE/auth_screen.py`.
+
+**Biến môi trường:** `GOOGLE_CLIENT_ID/SECRET`, `GITHUB_CLIENT_ID/SECRET` (chỉ đặt ở server, không đưa vào repo).
+
+**Tình trạng:** theo bàn giao, OAuth **chưa được chạy thử với provider thật**; test dùng giả lập (`tests/test_be_oauth.py`, `tests/test_oauth_flow.py`).
+
+**Kiến thức:** OAuth2 authorization code, redirect URI phải khớp tuyệt đối, tham số `state` chống CSRF, scope, OpenID Connect `sub`, timeout khi gọi dịch vụ ngoài, PKCE (mã này không dùng PKCE, nên đọc thêm).
+
+--- StartResponse
+M: Trả URL màn hình đồng ý và `state`.
+F: Hai chuỗi.
+K: Response schema.
+E: Không đáng kể.
+--- ExchangeRequest
+M: Body đổi `code`.
+F: `code`, `redirect_uri`, `state`.
+K: Code dùng một lần, hạn ngắn.
+E: `redirect_uri` khác lúc `start` bị provider từ chối.
+--- OAuthTokenResponse
+M: Token của hệ thống sau OAuth, kèm `is_new_user`.
+F: Không trả token của provider.
+K: Tách phiên nội bộ khỏi token bên thứ ba.
+E: Không đáng kể.
+--- _provider
+M: Tra cấu hình provider.
+F: Không có thì 404.
+K: Allow-list.
+E: Thêm provider mà quên thêm vào `AuthProvider`.
+--- _credentials
+M: Lấy client id/secret từ môi trường.
+F: Thiếu thì 503 "not configured".
+K: Secret chỉ ở server.
+E: Quên truyền biến vào container qua compose.
+--- make_state
+M: Tạo `state` đã ký.
+F: JWT với `purpose`, `provider`, hạn 10 phút.
+K: CSRF trong OAuth.
+E: `state` không gắn với phiên client cụ thể và không dùng một lần; đây là giới hạn cần biết.
+--- check_state
+M: Kiểm `state`.
+F: Chữ ký/hạn sai hoặc sai provider thì 400.
+K: Như trên.
+E: Đổi `JWT_SECRET_KEY` hoặc nhiều server khác khóa làm state không hợp lệ.
+--- start
+M: Bước 1 của flow.
+F: Kiểm provider và cấu hình; tạo state; dựng URL bằng `urlencode`.
+K: Query string encoding.
+E: `redirect_uri` do client gửi, server không tự allow-list; phải cấu hình chặt ở console provider.
+--- fetch_profile
+M: Đổi code lấy access token provider rồi lấy hồ sơ.
+F: POST token endpoint; không có token thì 401; GET profile; lỗi mạng/JSON thì 502; lấy `sub`/`id`; chọn tên hiển thị theo name, login, phần trước @ của email.
+K: `httpx.Client`, `raise_for_status`, mapping lỗi upstream.
+E: GitHub trả JSON chỉ khi có header `Accept`; code đã dùng rồi sẽ thất bại.
+--- exchange
+M: Bước 2: đăng nhập hoặc tạo tài khoản.
+F: Kiểm state; lấy `(subject, name)`; tìm identity theo `(provider, subject)`; chưa có thì tạo User + AuthIdentity (không mật khẩu) + UserPreference; trả token.
+K: Định danh bằng id ổn định của provider, không bằng email.
+E: Hai request đầu tiên song song có thể gây `IntegrityError`.

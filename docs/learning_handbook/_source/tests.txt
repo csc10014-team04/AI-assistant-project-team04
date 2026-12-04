@@ -1,0 +1,301 @@
+=== tests/conftest.py
+**Vai trò.** Fixture của bộ test hệ thống: đưa BE vào `sys.path`, trỏ file phiên FE vào thư mục tạm, mặc định SQLite trong bộ nhớ (hoặc `TEST_DATABASE_URL`), cô lập log/RAG, giả lập vLLM chết.
+
+**Chạy:** từ gốc repo `python -m pytest tests -q`. **Cảnh báo:** với `TEST_DATABASE_URL`, bảng bị drop/tạo lại mỗi test: chỉ dùng schema nháp.
+
+**Kiến thức:** fixture scope, `autouse`, `monkeypatch`, `tmp_path`, `dependency_overrides`, `httpx.MockTransport`, `StaticPool`.
+
+--- _bigint_as_integer
+M: Cho SQLite tự tăng khóa BigInteger.
+F: Biên dịch thành INTEGER.
+K: Dialect compiler.
+E: Hành vi SQLite khác MySQL.
+--- _isolate_runtime_output
+M: Chuyển log AI, audit nhắc, RAG vào thư mục tạm và làm vLLM "chết" mặc định.
+F: `monkeypatch` thuộc tính module; transport ném `ConnectError`.
+K: Autouse fixture.
+E: Module giữ tham chiếu riêng sẽ không bị patch.
+--- _isolate_runtime_output._down
+M: Giả lập lỗi kết nối.
+F: Ném `httpx.ConnectError`.
+K: MockTransport handler.
+E: Không đáng kể.
+--- engine
+M: Engine sạch cho mỗi test.
+F: drop_all, create_all, dispose.
+K: Fixture có teardown (yield).
+E: Trỏ nhầm DB thật sẽ mất dữ liệu.
+--- db
+M: Session gắn engine.
+F: yield và đóng.
+K: Session.
+E: Không đáng kể.
+--- client
+M: TestClient dùng chung session.
+F: Override `get_db`, chạy lifespan.
+K: Dependency override.
+E: Quên clear override.
+--- client._override
+M: Thay `get_db`.
+F: yield session test.
+K: Generator dependency.
+E: Không đáng kể.
+--- Account
+M: Tài khoản thử.
+F: id, username, token, header.
+K: Test helper.
+E: Không đáng kể.
+--- Account.__init__
+M: Dựng header bearer.
+F: Gán.
+K: Không đáng kể.
+E: Không đáng kể.
+--- register
+M: Factory đăng ký tài khoản.
+F: POST register, assert 201.
+K: Factory fixture.
+E: Mật khẩu mặc định phải đạt chính sách.
+--- register._make
+M: Tạo một tài khoản.
+F: Gọi API.
+K: Không đáng kể.
+E: Trùng username.
+--- alice
+M: Người dùng A.
+F: `register("alice")`.
+K: Fixture phụ thuộc fixture.
+E: Không đáng kể.
+--- bob
+M: Người dùng B để kiểm cô lập.
+F: `register("bob")`.
+K: IDOR test.
+E: Không đáng kể.
+--- class_row
+M: Một dòng JSON import mẫu.
+F: Tham số mặc định.
+K: Test data builder.
+E: Không đáng kể.
+
+=== sourceCode/BE/tests/conftest.py
+**Vai trò.** Fixture của test module backend: ưu tiên MySQL Docker (3307) với savepoint rollback, tự chuyển SQLite khi không kết nối được. PIC: khoi.
+
+**Biến:** `TEST_DATABASE_URL`, `REQUIRE_MYSQL`, `PERSIST_TEST_DATA`. **Chạy:** trong `sourceCode/BE`: `python -m pytest tests -q`.
+
+**Cảnh báo:** nhánh SQLite gọi `drop_all`; nhánh `PERSIST_TEST_DATA=1` ghi thật vào database.
+
+**Kiến thức:** SAVEPOINT, `join_transaction_mode="create_savepoint"`, test isolation.
+
+--- _isolate_runtime_logs
+M: Log lỗi AI và audit vào thư mục tạm.
+F: monkeypatch.
+K: Autouse.
+E: Log lời gọi AI đi theo `LOG_PATH.parent` nên cũng vào tạm.
+--- _bigint_as_integer
+M: SQLite tự tăng.
+F: INTEGER.
+K: Dialect.
+E: Không đáng kể.
+--- _sqlite_fallback_engine
+M: Engine SQLite bộ nhớ.
+F: `StaticPool`.
+K: Một connection chung.
+E: Không kiểm được hành vi riêng MySQL.
+--- resolve_test_database_url
+M: URL cho test.
+F: `TEST_DATABASE_URL` hoặc cấu hình dự án.
+K: Cấu hình.
+E: Mặc định trỏ database phát triển.
+--- mysql_engine
+M: Engine phiên test.
+F: `SELECT 1`, `create_all`, compatibility; lỗi thì fallback hoặc fail.
+K: Session scope.
+E: Chỉ bắt `OperationalError`.
+--- db_session
+M: Session cô lập mỗi test.
+F: Outer transaction rồi rollback.
+K: Savepoint.
+E: DDL trong MySQL tự commit, không rollback được.
+--- client
+M: TestClient trên session cô lập.
+F: Override `get_db`.
+K: Dependency override.
+E: Không đáng kể.
+--- client._override_get_db
+M: Trả session test.
+F: yield.
+K: Không đáng kể.
+E: Không đáng kể.
+
+=== tests/bench_pure.py
+Benchmark hàm thuần (p50/p95/p99, số mũ tăng trưởng) cho free-slot, parser, crypto, normalizer, temporal, conflict. **Chạy:** trong `sourceCode/BE`: `..\..\.venv\Scripts\python.exe ..\..\tests\bench_pure.py --runs 100`. SLO: `find_free_slots` p95 < 200 ms trên 300 sự kiện. **Kiến thức:** warm-up, percentile, độ phức tạp thực nghiệm.
+
+=== tests/test_ai_layer.py
+AI-01..: NLU qua HTTP API, dữ liệu bẩn, mơ hồ, fallback và taxonomy log, privacy, RAG cô lập, reminder audit. vLLM được giả lập theo kịch bản. **Chạy:** `python -m pytest tests/test_ai_layer.py -q`. **Học:** fake LLM server bằng MockTransport.
+
+=== tests/test_be_domain_and_auth.py
+BE-01..20: múi giờ/lưới 15 phút, deadline, validator, bcrypt, JWT giả mạo/hết hạn/alg none, đăng ký/đăng nhập, mọi endpoint bảo vệ từ chối ẩn danh. **Học:** security testing.
+
+=== tests/test_be_ingestion_search.py
+BE-21..40+: cách ly lỗi parser, preview/resolve, thẻ xung đột, bung tuần, re-import an toàn, cô lập owner, search và free slot.
+
+=== tests/test_be_oauth.py
+OA-01..09: OAuth với provider giả. Không chạm mạng, nên **không** chứng minh chạy được với provider thật.
+
+=== tests/test_be_proposals.py
+PR-01..12: vòng đời proposal qua API và manual picker.
+
+=== tests/test_be_rag_timetable.py
+RG-01..05: lịch đã xác nhận được index để truy hồi.
+
+=== tests/test_be_scheduling.py
+SC: chia nhỏ task và hàng đợi ưu tiên.
+
+=== tests/test_coverage_boost.py
+Test bổ sung độ phủ cho `routers/events.py` và `services/temporal.py`.
+
+=== tests/test_crypto.py
+Fernet trong `services.privacy` và index RAG mã hóa: round-trip, sai khóa, hỏng dữ liệu.
+
+=== tests/test_database_layer.py
+DB-01..20: `init.sql` khớp ORM, ràng buộc, soft delete, cấu hình compose/secret/volume, vệ sinh `.env`. **Học:** test cấu hình như mã.
+
+=== tests/test_e2e_student_journeys.py
+E2E: hành trình sinh viên trọn vẹn qua API.
+
+=== tests/test_fe_event_store.py
+ES/ST: `event_store` hiển thị sự kiện thật và trang trạng thái Docker.
+
+=== tests/test_fe_fallback.py
+FB: helper timeout/parse offline; không cần Kivy.
+
+=== tests/test_fe_notifier.py
+NT: lịch nhắc cục bộ với timer và notifier giả. **Học:** dependency injection cho thời gian.
+
+=== tests/test_fe_oauth_flow.py
+OF: loopback redirect của app: state, từ chối, timeout, giải phóng cổng.
+
+=== tests/test_free_slots_accuracy.py
+Độ chính xác `find_free_slots`: ca tay và ca ngẫu nhiên so với lời giải vét cạn (oracle testing).
+
+=== tests/test_frontend.py
+FE-01..12: sản phẩm FE (nút, picker, hợp đồng JSON) và trang trạng thái. Một số ca cần Kivy; nên chạy trong tiến trình riêng.
+
+=== tests/test_kb_crawler.py
+KB: crawler offline: trích text, quy tắc URL, robots, redaction, loader. Cần `beautifulsoup4`.
+
+=== tests/test_kb_structured.py
+KS: trích xuất có cấu trúc và nạp `kb_*` (SQLite thay MySQL), idempotent, models khớp SQL.
+
+=== tests/test_nlu_and_normalizer.py
+NLU-01..32: luật NLU, normalizer, temporal.
+
+=== tests/test_oauth_flow.py
+OA2: gia cố `state` và tách tài khoản giữa provider.
+
+=== tests/test_parser_formats.py
+Parser ngoài CSV chuẩn: bảng alias, Markdown, TSV, ô nhiều buổi, mã hóa file, PDF, ảnh/OCR (tự sinh dữ liệu khi chạy). Một số ca bị skip nếu thiếu thư viện/Tesseract.
+
+=== tests/test_parser_import.py
+Độ chính xác parser trên dòng có nhãn, fuzz, và phát hiện xung đột import.
+
+=== tests/test_priority1_fixes.py
+P1F: hồi quy lỗi người dùng thấy (task bị từ chối/xóa, đặt quá khứ, trùng lớp, yêu cầu xóa/dời trong chat, "cho toi", ngày vô lý, > 200 sự kiện).
+
+=== tests/test_priority2_fixes.py
+P2F: giờ nhắc sau sửa/xóa/re-import, truy hồi cá nhân trong prompt, khối SUGGESTED, hàng đợi nhắc dùng chung với service, telemetry Docker.
+
+=== tests/test_priority_queue.py
+PRI: hàng đợi ưu tiên và xếp lịch hàng loạt.
+
+=== tests/test_project_health.py
+PH-01..10: sức khỏe toàn repo: marker xung đột, mọi file compile, không định nghĩa trùng, không tên chưa định nghĩa (pyflakes), FE chỉ gọi method API có thật, requirements đủ, Dockerfile khởi động đúng, cổng compose khớp, README không rỗng, danh sách nhóm. **Chạy trước mọi lần deploy.**
+
+--- files
+M: Liệt kê file theo mẫu, bỏ thư mục môi trường và dữ liệu.
+F: `rglob`.
+K: pathlib.
+E: Không bỏ `.claude/` nên bản sao worktree cũng bị quét.
+
+=== tests/test_proposal_state_machine.py
+PSM: mọi chuyển trạng thái proposal, cả chuyển cấm.
+
+=== tests/test_rag_quality.py
+Chất lượng truy hồi của embedding hashing trên `search_eval.jsonl` và corpus. **Học:** recall@k, precision, truy vấn ngoài phạm vi.
+
+=== tests/test_release_blockers.py
+RB-01..04: init.sql tạo bảng một lần, Docker đòi secret thật, hai accept song song chỉ đặt một lần (RB-04 chỉ chạy với MySQL).
+
+=== tests/test_reminders_audit.py
+REM: nhắc và audit trail.
+
+=== tests/test_scheduling_engine.py
+ENG: unit test engine xếp lịch.
+
+=== tests/test_search_schema.py
+SS: schema tìm kiếm tách biệt, tiền tố `kb_`, idempotent, được mount trong compose.
+
+=== tests/test_security_and_ops.py
+SO: thu hồi token qua restart, log không lộ bí mật, lưu trữ mã hóa, khôi phục phiên, tránh buổi tối, chờ hàng đợi, volume Docker.
+
+=== tests/test_security_matrix.py
+SEC: ma trận bảo mật (truy cập chéo user, token, đầu vào).
+
+=== tests/test_split_task.py
+Độ chính xác `split_task` (thuật toán tham lam đệ quy).
+
+=== tests/test_study_program.py
+SP: chương trình học khi đăng ký, cảnh báo import, đọc bảng cổng từ ô OCR, migration cột, AST kiểm `SideBarMenu`.
+
+=== tests/test_time_and_grid.py
+TIME: hợp đồng múi giờ và lưới 15 phút.
+
+=== tests/test_user_data_db.py
+UD: script database người dùng và đồng bộ `user_data_schema.sql` (một ca cần `sqlglot`).
+
+=== tests/search_eval.jsonl
+Tập truy vấn có nhãn (và ngoài phạm vi) cho đo chất lượng truy hồi.
+
+=== tests/search_eval_corpus.jsonl
+Corpus đi kèm tập truy vấn trên.
+
+=== tests/bench_results.json
+Kết quả benchmark đã lưu.
+
+=== tests/QA_REPORT.md
+Báo cáo QA của tester.
+
+=== sourceCode/BE/tests/ingestion_test.py
+Script kiểm tra độc lập cho `routers/ingestion.py` (chạy cấp module, không định nghĩa hàm test). **Chạy:** trong `sourceCode/BE`: `python tests/ingestion_test.py`.
+
+=== sourceCode/BE/tests/parser_test.py
+Kiểm parser của Lâm; chạy bằng `python -m pytest tests/parser_test.py` (tên không theo mẫu `test_*.py` nên `pytest tests/` mặc định không tự thu thập).
+
+=== sourceCode/BE/tests/test_academic_profile.py
+Lịch học vụ, mã học kỳ, kỳ nghỉ, tiết -> giờ.
+
+=== sourceCode/BE/tests/test_ai_endpoints_audit.py
+Kiểm endpoint AI và dữ liệu KB, log lời gọi AI.
+
+=== sourceCode/BE/tests/test_assistant_reminders_api.py
+API assistant và reminders, gồm hội thoại làm rõ và fallback.
+
+=== sourceCode/BE/tests/test_audit_fixes.py
+Hồi quy các lỗi từ đợt audit.
+
+=== sourceCode/BE/tests/test_auth.py
+Băm mật khẩu, JWT, đăng ký/đăng nhập 3 bảng, đổi username, UTC round-trip và CHECK.
+
+=== sourceCode/BE/tests/test_events_and_search_coverage.py
+Phủ router events và search engine (tìm lịch, KB, RAG).
+
+=== sourceCode/BE/tests/test_p2_ai.py
+Normalizer, temporal, hàng đợi suy luận, script eval NLU.
+
+=== sourceCode/BE/tests/test_privacy_nlu.py
+Redaction, endpoint riêng tư, cấu hình LLM, OAuth, NLU.
+
+=== sourceCode/BE/tests/test_validator.py
+Ràng buộc cứng, gom xung đột theo chuỗi, commit/re-import.
+
+=== sourceCode/BE/tests/data/nlu_eval.jsonl
+200 câu có nhãn (intent, duration, date_hint) cho `tools/eval_nlu.py`.
