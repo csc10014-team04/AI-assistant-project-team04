@@ -1,6 +1,8 @@
 """RB-01..RB-04: regressions for the broken database init, default secrets in Docker and double booking."""
 import os
 import re
+import subprocess
+import sys
 import threading
 import time
 import uuid
@@ -10,11 +12,12 @@ import pytest
 from sqlalchemy import create_engine, delete
 from sqlalchemy.orm import Session
 
-from conftest import DEPLOY_DIR
+from conftest import BE_DIR, DEPLOY_DIR
 from database import VN_TZ, active_events_stmt, to_db_utc
 from models import Proposal, Task, User, UserPreference
 from routers import proposals as proposals_router
 from services import proposals as proposal_svc
+from services.privacy import encrypt_text
 from services.security import validate_security_config
 
 SECRETS = ("JWT_SECRET_KEY", "DATA_ENCRYPTION_KEY")
@@ -42,6 +45,37 @@ def test_RB03_production_refuses_to_start_with_empty_secrets(monkeypatch):
         monkeypatch.setenv(name, "")
     with pytest.raises(RuntimeError):
         validate_security_config()
+
+
+_EMPTY_SECRETS_IN_DEVELOPMENT = """
+from services import privacy, security
+security.validate_security_config()
+assert security.JWT_SECRET_KEY == security._DEFAULT_JWT_SECRET
+assert security.create_access_token(1)
+token = privacy.encrypt_text("hello")
+assert privacy.decrypt_text(token) == "hello"
+import os
+os.environ["DATA_ENCRYPTION_KEY"] = privacy._DEFAULT_ENCRYPTION_KEY
+assert privacy.decrypt_text(token) == "hello", "an empty key must mean the development default"
+"""
+
+
+def test_RB03_development_treats_empty_secrets_as_unset():
+    """docker-compose.yml passes "" for unset secrets; a fresh process is needed because they are read on import."""
+    env = {k: v for k, v in os.environ.items() if k != "PYTEST_CURRENT_TEST"}
+    env.update({"APP_ENV": "development", **{name: "" for name in SECRETS}})
+    run = subprocess.run([sys.executable, "-c", _EMPTY_SECRETS_IN_DEVELOPMENT], cwd=BE_DIR, env=env,
+                         capture_output=True, text=True, timeout=60)
+    assert run.returncode == 0, run.stderr
+    for name in SECRETS:
+        assert f"Using weak or default {name}" in run.stderr
+
+
+def test_RB03_production_refuses_to_encrypt_with_an_empty_key(monkeypatch):
+    monkeypatch.setenv("APP_ENV", "production")
+    monkeypatch.setenv("DATA_ENCRYPTION_KEY", "")
+    with pytest.raises(RuntimeError):
+        encrypt_text("hello")
 
 
 @pytest.mark.skipif(not os.getenv("TEST_DATABASE_URL", "").startswith("mysql"),

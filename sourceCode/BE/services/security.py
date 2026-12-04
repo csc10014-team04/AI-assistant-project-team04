@@ -22,7 +22,7 @@ _DEFAULT_JWT_SECRET = "dev-secret-key-change-in-production-32b"
 _logger = logging.getLogger(__name__)
 _warned_default_jwt = False
 
-JWT_SECRET_KEY = os.getenv("JWT_SECRET_KEY", _DEFAULT_JWT_SECRET)
+JWT_SECRET_KEY = os.getenv("JWT_SECRET_KEY") or _DEFAULT_JWT_SECRET  # compose passes "" when unset
 JWT_ALGORITHM = "HS256"
 ACCESS_TOKEN_EXPIRE_MINUTES = int(os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", "30"))
 REFRESH_TOKEN_EXPIRE_MINUTES = int(os.getenv("REFRESH_TOKEN_EXPIRE_MINUTES", "10080"))
@@ -41,8 +41,9 @@ def validate_security_config() -> None:
     app_env = os.getenv("APP_ENV", "").strip().lower()
     in_dev_or_test = bool(os.getenv("PYTEST_CURRENT_TEST")) or app_env in {"development", "dev", "test", ""}
     is_strict_env = app_env in {"production", "prod", "staging"} or not in_dev_or_test
-    jwt_secret = os.getenv("JWT_SECRET_KEY", JWT_SECRET_KEY)
-    enc_secret = os.getenv("DATA_ENCRYPTION_KEY", _DEFAULT_ENCRYPTION_KEY)
+    # an empty value counts as unset: the development default, which strict environments reject below
+    jwt_secret = os.getenv("JWT_SECRET_KEY", JWT_SECRET_KEY) or _DEFAULT_JWT_SECRET
+    enc_secret = os.getenv("DATA_ENCRYPTION_KEY") or _DEFAULT_ENCRYPTION_KEY
 
     if is_strict_env:
         gen_cmd = 'python -c "import secrets; print(secrets.token_urlsafe(48))"'
