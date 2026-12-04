@@ -1,10 +1,10 @@
 # owner: Database & AI (API tests for /assistant and /reminders; uses the shared mysql savepoint fixtures)
-from datetime import datetime, timedelta
+from datetime import datetime, time, timedelta
 
 import pytest
 from sqlalchemy.orm import Session
 
-from database import UTC_TZ, to_db_utc
+from database import UTC_TZ, VN_TZ, to_db_utc
 from models import AiErrorLog, Event, EventKind, EventSource, Proposal, ProposalStatus, Reminder, Task
 from routers import reminders as reminders_router
 from services import ai_logging, nlu
@@ -475,3 +475,247 @@ def test_fe_fallback_slot_slicing_and_clip_duration():
         "2026-11-20T11:45:00+07:00", "2026-11-20T23:30:00+07:00", None, duration_minutes=180
     )
     assert cs.endswith("11:45:00+07:00") and ce.endswith("14:45:00+07:00")
+
+
+def test_partial_split_reschedule_via_understand_keeps_unchecked_slot(client, db_session, monkeypatch):
+    import json
+
+    class _FakeResp:
+        def __init__(self, payload: dict):
+            self._payload = payload
+
+        def raise_for_status(self) -> None:
+            return None
+
+        def json(self) -> dict:
+            return {"choices": [{"message": {"content": json.dumps(self._payload)}}]}
+
+    _fake_model(monkeypatch, lambda *args, **kwargs: _FakeResp({
+        "intent": "reschedule",
+        "title": "6h project",
+        "duration_minutes": None,
+        "date_hint": "ngày mai",
+        "preferred_time_of_day": "evening",
+    }))
+
+    u = _register(client, "split_resched_ai")
+    tomorrow = (datetime.now(VN_TZ) + timedelta(days=1)).date()
+    s0_start = datetime.combine(tomorrow, time(8, 0), tzinfo=VN_TZ)
+    s0_end = datetime.combine(tomorrow, time(11, 0), tzinfo=VN_TZ)
+    s1_start = datetime.combine(tomorrow, time(13, 0), tzinfo=VN_TZ)
+    s1_end = datetime.combine(tomorrow, time(16, 0), tzinfo=VN_TZ)
+
+    task = Task(owner_id=u["id"], title="6h project", duration_minutes=360)
+    db_session.add(task)
+    db_session.flush()
+    parent = Proposal(
+        owner_id=u["id"],
+        task_id=task.id,
+        start_time=to_db_utc(s0_start),
+        end_time=to_db_utc(s0_end),
+        extra_slots_json=[{"start_time": s1_start.isoformat(), "end_time": s1_end.isoformat()}],
+        status=ProposalStatus.PROPOSED,
+    )
+    db_session.add(parent)
+    db_session.commit()
+
+    res = client.post(
+        "/api/v1/assistant/understand",
+        headers=u["h"],
+        json={
+            "prompt": "đổi sang buổi tối ngày mai",
+            "reschedule_proposal_id": parent.id,
+            "target_slot_indices": [1],
+        },
+    )
+    assert res.status_code == 200, res.text
+    prop = res.json()["proposal"]
+    assert prop is not None
+    assert prop["parent_id"] == parent.id
+    assert prop["duration_minutes"] == 360
+    assert datetime.fromisoformat(prop["start_time"]) == s0_start
+    assert datetime.fromisoformat(prop["end_time"]) == s0_end
+    assert len(prop["extra_slots"]) == 1
+    moved_start = datetime.fromisoformat(prop["extra_slots"][0]["start_time"])
+    assert moved_start.hour >= 18
+
+
+def test_partial_split_reschedule_via_request_slot_keeps_unchecked_slot(client, db_session):
+    u = _register(client, "split_resched_slot")
+    tomorrow = (datetime.now(VN_TZ) + timedelta(days=1)).date()
+    s0_start = datetime.combine(tomorrow, time(8, 0), tzinfo=VN_TZ)
+    s0_end = datetime.combine(tomorrow, time(11, 0), tzinfo=VN_TZ)
+    s1_start = datetime.combine(tomorrow, time(13, 0), tzinfo=VN_TZ)
+    s1_end = datetime.combine(tomorrow, time(16, 0), tzinfo=VN_TZ)
+
+    task = Task(owner_id=u["id"], title="6h lab", duration_minutes=360)
+    db_session.add(task)
+    db_session.flush()
+    parent = Proposal(
+        owner_id=u["id"],
+        task_id=task.id,
+        start_time=to_db_utc(s0_start),
+        end_time=to_db_utc(s0_end),
+        extra_slots_json=[{"start_time": s1_start.isoformat(), "end_time": s1_end.isoformat()}],
+        status=ProposalStatus.PROPOSED,
+    )
+    db_session.add(parent)
+    db_session.commit()
+
+    # Overlap with kept slot 0 returns 409
+    bad = client.post(
+        f"/api/v1/proposals/{parent.id}/request-slot",
+        headers=u["h"],
+        json={
+            "start_time": datetime.combine(tomorrow, time(9, 0), tzinfo=VN_TZ).isoformat(),
+            "end_time": datetime.combine(tomorrow, time(10, 0), tzinfo=VN_TZ).isoformat(),
+            "target_slot_indices": [1],
+        },
+    )
+    assert bad.status_code == 409
+
+    # Valid replacement for slot 1 keeps slot 0 and updates duration
+    new_s1_start = datetime.combine(tomorrow, time(19, 0), tzinfo=VN_TZ)
+    new_s1_end = datetime.combine(tomorrow, time(21, 0), tzinfo=VN_TZ)
+    res = client.post(
+        f"/api/v1/proposals/{parent.id}/request-slot",
+        headers=u["h"],
+        json={
+            "start_time": new_s1_start.isoformat(),
+            "end_time": new_s1_end.isoformat(),
+            "target_slot_indices": [1],
+        },
+    )
+    assert res.status_code == 200, res.text
+    prop = res.json()
+    assert prop["parent_id"] == parent.id
+    assert prop["duration_minutes"] == 300
+    assert datetime.fromisoformat(prop["start_time"]) == s0_start
+    assert len(prop["extra_slots"]) == 1
+    assert datetime.fromisoformat(prop["extra_slots"][0]["start_time"]) == new_s1_start
+
+
+def test_explicit_clock_reclaims_previously_refused_slot(client, db_session, monkeypatch):
+    import json
+
+    class _FakeResp:
+        def __init__(self, payload: dict):
+            self._payload = payload
+
+        def raise_for_status(self) -> None:
+            return None
+
+        def json(self) -> dict:
+            return {"choices": [{"message": {"content": json.dumps(self._payload)}}]}
+
+    _fake_model(monkeypatch, lambda *args, **kwargs: _FakeResp({
+        "intent": "reschedule",
+        "title": "study math",
+        "duration_minutes": 120,
+        "date_hint": "ngày mai",
+        "requested_start": "08:00",
+        "requested_end": "10:00",
+    }))
+
+    u = _register(client, "reclaim_slot_user")
+    tomorrow = (datetime.now(VN_TZ) + timedelta(days=1)).date()
+    p1_start = datetime.combine(tomorrow, time(8, 0), tzinfo=VN_TZ)
+    p1_end = datetime.combine(tomorrow, time(10, 0), tzinfo=VN_TZ)
+    p2_start = datetime.combine(tomorrow, time(14, 0), tzinfo=VN_TZ)
+    p2_end = datetime.combine(tomorrow, time(16, 0), tzinfo=VN_TZ)
+
+    task = Task(owner_id=u["id"], title="study math", duration_minutes=120)
+    db_session.add(task)
+    db_session.flush()
+    p1 = Proposal(
+        owner_id=u["id"],
+        task_id=task.id,
+        start_time=to_db_utc(p1_start),
+        end_time=to_db_utc(p1_end),
+        status=ProposalStatus.RESCHEDULED,
+    )
+    db_session.add(p1)
+    db_session.flush()
+    p2 = Proposal(
+        owner_id=u["id"],
+        task_id=task.id,
+        parent_id=p1.id,
+        start_time=to_db_utc(p2_start),
+        end_time=to_db_utc(p2_end),
+        status=ProposalStatus.PROPOSED,
+    )
+    db_session.add(p2)
+    db_session.commit()
+
+    res = client.post(
+        "/api/v1/assistant/understand",
+        headers=u["h"],
+        json={"prompt": "thôi lấy lại 8h đến 10h ngày mai", "reschedule_proposal_id": p2.id},
+    )
+    assert res.status_code == 200, res.text
+    prop = res.json()["proposal"]
+    assert prop is not None
+    assert datetime.fromisoformat(prop["start_time"]) == p1_start
+    assert datetime.fromisoformat(prop["end_time"]) == p1_end
+
+
+def test_non_explicit_reschedule_still_excludes_ancestor_slots(client, db_session, monkeypatch):
+    import json
+
+    class _FakeResp:
+        def __init__(self, payload: dict):
+            self._payload = payload
+
+        def raise_for_status(self) -> None:
+            return None
+
+        def json(self) -> dict:
+            return {"choices": [{"message": {"content": json.dumps(self._payload)}}]}
+
+    _fake_model(monkeypatch, lambda *args, **kwargs: _FakeResp({
+        "intent": "reschedule",
+        "title": "study math",
+        "duration_minutes": 120,
+        "date_hint": "ngày mai",
+    }))
+
+    u = _register(client, "keep_exclude_user")
+    tomorrow = (datetime.now(VN_TZ) + timedelta(days=1)).date()
+    p1_start = datetime.combine(tomorrow, time(8, 0), tzinfo=VN_TZ)
+    p1_end = datetime.combine(tomorrow, time(10, 0), tzinfo=VN_TZ)
+    p2_start = datetime.combine(tomorrow, time(14, 0), tzinfo=VN_TZ)
+    p2_end = datetime.combine(tomorrow, time(16, 0), tzinfo=VN_TZ)
+
+    task = Task(owner_id=u["id"], title="study math", duration_minutes=120)
+    db_session.add(task)
+    db_session.flush()
+    p1 = Proposal(
+        owner_id=u["id"],
+        task_id=task.id,
+        start_time=to_db_utc(p1_start),
+        end_time=to_db_utc(p1_end),
+        status=ProposalStatus.RESCHEDULED,
+    )
+    db_session.add(p1)
+    db_session.flush()
+    p2 = Proposal(
+        owner_id=u["id"],
+        task_id=task.id,
+        parent_id=p1.id,
+        start_time=to_db_utc(p2_start),
+        end_time=to_db_utc(p2_end),
+        status=ProposalStatus.PROPOSED,
+    )
+    db_session.add(p2)
+    db_session.commit()
+
+    res = client.post(
+        "/api/v1/assistant/understand",
+        headers=u["h"],
+        json={"prompt": "đổi giờ khác ngày mai", "reschedule_proposal_id": p2.id},
+    )
+    assert res.status_code == 200, res.text
+    prop = res.json()["proposal"]
+    assert prop is not None
+    chosen_start = datetime.fromisoformat(prop["start_time"])
+    assert chosen_start != p1_start and chosen_start != p2_start

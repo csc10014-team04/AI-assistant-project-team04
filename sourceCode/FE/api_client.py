@@ -849,12 +849,14 @@ class APIClient:
 
 
     # new method, next to the other calls:
-    def understand(self, prompt, on_success, on_failure, on_error, reschedule_proposal_id=None, reset_context=False):
+    def understand(self, prompt, on_success, on_failure, on_error, reschedule_proposal_id=None, reset_context=False, target_slot_indices=None):
         payload = {
             "prompt": prompt,
             "reschedule_proposal_id": reschedule_proposal_id,
             "reset_context": bool(reset_context),
         }
+        if target_slot_indices is not None:
+            payload["target_slot_indices"] = list(target_slot_indices)
         # strict client-side timeout (P1-9): on expiry on_error is called and the chat opens the manual picker
         self._request("/api/v1/assistant/understand", method="POST", payload=payload,
                 on_success=on_success, on_failure=on_failure, on_error=on_error, timeout=AI_TIMEOUT_SECONDS)

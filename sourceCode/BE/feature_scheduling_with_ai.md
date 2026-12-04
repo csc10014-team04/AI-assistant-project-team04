@@ -57,8 +57,9 @@ hoặc thao tác Confirm / Reject / Reset + JWT Token
    |
    +--> Bước 3 (Tìm giờ trống & Chấm điểm Tất định - Python Sort-and-Sweep < 200ms):
    |    Quy đổi cửa sổ thời gian & khóa cận trên theo hạn chót (window_end <= deadline) -> trừ lịch bận,
-   |    giờ ngủ, nghỉ đệm và excluded_slots -> chọn slot tối ưu (kể cả trong khoảng giờ rộng như 2pm-5pm)
-   |    hoặc chia nhỏ khối việc -> lưu nháp Task (PENDING) + Proposal (PROPOSED) vào MySQL -> trả Proposal Card
+   |    giờ ngủ, nghỉ đệm và excluded_slots (trừ trường hợp người dùng chỉ định giờ tường minh để lấy lại slot cũ,
+   |    hoặc giữ nguyên các block không được tick khi reschedule đề xuất chia nhỏ qua `target_slot_indices`) ->
+   |    chọn slot tối ưu (kể cả trong khoảng giờ rộng như 2pm-5pm) hoặc chia nhỏ khối việc -> lưu nháp Task (PENDING) + Proposal (PROPOSED) vào MySQL -> trả Proposal Card
    |    và hiển thị slot gợi ý mờ (`SUGGESTED`) trên lịch thông qua `GET /api/v1/proposals`.
    |    (Nếu giờ yêu cầu cụ thể bị trùng lịch, trả tên tối đa 3 sự kiện trùng qua `_describe_clashes`).
    |

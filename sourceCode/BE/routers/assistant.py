@@ -38,6 +38,7 @@ _RESCHEDULE_SHIFT_CUE_RE = re.compile(
 class UnderstandRequest(BaseModel):
     prompt: str = Field(min_length=1, max_length=2000)
     reschedule_proposal_id: int | None = None  # set when the user taps "Reschedule" on a proposal
+    target_slot_indices: list[int] | None = None  # optional 0-based indices when rescheduling specific split blocks
     reset_context: bool = False  # set when switching/starting a new chat thread on FE
 
 
@@ -294,13 +295,21 @@ def understand(
         else:
             combined_prompt = f"{original_prompt} {body.prompt.strip()}".strip()
 
+        eff_targets = body.target_slot_indices if body.target_slot_indices is not None else context.get("target_slot_indices")
+        eff_parent_dur = parent.task.duration_minutes if parent is not None else context.get("duration_minutes")
+        if parent is not None and eff_targets:
+            t_slots, l_slots = proposal_svc._resolve_split_reschedule_targets(
+                proposal_svc._slots_of(parent), eff_targets
+            )
+            if l_slots:
+                eff_parent_dur = sum(s.duration_minutes() for s in t_slots)
         result = understand_prompt(
             combined_prompt,
             now,
             db=db,
             user_id=current_user.id,
             parent_title=(parent.task.title if parent is not None else context.get("title")),
-            parent_duration=(parent.task.duration_minutes if parent is not None else context.get("duration_minutes")),
+            parent_duration=eff_parent_dur,
         )
 
         if result.requested_start is None and context.get("requested_start"):
@@ -347,13 +356,20 @@ def understand(
             abandoned = abandon_pending_proposals(db, current_user.id)
 
     if context is None and not is_cancel:
+        eff_parent_dur = parent.task.duration_minutes if parent is not None else None
+        if parent is not None and body.target_slot_indices:
+            t_slots, l_slots = proposal_svc._resolve_split_reschedule_targets(
+                proposal_svc._slots_of(parent), body.target_slot_indices
+            )
+            if l_slots:
+                eff_parent_dur = sum(s.duration_minutes() for s in t_slots)
         result = understand_prompt(
             body.prompt,
             now,
             db=db,
             user_id=current_user.id,
             parent_title=parent.task.title if parent is not None else None,
-            parent_duration=parent.task.duration_minutes if parent is not None else None,
+            parent_duration=eff_parent_dur,
         )
 
     if is_cancel:
@@ -410,6 +426,11 @@ def understand(
                 body.reschedule_proposal_id
                 if body.reschedule_proposal_id is not None
                 else (context.get("reschedule_proposal_id") if context is not None else None)
+            ),
+            "target_slot_indices": (
+                body.target_slot_indices
+                if body.target_slot_indices is not None
+                else (context.get("target_slot_indices") if context is not None else None)
             ),
         }
 
@@ -517,7 +538,20 @@ def understand(
     elif not result.needs_clarification and (
         result.intent == "schedule_task" or (parent is not None and result.intent == "reschedule")
     ):
-        created = proposal_svc.create_proposal(db, current_user.id, result, body.prompt, now, parent)
+        effective_target_slots = (
+            body.target_slot_indices
+            if body.target_slot_indices is not None
+            else (context.get("target_slot_indices") if context is not None else None)
+        )
+        created = proposal_svc.create_proposal(
+            db,
+            current_user.id,
+            result,
+            body.prompt,
+            now,
+            parent,
+            target_slot_indices=effective_target_slots,
+        )
         if created is None:
             message = (
                 "No suitable free slot was found in this time range."
