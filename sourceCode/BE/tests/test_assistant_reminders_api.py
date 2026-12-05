@@ -719,3 +719,44 @@ def test_non_explicit_reschedule_still_excludes_ancestor_slots(client, db_sessio
     assert prop is not None
     chosen_start = datetime.fromisoformat(prop["start_time"])
     assert chosen_start != p1_start and chosen_start != p2_start
+
+
+def test_odd_duration_rounds_to_15m_grid_and_formats_bullet_rationale(client, db_session, monkeypatch):
+    import json
+
+    class _FakeResp:
+        def __init__(self, payload: dict):
+            self._payload = payload
+
+        def raise_for_status(self) -> None:
+            return None
+
+        def json(self) -> dict:
+            return {"choices": [{"message": {"content": json.dumps(self._payload)}}]}
+
+    _fake_model(monkeypatch, lambda *args, **kwargs: _FakeResp({
+        "intent": "schedule_task",
+        "title": "watch mv",
+        "duration_minutes": 382,
+        "date_hint": None,
+    }))
+
+    u = _register(client, "grid_round_user")
+    res = client.post(
+        "/api/v1/assistant/understand",
+        headers=u["h"],
+        json={"prompt": "watch mv 382 min"},
+    )
+    assert res.status_code == 200, res.text
+    prop = res.json()["proposal"]
+    assert prop is not None
+    assert prop["duration_minutes"] == 390
+    all_blocks = [{"start_time": prop["start_time"], "end_time": prop["end_time"]}] + prop["extra_slots"]
+    for blk in all_blocks:
+        s_dt = datetime.fromisoformat(blk["start_time"])
+        e_dt = datetime.fromisoformat(blk["end_time"])
+        assert s_dt.minute % 15 == 0 and s_dt.second == 0
+        assert e_dt.minute % 15 == 0 and e_dt.second == 0
+    assert "- Split into " in prop["rationale"]
+    assert "- Duration rounded: 382m -> 390m (15m grid)" in prop["rationale"]
+    assert "- Conflict-free:" in prop["rationale"]
