@@ -588,33 +588,62 @@ class ProposalCard(MDBoxLayout):
             st = datetime.fromisoformat(proposal_data["start_time"])
             et = datetime.fromisoformat(proposal_data["end_time"])
             wd = WEEKDAYS_EN[st.weekday()]
-            time_str = f"{wd} ({st.day}/{st.month}) | {st.strftime('%H:%M')} - {et.strftime('%H:%M')}"
+            base_time_str = f"{wd} ({st.day}/{st.month}), {st.strftime('%H:%M')}-{et.strftime('%H:%M')}"
         except Exception:
-            time_str = "Unknown time"
+            base_time_str = "Unknown time"
 
         extra_slots = proposal_data.get("extra_slots") or []
         if extra_slots:
-            parts = [f"Slot 1: {time_str}"]
+            slot_lines = [f"  - [b]Slot 1:[/b] {escape_markup(base_time_str)}"]
             for idx, slot in enumerate(extra_slots, start=2):
                 try:
                     s_dt = datetime.fromisoformat(slot["start_time"])
                     e_dt = datetime.fromisoformat(slot["end_time"])
-                    parts.append(f"Slot {idx}: {s_dt.strftime('%H:%M')} - {e_dt.strftime('%H:%M')} ({s_dt.strftime('%d/%m')})")
+                    wd_i = WEEKDAYS_EN[s_dt.weekday()]
+                    slot_str = f"{wd_i} ({s_dt.day}/{s_dt.month}), {s_dt.strftime('%H:%M')}-{e_dt.strftime('%H:%M')}"
+                    slot_lines.append(f"  - [b]Slot {idx}:[/b] {escape_markup(slot_str)}")
                 except (KeyError, ValueError):
                     continue
-            time_str = " | ".join(parts)
+            dur_min = proposal_data.get("duration_minutes")
+            dur_suffix = f", {dur_min}m" if dur_min else ""
+            time_markup = f"[b]Time ({len(slot_lines)} blocks{dur_suffix}):[/b]\n" + "\n".join(slot_lines)
+        else:
+            time_markup = f"[b]Time:[/b] {escape_markup(base_time_str)}"
 
         task_title = proposal_data.get("task_title", proposal_data.get("title", "Event"))
-        rationale = proposal_data.get("rationale", "Proposed by AI Assistant.")
+        raw_rationale = (proposal_data.get("rationale") or "Proposed by AI Assistant.").strip()
         reason_label = "Why this schedule was split" if extra_slots else "Why this time was chosen"
-        return task_title, time_str, reason_label, rationale
+
+        fmt_lines = []
+        for raw_line in raw_rationale.splitlines():
+            line = raw_line.strip()
+            if not line:
+                continue
+            body = line[2:].strip() if line.startswith("- ") else line
+            if ":" in body:
+                head, tail = body.split(":", 1)
+                fmt_lines.append(f"  - [b]{escape_markup(head.strip())}:[/b]{escape_markup(tail)}")
+            elif body.startswith("Split into "):
+                paren_idx = body.find("(")
+                if paren_idx > 0:
+                    head, tail = body[:paren_idx].strip(), body[paren_idx:]
+                    fmt_lines.append(f"  - [b]{escape_markup(head)}[/b] {escape_markup(tail)}")
+                else:
+                    fmt_lines.append(f"  - [b]{escape_markup(body)}[/b]")
+            else:
+                fmt_lines.append(f"  - {escape_markup(body)}")
+        if len(fmt_lines) <= 1 and "\n" not in raw_rationale:
+            rationale_markup = f"[b]{escape_markup(reason_label)}:[/b] {escape_markup(raw_rationale)}"
+        else:
+            rationale_markup = f"[b]{escape_markup(reason_label)}:[/b]\n" + "\n".join(fmt_lines)
+        return task_title, time_markup, rationale_markup
 
     def _build_info_ui(self):
-        task_title, time_str, reason_label, rationale = self._format_proposal_display(self.proposal)
+        task_title, time_markup, rationale_markup = self._format_proposal_display(self.proposal)
 
         self.title_lbl = MDLabel(text=f"Schedule proposal: {task_title}", bold=True, font_style="Title", role="medium", adaptive_height=True)
-        self.time_lbl = MDLabel(text=f"Time: {time_str}", font_style="Body", role="medium", adaptive_height=True)
-        self.rationale_lbl = MDLabel(text=f"{reason_label}: {rationale}", font_style="Body", role="medium", adaptive_height=True)
+        self.time_lbl = MDLabel(text=time_markup, markup=True, font_style="Body", role="medium", adaptive_height=True)
+        self.rationale_lbl = MDLabel(text=rationale_markup, markup=True, font_style="Body", role="medium", adaptive_height=True)
         self.add_widget(self.title_lbl)
         self.add_widget(self.time_lbl)
         self.add_widget(self.rationale_lbl)
@@ -624,10 +653,10 @@ class ProposalCard(MDBoxLayout):
 
     def refresh_from_proposal(self, updated_proposal):
         self.proposal = updated_proposal
-        task_title, time_str, reason_label, rationale = self._format_proposal_display(updated_proposal)
+        task_title, time_markup, rationale_markup = self._format_proposal_display(updated_proposal)
         self.title_lbl.text = f"Schedule proposal: {task_title}"
-        self.time_lbl.text = f"Time: {time_str}"
-        self.rationale_lbl.text = f"{reason_label}: {rationale}"
+        self.time_lbl.text = time_markup
+        self.rationale_lbl.text = rationale_markup
         if getattr(self, "_session_msg", None) is not None:
             self._session_msg["proposal"] = updated_proposal
             self.chat_screen.save_current_session(immediate=True)
@@ -822,7 +851,7 @@ class ProposalCard(MDBoxLayout):
         )
         has_extra_slots = len(all_slots) > 1
         extra_box_h = min(132, 34 * (len(all_slots) + 1)) if has_extra_slots else 0
-        modal_h = min(700, 540 + (32 + extra_box_h if has_extra_slots else 0))
+        modal_h = min(740, 540 + (72 + extra_box_h if has_extra_slots else 0))
         modal = ModalView(size_hint=(0.9, None), height=dp(modal_h), auto_dismiss=False, background_color=[0, 0, 0, 0.55])
         box = MDBoxLayout(
             orientation="vertical",
@@ -841,6 +870,9 @@ class ProposalCard(MDBoxLayout):
         ))
         slot_checkboxes = []
         cb_all = None
+        multi_slot_hint_lbl = None
+        sync_mode_fn = [None]  # populated once form fields & buttons are built
+
         if has_extra_slots:
             box.add_widget(MDLabel(
                 text="Slots to reschedule (unchecked blocks stay locked):",
@@ -867,6 +899,8 @@ class ProposalCard(MDBoxLayout):
                 for scb in slot_checkboxes:
                     scb.active = val
                 sync_guard["busy"] = False
+                if sync_mode_fn[0]:
+                    sync_mode_fn[0]()
 
             def _on_slot_active(_inst, _val):
                 if sync_guard["busy"]:
@@ -875,6 +909,8 @@ class ProposalCard(MDBoxLayout):
                 if cb_all is not None:
                     cb_all.active = all(scb.active for scb in slot_checkboxes)
                 sync_guard["busy"] = False
+                if sync_mode_fn[0]:
+                    sync_mode_fn[0]()
 
             cb_all.bind(active=_on_all_active)
             for idx, sl in enumerate(all_slots):
@@ -894,6 +930,17 @@ class ProposalCard(MDBoxLayout):
 
             slots_scroll.add_widget(slots_list)
             box.add_widget(slots_scroll)
+
+            multi_slot_hint_lbl = MDLabel(
+                text="",
+                theme_text_color="Custom",
+                text_color=(0.14, 0.32, 0.58, 1),
+                font_style="Body",
+                role="small",
+                adaptive_height=True,
+                opacity=0,
+            )
+            box.add_widget(multi_slot_hint_lbl)
 
         box.add_widget(MDLabel(text="Title", font_style="Label", role="medium", bold=True, adaptive_height=True))
         tf_title = MDTextField(
@@ -983,17 +1030,86 @@ class ProposalCard(MDBoxLayout):
             size_hint_x=1,
         )
 
+        active_baseline = {
+            "date": tf_date.text.strip(),
+            "start": orig_start,
+            "end": orig_end,
+            "dur": orig_dur_mins,
+        }
+
+        def _selected_indices():
+            if not has_extra_slots:
+                return None
+            return [i for i, scb in enumerate(slot_checkboxes) if scb.active]
+
         def _time_changed():
-            return (tf_date.text.strip(), tf_start.text.strip(), tf_end.text.strip()) != (orig_date, orig_start, orig_end)
+            if has_extra_slots:
+                sel = _selected_indices() or []
+                if len(sel) != 1:
+                    return False
+            return (tf_date.text.strip(), tf_start.text.strip(), tf_end.text.strip()) != (
+                active_baseline["date"],
+                active_baseline["start"],
+                active_baseline["end"],
+            )
 
         def _sync_primary_btn(*_):
             primary_txt.text = "Request Proposal" if _time_changed() else "Save Changes"
+
+        def _sync_selection_mode():
+            if not has_extra_slots:
+                return
+            _set_error("")
+            sel = _selected_indices() or []
+            if len(sel) == 1:
+                slot = all_slots[sel[0]]
+                try:
+                    s_dt = datetime.fromisoformat(slot["start_time"])
+                    e_dt = datetime.fromisoformat(slot["end_time"])
+                    s_date = s_dt.strftime("%Y-%m-%d")
+                    if s_date < today_vn.isoformat():
+                        s_date = today_vn.isoformat()
+                    s_start = s_dt.strftime("%H:%M")
+                    s_end = e_dt.strftime("%H:%M")
+                    s_dur = max(15, int((e_dt - s_dt).total_seconds() // 60))
+                except Exception:
+                    s_date, s_start, s_end, s_dur = orig_date, orig_start, orig_end, orig_dur_mins
+                active_baseline.update({"date": s_date, "start": s_start, "end": s_end, "dur": s_dur})
+                tf_date.text, tf_start.text, tf_end.text = s_date, s_start, s_end
+                for field in (tf_date, tf_start, tf_end):
+                    field.disabled = False
+                    field.opacity = 1.0
+                if multi_slot_hint_lbl is not None:
+                    multi_slot_hint_lbl.text = ""
+                    multi_slot_hint_lbl.opacity = 0
+                btn_ask_ai.disabled = False
+            else:
+                tf_date.text = "Use Ask AI below (multi-slot)" if len(sel) > 1 else "--"
+                tf_start.text = "--:--"
+                tf_end.text = "--:--"
+                for field in (tf_date, tf_start, tf_end):
+                    field.disabled = True
+                    field.opacity = 0.45
+                if multi_slot_hint_lbl is not None:
+                    multi_slot_hint_lbl.text = (
+                        "Multiple slots checked: tap 'Describe Time in Chat (Ask AI)' to reschedule them together, "
+                        "or tick 1 slot to pick an exact time."
+                        if len(sel) > 1
+                        else "No slot checked: you can edit the Title, or tick slot(s) to reschedule."
+                    )
+                    multi_slot_hint_lbl.opacity = 1
+                btn_ask_ai.disabled = (len(sel) == 0)
+            _sync_primary_btn()
+
+        sync_mode_fn[0] = _sync_selection_mode
+        if has_extra_slots:
+            _sync_selection_mode()
 
         def _ensure_end_after_start(new_start_str):
             if tf_end.text.strip() <= new_start_str:
                 try:
                     sh, sm = map(int, new_start_str.split(":"))
-                    cand_end = datetime.combine(today_vn, datetime.min.time().replace(hour=sh, minute=sm)) + timedelta(minutes=orig_dur_mins)
+                    cand_end = datetime.combine(today_vn, datetime.min.time().replace(hour=sh, minute=sm)) + timedelta(minutes=active_baseline["dur"])
                     max_end = datetime.combine(today_vn, datetime.min.time().replace(hour=23, minute=45))
                     tf_end.text = min(cand_end, max_end).strftime("%H:%M")
                 except Exception:
@@ -1109,11 +1225,6 @@ class ProposalCard(MDBoxLayout):
                 btn_primary.disabled = False
                 _set_error("Duration must be between 15 and 720 minutes.")
                 return
-
-            def _selected_indices():
-                if not has_extra_slots:
-                    return None
-                return [i for i, scb in enumerate(slot_checkboxes) if scb.active]
 
             selected = _selected_indices()
             if has_extra_slots and not selected:
