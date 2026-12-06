@@ -237,7 +237,7 @@ def patch_event(
                         db.flush()
                 except IntegrityError:
                     pass
-    elif start_changed:
+    if start_changed:
         existing_rem = db.scalar(
             select(Reminder).where(Reminder.event_id == event_id, Reminder.owner_id == current_user.id)
         )

@@ -141,8 +141,15 @@ def revoke_user_tokens(user_id: int, db: Session | None = None) -> int:
         if state is None:
             db.add(UserTokenState(user_id=int(user_id), generation=next_gen))
         else:
-            state.generation = next_gen
-        db.commit()
+            state.generation = max(state.generation, next_gen)
+        try:
+            db.commit()
+        except IntegrityError:
+            db.rollback()  # concurrent password change or deletion inserted the row first
+            state = db.get(UserTokenState, int(user_id))
+            if state is not None and state.generation < next_gen:
+                state.generation = next_gen
+                db.commit()
     return next_gen
 
 
