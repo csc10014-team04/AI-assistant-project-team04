@@ -22,6 +22,7 @@ from kivymd.uix.screen import MDScreen
 from kivymd.uix.boxlayout import MDBoxLayout
 from kivymd.uix.label import MDLabel
 from kivymd.uix.button import MDIconButton, MDButton, MDButtonText
+from kivymd.uix.textfield import MDTextField, MDTextFieldHintText
 from kivymd.uix.progressindicator import MDCircularProgressIndicator
 from kivy.uix.screenmanager import SlideTransition
 
@@ -182,7 +183,8 @@ class EventCard(ButtonBehavior, MDBoxLayout):
             p = int(ev.get("priority")) if ev.get("priority") is not None else None
         except (TypeError, ValueError):
             p = None
-        return f" [P{p}]" if p in (1, 2, 3) else ""
+        labels = {1: "High", 2: "Medium", 3: "Low"}
+        return f" [{labels[p]}]" if p in labels else ""
 
     def _on_content_height(self, instance, val):
         self.height = val + dp(20)
@@ -374,10 +376,16 @@ class SearchScreen(MDScreen):
         self._is_rendering_batch = False
 
     def on_pre_enter(self, *args):
-        """show loading indicator before transition unless keeping a cached academic answer."""
-        if hasattr(self, "txt_search") and self.search_mode == "academic":
+        """show loading indicator before transition unless keeping a cached academic answer or empty schedule query."""
+        if hasattr(self, "txt_search"):
             q = self.txt_search.text.strip()
-            if self._has_academic_result and q == self._last_academic_query:
+            if self.search_mode == "academic" and self._has_academic_result and q == self._last_academic_query:
+                return
+            if self.search_mode == "schedule" and not q:
+                self._cancel_progressive_rendering()
+                if hasattr(self, "results_box"):
+                    self.results_box.clear_widgets()
+                self.hide_loading()
                 return
         self.show_loading()
 
@@ -577,116 +585,122 @@ class SearchScreen(MDScreen):
         from event_modals import DatePickerModal
         from notifier import VN_TZ
         self.filter_modal = ModalView(
-            size_hint=(0.92, None), height=dp(440),
+            size_hint=(0.92, None), height=dp(360),
             background_color=[0, 0, 0, 0.5], auto_dismiss=True
         )
-        
-        modal_content = BoxLayout(
-            orientation='vertical', 
-            padding=[dp(20), dp(18), dp(20), dp(18)], 
-            spacing=dp(10)
+
+        # Dùng MDBoxLayout adaptive_height=True để ôm sát nội dung, loại bỏ khoảng trắng thừa bên trên
+        modal_content = MDBoxLayout(
+            orientation='vertical',
+            padding=[dp(18), dp(16), dp(18), dp(16)],
+            spacing=dp(10),
+            md_bg_color=WHITE_COLOR,
+            radius=[dp(14)],
+            adaptive_height=True,
         )
-        
-        with modal_content.canvas.before:
-            # Màu nền
-            Color(228/255, 228/255, 235/255, 1)
-            modal_content.bg_rect = RoundedRectangle(radius=[dp(15)])
-            
-            # --- CẬP NHẬT Ở ĐÂY ---
-            # Viền đậm hơn (0.5 thay vì 0.8) và dày hơn (width=2.0)
-            Color(0.5, 0.5, 0.5, 1)
-            modal_content.border_line = Line(rounded_rectangle=[0, 0, 0, 0, dp(15)], width=2.0)
-            
-        def update_modal_bg(inst, val):
-            inst.bg_rect.pos = inst.pos
-            inst.bg_rect.size = inst.size
-            inst.border_line.rounded_rectangle = [inst.x, inst.y, inst.width, inst.height, dp(15)]
-        modal_content.bind(pos=update_modal_bg, size=update_modal_bg)
-        
-        lbl_title = Label(
-            text="EVENT FILTERS", bold=True, color=BLACK_COLOR,
-            size_hint_y=None, height=dp(28)
+        modal_content.bind(height=lambda _inst, h: setattr(self.filter_modal, "height", h))
+
+        lbl_title = MDLabel(
+            text="EVENT FILTERS",
+            bold=True,
+            font_style="Title",
+            role="medium",
+            theme_text_color="Custom",
+            text_color=BLACK_COLOR,
+            halign="center",
+            adaptive_height=True,
         )
         modal_content.add_widget(lbl_title)
-        
+
         grid = GridLayout(cols=2, size_hint_y=None, spacing=dp(4))
         grid.bind(minimum_height=grid.setter('height'))
-        
+
         options = {
-            "CLASS": "Class", "EXAM": "Exam", 
-            "EVENT": "Event", "TASK": "Task", 
+            "CLASS": "Class", "EXAM": "Exam",
+            "EVENT": "Event", "TASK": "Task",
             "DEADLINE": "Deadline"
         }
-        
+
         def update_filter(key):
             return lambda inst, val: self.active_filters.update({key: val})
 
         kind_chks = {}
         for key, text_val in options.items():
-            box = BoxLayout(orientation='horizontal', size_hint_y=None, height=dp(34))
+            box = BoxLayout(orientation='horizontal', size_hint_y=None, height=dp(32))
             chk = CheckBox(
-                active=self.active_filters.get(key, True), 
-                size_hint=(None, None), size=(dp(34), dp(34)), color=BLUE_COLOR
+                active=self.active_filters.get(key, True),
+                size_hint=(None, None), size=(dp(32), dp(32)), color=BLUE_COLOR
             )
             chk.bind(active=update_filter(key))
             kind_chks[key] = chk
-            
+
             lbl_item = Label(text=text_val, color=BLACK_COLOR, halign="left", valign="center")
             lbl_item.bind(size=lbl_item.setter('text_size'))
-            
+
             box.add_widget(chk)
             box.add_widget(lbl_item)
             grid.add_widget(box)
-            
-        box_imp = BoxLayout(orientation='horizontal', size_hint_y=None, height=dp(34))
+
+        box_imp = BoxLayout(orientation='horizontal', size_hint_y=None, height=dp(32))
         chk_imp = CheckBox(
-            active=getattr(self, 'filter_important_only', False), 
-            size_hint=(None, None), size=(dp(34), dp(34)), color=BLUE_COLOR
+            active=getattr(self, 'filter_important_only', False),
+            size_hint=(None, None), size=(dp(32), dp(32)), color=BLUE_COLOR
         )
         chk_imp.bind(active=lambda inst, val: setattr(self, 'filter_important_only', val))
-        
+
         lbl_imp = Label(text="Important", color=BLACK_COLOR, bold=True, halign="left", valign="center")
         lbl_imp.bind(size=lbl_imp.setter('text_size'))
-        
+
         box_imp.add_widget(chk_imp)
         box_imp.add_widget(lbl_imp)
         grid.add_widget(box_imp)
-        
+
         modal_content.add_widget(grid)
 
-        room_row = BoxLayout(orientation='horizontal', size_hint_y=None, height=dp(36), spacing=dp(8))
-        lbl_room = Label(text="Room:", color=BLACK_COLOR, bold=True, size_hint_x=0.25, halign="left", valign="center")
-        lbl_room.bind(size=lbl_room.setter('text_size'))
-        self._flt_room_input = TextInput(
+        # Ô nhập Room đồng bộ kiểu MDTextField(mode="outlined") giống AddEventModal
+        self._flt_room_input = MDTextField(
+            MDTextFieldHintText(text="Room (Optional, e.g. B4-202)"),
             text=getattr(self, "filter_room", ""),
-            hint_text="Optional (e.g. B4-202)",
-            multiline=False,
-            size_hint_x=0.75,
-            padding=[dp(8), dp(8), dp(8), dp(8)],
+            mode="outlined",
         )
-        room_row.add_widget(lbl_room)
-        room_row.add_widget(self._flt_room_input)
-        modal_content.add_widget(room_row)
+        modal_content.add_widget(self._flt_room_input)
 
-        date_row = BoxLayout(orientation='horizontal', size_hint_y=None, height=dp(38), spacing=dp(8))
+        # Hàng chọn ngày From / To dùng MDButton bo tròn đồng bộ
+        date_row = MDBoxLayout(orientation='horizontal', size_hint_y=None, height=dp(40), spacing=dp(8))
         today_iso = datetime.now(VN_TZ).date().isoformat()
-        btn_from = Button(
+        lbl_from = MDButtonText(
             text=f"From: {self.filter_start_date or 'Any'}",
-            background_normal='', background_color=WHITE_COLOR, color=BLACK_COLOR,
-            size_hint_x=0.5,
+            theme_text_color="Custom",
+            text_color=BLACK_COLOR,
         )
-        btn_to = Button(
+        lbl_to = MDButtonText(
             text=f"To: {self.filter_end_date or 'Any'}",
-            background_normal='', background_color=WHITE_COLOR, color=BLACK_COLOR,
+            theme_text_color="Custom",
+            text_color=BLACK_COLOR,
+        )
+        btn_from = MDButton(
+            lbl_from,
+            style="outlined",
+            theme_width="Custom",
             size_hint_x=0.5,
+            size_hint_y=None,
+            height=dp(40),
+        )
+        btn_to = MDButton(
+            lbl_to,
+            style="outlined",
+            theme_width="Custom",
+            size_hint_x=0.5,
+            size_hint_y=None,
+            height=dp(40),
         )
 
-        def _pick_bound(attr_name, btn_widget, prefix, title_txt):
+        def _pick_bound(attr_name, btn_lbl, prefix, title_txt):
             cur = getattr(self, attr_name, "") or today_iso
             def _picked(d_obj):
                 d_str = d_obj.isoformat() if hasattr(d_obj, "isoformat") else str(d_obj)
                 setattr(self, attr_name, d_str)
-                btn_widget.text = f"{prefix}: {d_str}"
+                btn_lbl.text = f"{prefix}: {d_str}"
             DatePickerModal(
                 title=title_txt,
                 current_date=cur,
@@ -695,18 +709,14 @@ class SearchScreen(MDScreen):
                 on_select=_picked,
             ).open()
 
-        btn_from.bind(on_release=lambda *_: _pick_bound("filter_start_date", btn_from, "From", "Filter From Date"))
-        btn_to.bind(on_release=lambda *_: _pick_bound("filter_end_date", btn_to, "To", "Filter To Date"))
+        btn_from.bind(on_release=lambda *_: _pick_bound("filter_start_date", lbl_from, "From", "Filter From Date"))
+        btn_to.bind(on_release=lambda *_: _pick_bound("filter_end_date", lbl_to, "To", "Filter To Date"))
         date_row.add_widget(btn_from)
         date_row.add_widget(btn_to)
         modal_content.add_widget(date_row)
 
-        action_row = BoxLayout(orientation='horizontal', size_hint_y=None, height=dp(40), spacing=dp(10))
-        btn_clear = Button(
-            text="Clear",
-            background_normal='', background_color=[0.78, 0.78, 0.82, 1], color=BLACK_COLOR, bold=True,
-            size_hint_x=0.4,
-        )
+        # Hàng nút hành động: Apply & Search bên trái, Clear bên phải (bo tròn đồng bộ, giữ nguyên màu)
+        action_row = MDBoxLayout(orientation='horizontal', size_hint_y=None, height=dp(42), spacing=dp(10))
 
         def _clear_all(*_):
             for k, chk in kind_chks.items():
@@ -718,29 +728,36 @@ class SearchScreen(MDScreen):
             self._flt_room_input.text = ""
             self.filter_start_date = ""
             self.filter_end_date = ""
-            btn_from.text = "From: Any"
-            btn_to.text = "To: Any"
+            lbl_from.text = "From: Any"
+            lbl_to.text = "To: Any"
 
-        btn_clear.bind(on_release=_clear_all)
-        
-        btn_apply = Button(
-            text="Apply & Search",
-            background_normal='', background_color=BLUE_COLOR, color=WHITE_COLOR, bold=True,
+        btn_apply = MDButton(
+            MDButtonText(text="Apply & Search", theme_text_color="Custom", text_color=WHITE_COLOR, bold=True),
+            style="filled",
+            theme_bg_color="Custom",
+            md_bg_color=BLUE_COLOR,
+            theme_width="Custom",
             size_hint_x=0.6,
+            size_hint_y=None,
+            height=dp(42),
+            on_release=self.apply_filters,
         )
-        with btn_apply.canvas.before:
-            Color(*BLUE_COLOR)
-            btn_apply.bg_rect = RoundedRectangle(radius=[dp(8)])
-        def update_btn_bg(inst, val):
-            inst.bg_rect.pos = inst.pos
-            inst.bg_rect.size = inst.size
-        btn_apply.bind(pos=update_btn_bg, size=update_btn_bg)
-        
-        btn_apply.bind(on_release=self.apply_filters)
-        action_row.add_widget(btn_clear)
+        btn_clear = MDButton(
+            MDButtonText(text="Clear", theme_text_color="Custom", text_color=BLACK_COLOR, bold=True),
+            style="filled",
+            theme_bg_color="Custom",
+            md_bg_color=[0.78, 0.78, 0.82, 1],
+            theme_width="Custom",
+            size_hint_x=0.4,
+            size_hint_y=None,
+            height=dp(42),
+            on_release=_clear_all,
+        )
+
         action_row.add_widget(btn_apply)
+        action_row.add_widget(btn_clear)
         modal_content.add_widget(action_row)
-        
+
         self.filter_modal.add_widget(modal_content)
         self.filter_modal.open()
 
@@ -909,6 +926,16 @@ class SearchScreen(MDScreen):
         return True
 
     def _perform_schedule_search(self, query, req_seq=None):
+        if not query:
+            # Khi ô nhập tìm kiếm trống: để trống khung kết quả, không hiển thị danh sách sự kiện
+            self._cancel_progressive_rendering()
+            self._all_matching_events = []
+            self._rendered_count = 0
+            if hasattr(self, "results_box"):
+                self.results_box.clear_widgets()
+            self.hide_loading()
+            return
+
         selected_kinds = [k for k, v in self.active_filters.items() if v]
         kind_param = selected_kinds[0] if len(selected_kinds) == 1 else None
         room_param = (getattr(self, "filter_room", "") or "").strip() or None

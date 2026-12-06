@@ -12,6 +12,12 @@ from kivy.clock import Clock
 from kivy.core.window import Window
 from kivy.graphics import Color, RoundedRectangle, Line
 from kivy.uix.scrollview import ScrollView
+from kivy.uix.floatlayout import FloatLayout
+from kivy.uix.boxlayout import BoxLayout
+from kivy.uix.label import Label
+from kivy.uix.recycleview import RecycleView
+from kivy.uix.recycleboxlayout import RecycleBoxLayout
+from kivy.uix.recycleview.views import RecycleDataViewBehavior
 from kivymd.uix.boxlayout import MDBoxLayout
 from kivymd.uix.button import MDButton, MDButtonText, MDIconButton
 from kivymd.uix.label import MDLabel
@@ -27,9 +33,15 @@ from event_store import store
 from notifier import reminder_scheduler, VN_TZ
 
 PRIORITY_LABELS = {
-    1: "1 - High (Urgent)",
-    2: "2 - Medium",
-    3: "3 - Low",
+    1: "High (Urgent)",
+    2: "Medium",
+    3: "Low",
+}
+
+PRIORITY_SHORT_LABELS = {
+    1: "High",
+    2: "Medium",
+    3: "Low",
 }
 
 # ==============================================================================
@@ -617,7 +629,7 @@ class PriorityPickerModal(ModalView):
         )
         layout.add_widget(
             MDLabel(
-                text="Select Priority (1 = Highest)",
+                text="Select Priority",
                 bold=True,
                 font_style="Title",
                 role="medium",
@@ -855,8 +867,8 @@ class EditEventTimeModal(ModalView):
             form.add_widget(time_row)
 
         self.tf_priority = ClickableTextField(
-            MDTextFieldHintText(text="Priority (1 = highest, tap to change)"),
-            text=PRIORITY_LABELS.get(self.selected_priority, "3 - Low"),
+            MDTextFieldHintText(text="Priority (tap to change)"),
+            text=PRIORITY_LABELS.get(self.selected_priority, "Low"),
             mode="outlined",
             on_click=self.open_priority_picker,
         )
@@ -954,7 +966,7 @@ class EditEventTimeModal(ModalView):
 
     def _on_priority_selected(self, val):
         self.selected_priority = int(val)
-        self.tf_priority.text = PRIORITY_LABELS.get(self.selected_priority, "3 - Low")
+        self.tf_priority.text = PRIORITY_LABELS.get(self.selected_priority, "Low")
 
     def open_deadline_picker(self):
         Time30mPickerModal(
@@ -1251,7 +1263,7 @@ class AddEventModal(ModalView):
         )
 
         self.tf_priority = ClickableTextField(
-            MDTextFieldHintText(text="Priority (1 = highest, tap to select)"),
+            MDTextFieldHintText(text="Priority (tap to select)"),
             text=PRIORITY_LABELS[3],
             mode="outlined",
             on_click=self.open_priority_picker,
@@ -3045,7 +3057,7 @@ class EventDetailModal(ModalView):
 
         # Trạng thái quan trọng, ưu tiên (1/2/3), và ràng buộc cố định (is_hard)
         self.lbl_priority = MDLabel(
-            text=f"Priority: {PRIORITY_LABELS.get(self.priority, '3 - Low')}",
+            text=f"Priority: {PRIORITY_LABELS.get(self.priority, 'Low')}",
             font_style="Body",
             role="medium",
             adaptive_height=True,
@@ -3206,7 +3218,7 @@ class EventDetailModal(ModalView):
         room_display = room.strip() if (room and str(room).strip() and str(room).lower() not in ("none", "null")) else "None"
         self.lbl_room.text = f"Location / Room: {room_display}"
         self.lbl_time.text = self._format_time_str()
-        self.lbl_priority.text = f"Priority: {PRIORITY_LABELS.get(self.priority, '3 - Low')}"
+        self.lbl_priority.text = f"Priority: {PRIORITY_LABELS.get(self.priority, 'Low')}"
         self.lbl_hard_status.text = "Schedule Lock (is_hard): " + ("Fixed (Hard)" if self.is_hard else "Flexible (Soft)")
         self.lbl_status.text = "Event changes saved to schedule!"
         self.lbl_status.theme_text_color = "Hint"
@@ -3405,8 +3417,124 @@ class EventDetailModal(ModalView):
 # ==============================================================================
 # 6. MODAL: HÀNG ĐỢI TÁC VỤ & XẾP LỊCH THEO ĐỘ ƯU TIÊN (/api/v1/tasks)
 # ==============================================================================
+class _TaskQueueRow(RecycleDataViewBehavior, BoxLayout):
+    """
+    Widget hàng tác vụ siêu nhẹ cho RecycleView (100% Kivy thuần, không dùng MDButton/MDIconButton
+    để tránh tạo FBO/Ripple shader và binding theme trên từng dòng khi cuộn).
+    """
+
+    _PRIO_BG_COLORS = {
+        1: (0.8, 0.15, 0.15, 1),
+        2: (0.9, 0.55, 0, 1),
+        3: (0.35, 0.45, 0.65, 1),
+    }
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self.orientation = "horizontal"
+        self.spacing = dp(6)
+        self.padding = [dp(8), dp(6)]
+        self.size_hint_y = None
+        self.height = dp(48)
+
+        self._task_id = None
+        self._cur_prio = 3
+        self._on_pick_prio = None
+        self._on_delete = None
+
+        with self.canvas.before:
+            Color(0.95, 0.96, 0.98, 1)
+            self._bg_rect = RoundedRectangle(radius=[dp(8)])
+        self.bind(pos=self._sync_bg, size=self._sync_bg)
+
+        # Nút Priority nhẹ dùng Button thuần + canvas bo góc
+        self.btn_prio = Button(
+            text="Low",
+            font_size=dp(12),
+            bold=True,
+            color=(1, 1, 1, 1),
+            background_normal="",
+            background_down="",
+            background_color=(0, 0, 0, 0),
+            size_hint=(None, None),
+            size=(dp(72), dp(34)),
+            pos_hint={"center_y": 0.5},
+            on_release=self._handle_pick_prio,
+        )
+        with self.btn_prio.canvas.before:
+            self._prio_color_instr = Color(*self._PRIO_BG_COLORS[3])
+            self._prio_rect = RoundedRectangle(radius=[dp(17)])
+        self.btn_prio.bind(pos=self._sync_prio_bg, size=self._sync_prio_bg)
+
+        self.lbl_title = Label(
+            text="",
+            font_size=dp(13),
+            color=(0.12, 0.14, 0.18, 1),
+            halign="left",
+            valign="middle",
+            shorten=True,
+            shorten_from="right",
+        )
+        self.lbl_title.bind(size=lambda w, s: setattr(w, "text_size", (s[0], None)))
+
+        # Nút xóa nhẹ dùng Button thuần thay cho MDIconButton
+        self.btn_del = Button(
+            text="X",
+            font_size=dp(13),
+            bold=True,
+            color=(0.78, 0.08, 0.08, 1),
+            background_normal="",
+            background_down="",
+            background_color=(0, 0, 0, 0),
+            size_hint=(None, None),
+            size=(dp(34), dp(34)),
+            pos_hint={"center_y": 0.5},
+            on_release=self._handle_delete,
+        )
+
+        self.add_widget(self.btn_prio)
+        self.add_widget(self.lbl_title)
+        self.add_widget(self.btn_del)
+
+    def _sync_bg(self, *_args):
+        self._bg_rect.pos = self.pos
+        self._bg_rect.size = self.size
+
+    def _sync_prio_bg(self, inst, *_args):
+        self._prio_rect.pos = inst.pos
+        self._prio_rect.size = inst.size
+
+    def _handle_pick_prio(self, *_args):
+        if self._on_pick_prio and self._task_id is not None:
+            self._on_pick_prio(self._task_id, self._cur_prio)
+
+    def _handle_delete(self, *_args):
+        if self._on_delete and self._task_id is not None:
+            self._on_delete(self._task_id)
+
+    def refresh_view_attrs(self, rv, index, data):
+        """Tái sử dụng widget khi RecycleView cuộn và cập nhật dữ liệu dòng."""
+        self._task_id = data.get("task_id")
+        self._cur_prio = int(data.get("prio") or 3)
+        self._on_pick_prio = data.get("on_pick_prio")
+        self._on_delete = data.get("on_delete")
+
+        self.btn_prio.text = PRIORITY_SHORT_LABELS.get(self._cur_prio, "Low")
+        self._prio_color_instr.rgba = self._PRIO_BG_COLORS.get(self._cur_prio, self._PRIO_BG_COLORS[3])
+        self.lbl_title.text = data.get("display_text", "Task")
+        return super().refresh_view_attrs(rv, index, data)
+
+
 class TasksQueueModal(ModalView):
-    """Quản lý tác vụ linh hoạt (priority 1/2/3) và gọi xếp lịch tự động theo thứ tự ưu tiên."""
+    """
+    Quản lý tác vụ linh hoạt (priority 1/2/3) và gọi xếp lịch tự động theo thứ tự ưu tiên.
+    Tối ưu hiệu năng cao bằng:
+    - RecycleView + widget dòng thuần Kivy (_TaskQueueRow): chỉ giữ ~10 widget sống trên màn hình,
+      loại bỏ hoàn toàn lag/giật khi mở hoặc cuộn hàng trăm task.
+    - Progressive data feeding: nạp dữ liệu theo từng mẻ nhỏ qua Clock để giữ FPS mượt.
+    - Biểu tượng loading (MDCircularProgressIndicator) hiển thị suốt quá trình tải / Auto-Schedule
+      cho đến khi nạp xong hoàn toàn mới tắt.
+    """
 
     def __init__(self, on_scheduled=None, **kwargs):
         super().__init__(**kwargs)
@@ -3414,6 +3542,14 @@ class TasksQueueModal(ModalView):
         self.size_hint = (0.94, 0.88)
         self.auto_dismiss = True
         self.selected_priority = None  # None = Auto
+
+        # Biến trạng thái phục vụ nạp dữ liệu từng phần vào RecycleView
+        self._all_tasks = []
+        self._rendered_count = 0
+        self._batch_size = 15
+        self._render_clock_event = None
+        self._load_seq = 0
+        self._is_scheduling = False
 
         layout = MDBoxLayout(
             orientation="vertical",
@@ -3466,10 +3602,42 @@ class TasksQueueModal(ModalView):
         )
         layout.add_widget(btn_add)
 
-        self.scroll = ScrollView(size_hint=(1, 1))
-        self.list_box = MDBoxLayout(orientation="vertical", spacing=dp(6), adaptive_height=True, padding=[0, dp(4)])
-        self.scroll.add_widget(self.list_box)
-        layout.add_widget(self.scroll)
+        # Khung chứa RecycleView + nhãn rỗng + vòng xoay loading nổi ở giữa
+        list_container = FloatLayout(size_hint=(1, 1))
+        self.rv = RecycleView(size_hint=(1, 1), pos_hint={"x": 0, "y": 0})
+        rv_layout = RecycleBoxLayout(
+            default_size=(None, dp(48)),
+            default_size_hint=(1, None),
+            size_hint_y=None,
+            orientation="vertical",
+            spacing=dp(6),
+            padding=[0, dp(4)],
+        )
+        rv_layout.bind(minimum_height=rv_layout.setter("height"))
+        # Phải add_widget(rv_layout) TRƯỚC khi gán viewclass để RecycleDataAdapter nhận đúng _TaskQueueRow
+        self.rv.add_widget(rv_layout)
+        self.rv.viewclass = _TaskQueueRow
+        self.rv.bind(scroll_y=self._on_scroll)
+        list_container.add_widget(self.rv)
+
+        self.lbl_empty = MDLabel(
+            text="",
+            theme_text_color="Hint",
+            halign="center",
+            pos_hint={"center_x": 0.5, "center_y": 0.5},
+            adaptive_height=True,
+        )
+        list_container.add_widget(self.lbl_empty)
+
+        self.loading_spinner = MDCircularProgressIndicator(
+            size_hint=(None, None),
+            size=(dp(40), dp(40)),
+            pos_hint={"center_x": 0.5, "center_y": 0.5},
+            opacity=0,
+            active=False,
+        )
+        list_container.add_widget(self.loading_spinner)
+        layout.add_widget(list_container)
 
         self.lbl_status = MDLabel(
             text="",
@@ -3482,7 +3650,7 @@ class TasksQueueModal(ModalView):
         layout.add_widget(self.lbl_status)
 
         actions = MDBoxLayout(orientation="horizontal", spacing=dp(8), size_hint_y=None, height=dp(42))
-        btn_sched = MDButton(
+        self.btn_sched = MDButton(
             MDButtonText(text="AUTO-SCHEDULE ALL", text_color=[1, 1, 1, 1]),
             style="filled",
             md_bg_color=[0, 153 / 255, 76 / 255, 1],
@@ -3495,12 +3663,41 @@ class TasksQueueModal(ModalView):
             size_hint_x=0.32,
             on_release=self.dismiss,
         )
-        actions.add_widget(btn_sched)
+        actions.add_widget(self.btn_sched)
         actions.add_widget(btn_close)
         layout.add_widget(actions)
         self.add_widget(layout)
 
-        Clock.schedule_once(lambda _dt: self.load_tasks(), 0)
+        # Trì hoãn 150ms để animation mở modal hoàn tất trước khi tải danh sách
+        Clock.schedule_once(lambda _dt: self.load_tasks(), 0.15)
+
+    def on_dismiss(self, *args):
+        """Hủy tiến trình nạp dữ liệu dở dang nếu người dùng đóng modal."""
+        self._cancel_progressive_rendering()
+        return super().on_dismiss(*args)
+
+    def show_loading(self):
+        """Hiển thị biểu tượng loading ở giữa danh sách."""
+        if hasattr(self, "loading_spinner"):
+            self.loading_spinner.opacity = 1
+            self.loading_spinner.active = True
+
+    def hide_loading(self):
+        """Ẩn biểu tượng loading sau khi tải và vẽ xong."""
+        if hasattr(self, "loading_spinner"):
+            self.loading_spinner.opacity = 0
+            self.loading_spinner.active = False
+
+    def _cancel_progressive_rendering(self):
+        """Hủy bỏ hẹn giờ nạp dữ liệu đang chạy dở."""
+        if self._render_clock_event is not None:
+            self._render_clock_event.cancel()
+            self._render_clock_event = None
+
+    def _on_scroll(self, _instance, scroll_y):
+        """Lazy-load mẻ tiếp theo (15 task) khi người dùng cuộn gần tới đáy."""
+        if scroll_y <= 0.15 and self._rendered_count < len(self._all_tasks):
+            self._schedule_next_batch()
 
     def _set_status(self, msg, is_error=False):
         self.lbl_status.text = msg
@@ -3515,69 +3712,88 @@ class TasksQueueModal(ModalView):
 
     def _on_add_priority_chosen(self, val):
         self.selected_priority = val
-        self.tf_priority.text = "Auto (AI)" if val is None else PRIORITY_LABELS.get(val, f"P{val}")
+        self.tf_priority.text = "Auto (AI)" if val is None else PRIORITY_LABELS.get(val, "Low")
 
-    def load_tasks(self):
+    def load_tasks(self, preserve_status=False):
         if not getattr(api, "access_token", None):
+            self.hide_loading()
             self._set_status("Please log in to manage server task queue.", is_error=True)
             return
-        self.lbl_status.text = "Loading tasks..."
-        api.list_tasks(
-            on_success=lambda _req, res: self._render_tasks(res if isinstance(res, list) else []),
-            on_failure=lambda _req, res: self._set_status(format_api_error(res, "Failed to load tasks."), is_error=True),
-            on_error=lambda _req, err: self._set_status(f"Connection error: {err}", is_error=True),
-        )
+        self._load_seq += 1
+        seq = self._load_seq
+        self.show_loading()
+        if not preserve_status:
+            self._set_status("Loading tasks...", is_error=False)
 
-    def _render_tasks(self, tasks):
-        self.list_box.clear_widgets()
-        if not tasks:
-            self.list_box.add_widget(
-                MDLabel(text="No active tasks in queue.", theme_text_color="Hint", adaptive_height=True)
-            )
-            self.lbl_status.text = ""
+        def _on_ok(_req, res):
+            if seq != self._load_seq:
+                return
+            self._render_tasks(res if isinstance(res, list) else [], preserve_status=preserve_status)
+
+        def _on_fail(_req, res):
+            if seq != self._load_seq:
+                return
+            self.hide_loading()
+            self._set_status(format_api_error(res, "Failed to load tasks."), is_error=True)
+
+        def _on_err(_req, err):
+            if seq != self._load_seq:
+                return
+            self.hide_loading()
+            self._set_status(f"Connection error: {err}", is_error=True)
+
+        api.list_tasks(on_success=_on_ok, on_failure=_on_fail, on_error=_on_err)
+
+    def _task_to_rv_item(self, t):
+        """Chuyển dict task từ API sang dict dữ liệu gọn cho _TaskQueueRow."""
+        dur = t.get("duration_minutes", 60)
+        tstatus = t.get("status", "PENDING")
+        return {
+            "task_id": t.get("id"),
+            "prio": int(t.get("priority") or 3),
+            "display_text": f"{t.get('title', 'Task')} ({dur}m) [{tstatus}]",
+            "on_pick_prio": self._pick_row_priority,
+            "on_delete": self._delete_task,
+        }
+
+    def _render_tasks(self, tasks, preserve_status=False):
+        """Khởi tạo danh sách task và nạp từ từ vào RecycleView theo từng nhịp Clock."""
+        self._cancel_progressive_rendering()
+        self._all_tasks = tasks or []
+        self._rendered_count = 0
+        self.rv.data = []
+
+        if not self._all_tasks:
+            self.lbl_empty.text = "No active tasks in queue."
+            if not preserve_status:
+                self.lbl_status.text = ""
+            self.hide_loading()
             return
-        self.lbl_status.text = f"{len(tasks)} task(s) sorted by priority (P1 -> P3)."
-        for t in tasks:
-            tid = t.get("id")
-            prio = int(t.get("priority") or 3)
-            dur = t.get("duration_minutes", 60)
-            tstatus = t.get("status", "PENDING")
-            row = MDBoxLayout(
-                orientation="horizontal",
-                spacing=dp(6),
-                padding=[dp(8), dp(6)],
-                md_bg_color=[0.95, 0.96, 0.98, 1],
-                radius=[dp(8)],
-                size_hint_y=None,
-                height=dp(48),
-            )
-            btn_p = MDButton(
-                MDButtonText(text=f"P{prio}", text_color=[1, 1, 1, 1]),
-                style="filled",
-                md_bg_color=[0.8, 0.15, 0.15, 1] if prio == 1 else ([0.9, 0.55, 0, 1] if prio == 2 else [0.35, 0.45, 0.65, 1]),
-                size_hint=(None, None),
-                size=(dp(48), dp(34)),
-                pos_hint={"center_y": 0.5},
-                on_release=lambda _x, task_id=tid, cur_p=prio: self._pick_row_priority(task_id, cur_p),
-            )
-            lbl = MDLabel(
-                text=f"{t.get('title', 'Task')} ({dur}m) [{tstatus}]",
-                font_style="Body",
-                role="small",
-                adaptive_height=True,
-                pos_hint={"center_y": 0.5},
-            )
-            btn_del = MDIconButton(
-                icon="delete-outline",
-                theme_icon_color="Custom",
-                icon_color=(0.78, 0.08, 0.08, 1),
-                pos_hint={"center_y": 0.5},
-                on_release=lambda _x, task_id=tid: self._delete_task(task_id),
-            )
-            row.add_widget(btn_p)
-            row.add_widget(lbl)
-            row.add_widget(btn_del)
-            self.list_box.add_widget(row)
+
+        self.lbl_empty.text = ""
+        if not preserve_status:
+            self._set_status(f"{len(self._all_tasks)} task(s) sorted by priority (High -> Low).", is_error=False)
+        self.rv.scroll_y = 1.0
+        self._schedule_next_batch()
+
+    def _schedule_next_batch(self):
+        """Lên lịch nạp mẻ tiếp theo (tối đa 15 task) vào RecycleView."""
+        if self._render_clock_event is not None or self._rendered_count >= len(self._all_tasks):
+            if self._rendered_count >= len(self._all_tasks):
+                self.hide_loading()
+            return
+        self.show_loading()
+        self._render_clock_event = Clock.schedule_once(self._append_batch_step, 0)
+
+    def _append_batch_step(self, _dt):
+        """Nạp 1 mẻ (tối đa 15 item) vào rv.data và tắt loading khi xong."""
+        self._render_clock_event = None
+        next_end = min(self._rendered_count + self._batch_size, len(self._all_tasks))
+        if next_end > self._rendered_count:
+            new_items = [self._task_to_rv_item(t) for t in self._all_tasks[self._rendered_count:next_end]]
+            self.rv.data = self.rv.data + new_items
+            self._rendered_count = next_end
+        self.hide_loading()
 
     def _pick_row_priority(self, task_id, cur_p):
         def _update(new_p):
@@ -3622,24 +3838,47 @@ class TasksQueueModal(ModalView):
         )
 
     def schedule_all(self, *_args):
+        if self._is_scheduling:
+            return
         if not getattr(api, "access_token", None):
             self._set_status("Please log in first.", is_error=True)
             return
-        self.lbl_status.text = "Scheduling pending tasks by priority..."
+        self._is_scheduling = True
+        self.btn_sched.disabled = True
+        self.show_loading()
+        self._set_status("Scheduling pending tasks by priority...", is_error=False)
         api.schedule_tasks(
             on_success=self._on_schedule_ok,
-            on_failure=lambda _r, res: self._set_status(format_api_error(res), is_error=True),
-            on_error=lambda _r, err: self._set_status(f"Connection error: {err}", is_error=True),
+            on_failure=self._on_schedule_fail,
+            on_error=self._on_schedule_err,
         )
 
+    def _on_schedule_fail(self, _req, res):
+        self._is_scheduling = False
+        self.btn_sched.disabled = False
+        self.hide_loading()
+        self._set_status(format_api_error(res), is_error=True)
+
+    def _on_schedule_err(self, _req, err):
+        self._is_scheduling = False
+        self.btn_sched.disabled = False
+        self.hide_loading()
+        self._set_status(f"Connection error: {err}", is_error=True)
+
     def _on_schedule_ok(self, _req, res):
+        self._is_scheduling = False
+        self.btn_sched.disabled = False
         proposals = res.get("proposals", []) if isinstance(res, dict) else []
         unsched = res.get("unscheduled", []) if isinstance(res, dict) else []
         msg = f"Generated {len(proposals)} proposal(s)."
         if unsched:
             msg += f" {len(unsched)} could not fit."
         self._set_status(msg, is_error=False)
-        self.load_tasks()
+
+        # Đồng bộ lại SUGGESTED blocks trên lịch tuần/tháng mà không đóng modal ngay
+        store.refresh_suggestions(api)
         if proposals and self.on_scheduled:
             self.on_scheduled(proposals)
-            self.dismiss()
+
+        # Tải lại và vẽ từ từ danh sách mới; biểu tượng loading chỉ tắt khi vẽ xong
+        self.load_tasks(preserve_status=True)

@@ -463,12 +463,12 @@ class MonthYearSelectorModal(ModalView):
 
 class WeekTimeSlotRow(MDBoxLayout):
     """Một hàng trong timeline Lịch Tuần (mỗi 1 giờ XX:00)."""
-    def __init__(self, hour, minute=0, **kwargs):
+    def __init__(self, hour, minute=0, hour_height=None, **kwargs):
         super().__init__(**kwargs)
         self.orientation = 'horizontal'
         self.size_hint_y = None
-        # Chiều cao mỗi khung giờ
-        self.height = dp(120)  # 60 phút * dp(2)/phút = dp(120) cho mỗi khung giờ XX:00
+        # Chiều cao mỗi khung giờ (mặc định dp(120) cho Mobile, sẽ co giãn tự động trên PC)
+        self.height = hour_height if hour_height is not None else dp(120)
         
         time_str = f"{hour:02d}:00"
 
@@ -968,20 +968,24 @@ class CalendarHomeScreen(MDScreen):
         
         self.week_layout.add_widget(self.week_header_container)
         
-        # TIMELINE SCRoLL OVERLAY
+        # TIMELINE SCROLL OVERLAY
         self.timeline_scroll = ScrollView(do_scroll_x=False, do_scroll_y=True)
-        self.timeline_height = dp(2880)
+        self.hour_height = self._compute_week_hour_height()
+        self.timeline_height = self.hour_height * 24
         self.timeline_container = RelativeLayout(size_hint_y=None, height=self.timeline_height)
         
         self.timeline_grid = MDBoxLayout(orientation='vertical', size_hint=(1, 1))
         for h in range(24):
-            self.timeline_grid.add_widget(WeekTimeSlotRow(hour=h))
+            self.timeline_grid.add_widget(WeekTimeSlotRow(hour=h, hour_height=self.hour_height))
                 
         self.event_overlay = FloatLayout(size_hint=(1, 1))
         self._recalc_overlay_trigger = Clock.create_trigger(
             lambda dt: self.recalculate_event_positions(self.event_overlay, self.event_overlay.size), 0
         )
         self.event_overlay.bind(size=self._recalc_overlay_trigger)
+        # Tự động điều chỉnh tỷ lệ chiều cao khung giờ khi kích thước viewport/cửa sổ thay đổi (đặc biệt khi phóng to trên PC)
+        self.timeline_scroll.bind(height=self._on_week_viewport_resize)
+        Window.bind(size=self._on_week_viewport_resize)
         
         self.timeline_container.add_widget(self.timeline_grid)
         self.timeline_container.add_widget(self.event_overlay)
@@ -1104,6 +1108,8 @@ class CalendarHomeScreen(MDScreen):
                 node.set_events([]) # Xóa vạch nếu ô Lịch bị ẩn đi
 
     def render_week_view(self):
+        # Cập nhật tỷ lệ khung giờ phù hợp với thiết bị/kích thước cửa sổ trước khi vẽ tuần
+        self._apply_week_scale()
         weekdays_en = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
         for i in range(7):
             current_day = self.current_week_start + timedelta(days=i)
@@ -1165,6 +1171,45 @@ class CalendarHomeScreen(MDScreen):
 
 
         
+    def _compute_week_hour_height(self):
+        """
+        Tính chiều cao (px) cho mỗi khung 1 giờ trên Lịch Tuần:
+        - Trên Android: giữ cố định dp(120) (= dp(2)/phút) để dễ đọc và thao tác chạm trên màn hình nhỏ.
+        - Trên PC: nếu cửa sổ đang ở kích thước giả lập nhỏ (< 600dp rộng và < 720dp cao), giữ dp(120);
+          khi người dùng mở rộng/phóng to cửa sổ PC, tự động thu gọn khoảng cách giờ (trong khoảng dp(36)..dp(64))
+          dựa theo chiều cao vùng hiển thị để nhìn được phần lớn cả ngày (~18 giờ) cùng lúc.
+        """
+        if platform == "android":
+            return dp(120)
+        if Window.width < dp(600) and Window.height < dp(720):
+            return dp(120)
+        if hasattr(self, "timeline_scroll") and self.timeline_scroll.height > dp(100):
+            avail_h = self.timeline_scroll.height
+        else:
+            avail_h = max(dp(400), Window.height - dp(160))
+        target_h = avail_h / 18.0
+        return max(dp(36), min(dp(64), target_h))
+
+    def _on_week_viewport_resize(self, *args):
+        """Callback khi cửa sổ hoặc vùng cuộn Lịch Tuần thay đổi kích thước."""
+        self._apply_week_scale()
+
+    def _apply_week_scale(self):
+        """Áp dụng chiều cao khung giờ mới cho toàn bộ lưới Lịch Tuần và tính lại vị trí sự kiện."""
+        if not hasattr(self, "timeline_grid") or not hasattr(self, "timeline_container"):
+            return
+        new_h = self._compute_week_hour_height()
+        if abs(getattr(self, "hour_height", 0) - new_h) < 0.5:
+            return
+        self.hour_height = new_h
+        self.timeline_height = new_h * 24
+        self.timeline_container.height = self.timeline_height
+        for row in self.timeline_grid.children:
+            if isinstance(row, WeekTimeSlotRow):
+                row.height = new_h
+        if hasattr(self, "_recalc_overlay_trigger"):
+            self._recalc_overlay_trigger()
+
     def recalculate_event_positions(self, instance, size):
         """Tính toán toạ độ (x, y) và size cho các widget EventBlock trong lưới Timeline."""
         total_width = size[0]
@@ -1172,7 +1217,8 @@ class CalendarHomeScreen(MDScreen):
             return
         time_col_w = dp(32)
         col_width = (total_width - time_col_w) / 7.0 
-        pixels_per_min = dp(2)
+        hour_h = getattr(self, "hour_height", dp(120))
+        pixels_per_min = hour_h / 60.0
         
         for child in self.event_overlay.children:
             if isinstance(child, EventBlock):
