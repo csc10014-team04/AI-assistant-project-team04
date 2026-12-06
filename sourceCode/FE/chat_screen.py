@@ -1640,17 +1640,17 @@ class ChatAssistantScreen(MDScreen):
         spacer = Widget()
         
         # Nút tạo chat mới
-        btn_new_chat = MDIconButton(icon="plus-circle-outline", theme_icon_color="Custom", icon_color=WHITE_COLOR, pos_hint={"center_y": .5})
-        btn_new_chat.bind(on_release=self.start_new_chat)
+        self.btn_new_chat = MDIconButton(icon="plus-circle-outline", theme_icon_color="Custom", icon_color=WHITE_COLOR, pos_hint={"center_y": .5})
+        self.btn_new_chat.bind(on_release=self.start_new_chat)
         
         # Nút lịch sử
-        btn_history = MDIconButton(icon="history", theme_icon_color="Custom", icon_color=WHITE_COLOR, pos_hint={"center_y": .5})
-        btn_history.bind(on_release=lambda x: self.open_history())
+        self.btn_history = MDIconButton(icon="history", theme_icon_color="Custom", icon_color=WHITE_COLOR, pos_hint={"center_y": .5})
+        self.btn_history.bind(on_release=lambda x: self.open_history())
                
         top_bar.add_widget(btn_menu)
         top_bar.add_widget(spacer)
-        top_bar.add_widget(btn_new_chat) # Thêm nút new_chat vào
-        top_bar.add_widget(btn_history) # Thêm nút lịch sử vào layout
+        top_bar.add_widget(self.btn_new_chat) # Thêm nút new_chat vào
+        top_bar.add_widget(self.btn_history) # Thêm nút lịch sử vào layout
         
         self.main_layout.add_widget(top_bar)
 

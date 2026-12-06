@@ -418,10 +418,11 @@ class SearchScreen(MDScreen):
         self.main_layout = MDBoxLayout(orientation='vertical')
         self.add_widget(self.main_layout)
 
-        top_search_bar = MDBoxLayout(
+        self.top_search_bar = MDBoxLayout(
             orientation='horizontal', size_hint_y=None, height=dp(70), 
             md_bg_color=BLUE_COLOR, padding=[dp(15), dp(15), dp(15), dp(15)], spacing=dp(10)
         )
+        top_search_bar = self.top_search_bar
         
         input_bg = MDBoxLayout(
             orientation='horizontal', md_bg_color=WHITE_COLOR, 
@@ -458,10 +459,11 @@ class SearchScreen(MDScreen):
         self.main_layout.add_widget(top_search_bar)
 
         # Thanh chuyển đổi 2 chế độ: [Tìm lịch cá nhân] và [Hỏi đáp Học vụ]
-        mode_bar_outer = MDBoxLayout(
+        self.mode_bar_outer = MDBoxLayout(
             orientation='horizontal', size_hint_y=None, height=dp(44),
             padding=[dp(15), dp(4), dp(15), dp(4)], md_bg_color=WHITE_COLOR
         )
+        mode_bar_outer = self.mode_bar_outer
         is_pc = (platform not in ['android', 'ios']) and (Window.width >= dp(700))
         if is_pc:
             mode_bar = MDBoxLayout(

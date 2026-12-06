@@ -39,8 +39,11 @@ class AppScreenManager(ScreenManager):
         3. Nếu đang ở màn hình gốc (calendar_home, auth_screen) -> trả về False
            để MainApp xử lý xác nhận thoát ứng dụng.
         """
-        # Bước 1: Duyệt các widget con trên Window (từ trên xuống dưới) để tìm ModalView đang mở
+        # Bước 1: Duyệt các widget con trên Window (từ trên xuống dưới) để tìm TutorialOverlay hoặc ModalView đang mở
         for widget in list(Window.children):
+            if hasattr(widget, "close_tutorial"):
+                widget.close_tutorial()
+                return True
             if isinstance(widget, ModalView):
                 widget.dismiss()
                 return True

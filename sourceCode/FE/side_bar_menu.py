@@ -1173,64 +1173,9 @@ class SideBarMenu(ModalView):
         self.set_program("DAI_TRA" if self.study_program == "CLC" else "CLC")
 
     def _open_help_modal(self, *args):
-        """Hiển thị hộp thoại hướng dẫn nhanh các chức năng trong SideBarMenu."""
-        is_mobile = (platform in ["android", "ios"]) or (Window.width < dp(600))
-        help_modal = ModalView(
-            size_hint=(0.90, None) if is_mobile else (None, None),
-            height=dp(360),
-            background_color=[0, 0, 0, 0.5],
-            auto_dismiss=True,
-        )
-        if not is_mobile:
-            help_modal.width = min(dp(420), Window.width * 0.85)
-
-        box = MDBoxLayout(
-            orientation="vertical",
-            padding=dp(16),
-            spacing=dp(10),
-            md_bg_color=WHITE_COLOR,
-            radius=[dp(14)],
-        )
-        box.add_widget(MDLabel(
-            text="Menu Guide",
-            bold=True,
-            font_style="Title",
-            role="medium",
-            theme_text_color="Custom",
-            text_color=BLUE_COLOR,
-            adaptive_height=True,
-        ))
-        guide_scroll = ScrollView(size_hint=(1, 1))
-        guide_lbl = MDLabel(
-            text=(
-                "• Snooze Time: Set delay before a snoozed reminder rings again.\n\n"
-                "• Priority Tasks Queue: Add flexible tasks and auto-schedule them by priority.\n\n"
-                "• Program (CLC / Regular): Switch your study program for timetable import hints.\n\n"
-                "• Sleep Schedule / Break / Max Continuous: Set your daily rest and focus limits, then tap SAVE PREFERENCES.\n\n"
-                "• Gear icon (bottom right): Open Account Settings or Log out."
-            ),
-            font_style="Body",
-            role="medium",
-            adaptive_height=True,
-        )
-        guide_scroll.add_widget(guide_lbl)
-        box.add_widget(guide_scroll)
-        box.add_widget(MDButton(
-            MDButtonText(
-                text="Close",
-                theme_text_color="Custom",
-                text_color=WHITE_COLOR,
-                pos_hint={"center_x": 0.5, "center_y": 0.5},
-            ),
-            style="filled",
-            theme_bg_color="Custom",
-            md_bg_color=BLUE_COLOR,
-            theme_width="Custom",
-            size_hint_x=1,
-            on_release=help_modal.dismiss,
-        ))
-        help_modal.add_widget(box)
-        help_modal.open()
+        """Khởi chạy hướng dẫn trực quan (Spotlight Tutorial) theo thứ tự các màn hình và modal."""
+        from tutorial_overlay import SpotlightTutorialOverlay
+        SpotlightTutorialOverlay(sidebar=self).start(0)
 
     def _open_tasks_queue(self, *args):
         """Dismiss sidebar and open the Priority Tasks Queue modal."""
