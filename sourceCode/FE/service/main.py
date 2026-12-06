@@ -72,15 +72,17 @@ def _send_notification(title: str, message: str, notif_id: int) -> bool:
             return False
 
         Context = autoclass("android.content.Context")
+        Notification = autoclass("android.app.Notification")
         NotificationManager = autoclass("android.app.NotificationManager")
         NotificationChannel = autoclass("android.app.NotificationChannel")
         NotificationBuilder = autoclass("android.app.Notification$Builder")
+        BigTextStyle = autoclass("android.app.Notification$BigTextStyle")
         Intent = autoclass("android.content.Intent")
         PendingIntent = autoclass("android.app.PendingIntent")
 
         nm = service_ctx.getSystemService(Context.NOTIFICATION_SERVICE)
 
-        # Tạo channel (idempotent)
+        # Tạo channel (idempotent) với chế độ hiển thị công khai trên màn hình khóa
         channel = NotificationChannel(
             CHANNEL_ID,
             "Event Reminders",
@@ -88,13 +90,19 @@ def _send_notification(title: str, message: str, notif_id: int) -> bool:
         )
         channel.enableLights(True)
         channel.enableVibration(True)
+        channel.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC)
         nm.createNotificationChannel(channel)
 
-        # Build notification
+        full_msg = str(message)
+        summary_msg = full_msg.replace("\n", " • ")
+
+        # Build notification kèm BigTextStyle để hiển thị đầy đủ nhiều dòng ngay cả khi app đang đóng/chạy ngầm
         builder = NotificationBuilder(service_ctx, CHANNEL_ID)
         builder.setSmallIcon(service_ctx.getApplicationInfo().icon)
         builder.setContentTitle(str(title))
-        builder.setContentText(str(message))
+        builder.setContentText(summary_msg)
+        builder.setStyle(BigTextStyle().setBigContentTitle(str(title)).bigText(full_msg))
+        builder.setVisibility(Notification.VISIBILITY_PUBLIC)
         builder.setAutoCancel(True)
 
         # PendingIntent mở lại app khi bấm vào notification

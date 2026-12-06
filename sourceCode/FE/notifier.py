@@ -195,10 +195,30 @@ def _default_timer(delay_seconds, callback):
         return t
 
 
+def format_notification_message(
+    title: str,
+    room: str = "",
+    start_time_str: str = "",
+    offset_minutes: int | None = 30,
+) -> str:
+    """
+    Tạo nội dung thông báo đầy đủ nhiều dòng (hiển thị trực tiếp trên thanh thông báo
+    Android kể cả khi app đang đóng/chạy ngầm, không cần bấm vào app mới xem được).
+    """
+    mins = offset_minutes if offset_minutes is not None else 30
+    parts = [f"Starts in {mins} mins" if mins > 0 else "Starting now!"]
+    if start_time_str and str(start_time_str).strip():
+        parts.append(f"Time: {str(start_time_str).strip()}")
+    if room and str(room).strip() and str(room).strip().lower() not in ("none", "null"):
+        parts.append(f"Location: {str(room).strip()}")
+    return "\n".join(parts)
+
+
 def _android_notify(title: str, message: str, event_id: int | None = None) -> bool:
     """
     Gửi system notification qua Android NotificationManager + NotificationChannel (API 26+).
-    Dùng jnius trực tiếp để tránh plyer fail silently trên p4a.
+    Dùng jnius trực tiếp + BigTextStyle để hiển thị đầy đủ nhiều dòng ngay trên khay thông báo
+    và màn hình khóa (kể cả khi app chạy ngầm).
     Trả về True nếu thành công.
     """
     try:
@@ -210,10 +230,11 @@ def _android_notify(title: str, message: str, event_id: int | None = None) -> bo
             return False
 
         Context = autoclass("android.content.Context")
+        Notification = autoclass("android.app.Notification")
         NotificationManager = autoclass("android.app.NotificationManager")
         NotificationChannel = autoclass("android.app.NotificationChannel")
         NotificationBuilder = autoclass("android.app.Notification$Builder")
-        NotificationCompat = None  # dùng raw Builder thay vì compat
+        BigTextStyle = autoclass("android.app.Notification$BigTextStyle")
 
         CHANNEL_ID = "university_assistant_reminders"
         CHANNEL_NAME = "Event Reminders"
@@ -228,13 +249,19 @@ def _android_notify(title: str, message: str, event_id: int | None = None) -> bo
         )
         channel.enableLights(True)
         channel.enableVibration(True)
+        channel.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC)
         nm.createNotificationChannel(channel)
 
-        # Build notification
+        full_msg = str(message)
+        summary_msg = full_msg.replace("\n", " • ")
+
+        # Build notification kèm BigTextStyle để không bị cắt mất nội dung chi tiết
         builder = NotificationBuilder(activity, CHANNEL_ID)
         builder.setSmallIcon(activity.getApplicationInfo().icon)
         builder.setContentTitle(str(title))
-        builder.setContentText(str(message))
+        builder.setContentText(summary_msg)
+        builder.setStyle(BigTextStyle().setBigContentTitle(str(title)).bigText(full_msg))
+        builder.setVisibility(Notification.VISIBILITY_PUBLIC)
         builder.setAutoCancel(True)
 
         notif_id = alarm_queue.notification_id_for(event_id)
@@ -310,9 +337,16 @@ class ReminderScheduler:
             return False  # long gone; do not wake the user for the past
         self._fire_epochs[event_id] = when.timestamp()
         self._armed[event_id] = self.timer(max(delay, 0), lambda: self._fire(event_id, title, room, start_time_str, offset_minutes))
-        # Trên Android: đăng ký thêm báo thức native qua AlarmManager để vẫn nhắc khi app bị đóng
+        # Trên Android: đăng ký thêm báo thức native qua AlarmManager để vẫn nhắc đầy đủ khi app bị đóng
         if delay > 0:
-            android_alarm(event_id, int(when.timestamp() * 1000), title)
+            android_alarm(
+                event_id,
+                int(when.timestamp() * 1000),
+                title,
+                room=room,
+                start_time_str=start_time_str,
+                offset_minutes=offset_minutes,
+            )
         if report_scheduled and self.reporter and self._is_valid_event_id(event_id):
             try:
                 self.reporter.report_reminder_scheduled(int(event_id))
@@ -337,7 +371,14 @@ class ReminderScheduler:
         self._armed[event_id] = self.timer(delay_seconds, lambda: self._fire(event_id, title, room, start_time_str, offset_minutes=mins))
         # Trên Android: đăng ký thêm báo thức snooze với AlarmManager
         fire_epoch_ms = int((self.now().timestamp() + delay_seconds) * 1000)
-        android_alarm(event_id, fire_epoch_ms, title)
+        android_alarm(
+            event_id,
+            fire_epoch_ms,
+            title,
+            room=room,
+            start_time_str=start_time_str,
+            offset_minutes=mins,
+        )
 
     @staticmethod
     def _format_start_time(raw_start: str | None) -> str:
@@ -435,16 +476,21 @@ class ReminderScheduler:
 
     def _fire(self, event_id: int, title: str, room: str, start_time_str: str, offset_minutes: int) -> None:
         self._armed.pop(event_id, None)
-        mins = offset_minutes if offset_minutes is not None else 30
-        msg_text = f"{title} starts in {mins} mins"
+        notif_title = f"Upcoming: {title}"
+        msg_text = format_notification_message(
+            title=title,
+            room=room,
+            start_time_str=start_time_str,
+            offset_minutes=offset_minutes,
+        )
 
         shown_by_service = self._take_over_from_service(event_id)
-        # Báo thông báo hệ thống qua plyer bằng tiếng Anh đồng bộ với giao diện
+        # Báo thông báo hệ thống với đầy đủ thông tin (tiêu đề, giờ, phòng, thời gian còn lại)
         if not shown_by_service:
             if self.notify is _default_notify:
-                _default_notify("Upcoming Event", msg_text, event_id=event_id)
+                _default_notify(notif_title, msg_text, event_id=event_id)
             else:
-                self.notify("Upcoming Event", msg_text)
+                self.notify(notif_title, msg_text)
 
         # Báo cáo việc đã chuyển giao thông báo tới người dùng (delivery audit)
         # (an alarm the service showed is reported with its real time by report_service_deliveries)
@@ -659,22 +705,40 @@ def _cancel_android_alarm_manager(event_id: int) -> None:
         print(f"[REMINDER] AlarmManager cancel failed: {exc}")
 
 
-def android_alarm(event_id: int, fire_epoch_ms: int, title: str) -> bool:
+def android_alarm(
+    event_id: int,
+    fire_epoch_ms: int,
+    title: str,
+    room: str = "",
+    start_time_str: str = "",
+    offset_minutes: int = 30,
+) -> bool:
     """
-    Android only: ghi alarm vào alarm_queue.json, đặt AlarmManager RTC_WAKEUP và khởi động service,
-    để notification fire kể cả khi app bị đóng. Trả về False khi chạy trên PC.
+    Android only: ghi alarm kèm đầy đủ thông tin chi tiết vào alarm_queue.json,
+    đặt AlarmManager RTC_WAKEUP và khởi động service để notification hiển thị đầy đủ
+    kể cả khi app bị đóng/chạy ngầm. Trả về False khi chạy trên PC.
     """
     try:
         queue = _device_queue()
         if queue is None:
             return False
 
+        full_msg = format_notification_message(
+            title=title,
+            room=room,
+            start_time_str=start_time_str,
+            offset_minutes=offset_minutes,
+        )
+
         # 1. Ghi alarm vào queue (thay entry cũ của cùng event_id nếu có)
         alarm_queue.put(queue, {
             "event_id": event_id,
             "fire_at_epoch": fire_epoch_ms / 1000.0,
-            "title": str(title),
-            "message": f"{title} - upcoming event reminder",
+            "title": f"Upcoming: {title}",
+            "message": full_msg,
+            "room": str(room or ""),
+            "start_time_str": str(start_time_str or ""),
+            "offset_minutes": int(offset_minutes if offset_minutes is not None else 30),
         })
 
         # 2. Đặt AlarmManager RTC_WAKEUP để đánh thức service khi máy ở chế độ Doze
