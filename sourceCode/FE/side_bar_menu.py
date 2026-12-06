@@ -974,7 +974,7 @@ class SideBarMenu(ModalView):
 
         # 2. Thời gian nghỉ đệm (0 - 360 phút)
         self.menu_list.add_widget(MDLabel(
-            text="Break between sessions:",
+            text="Break between sessions (buffer time for rest, snacks, or transit):",
             font_style="Body",
             role="small",
             theme_text_color="Hint",
@@ -994,7 +994,7 @@ class SideBarMenu(ModalView):
 
         # 3. Thời lượng liên tục tối đa (15 - 720 phút)
         self.menu_list.add_widget(MDLabel(
-            text="Max continuous session:",
+            text="Max continuous session (longest focus block you're comfortable with (for flexible, soft tasks)):",
             font_style="Body",
             role="small",
             theme_text_color="Hint",
