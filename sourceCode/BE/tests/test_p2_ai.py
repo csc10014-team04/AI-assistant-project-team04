@@ -257,3 +257,69 @@ def test_ingest_text_file_and_failures(tmp_path, _isolate_logs):
     assert "RAG_LOW_SCORE" in cats
     with pytest.raises(ValueError):
         rag.ingest_file(5, b"   \n  ", "empty.txt", tmp_path)
+
+
+def test_score_candidate_35_balancing_packing_and_earliness():
+    from datetime import timedelta
+    from models import TimeSlot
+    from services.proposals import _pick_slot, score_candidate_35
+
+    day0 = date(2026, 12, 7)  # Monday
+    day1 = date(2026, 12, 8)  # Tuesday
+    day3 = date(2026, 12, 10)  # Thursday
+    gap0 = TimeSlot(datetime(2026, 12, 7, 14, 0, tzinfo=VN_TZ), datetime(2026, 12, 7, 17, 0, tzinfo=VN_TZ))
+    gap1 = TimeSlot(datetime(2026, 12, 8, 14, 0, tzinfo=VN_TZ), datetime(2026, 12, 8, 17, 0, tzinfo=VN_TZ))
+    gap3 = TimeSlot(datetime(2026, 12, 10, 14, 0, tzinfo=VN_TZ), datetime(2026, 12, 10, 17, 0, tzinfo=VN_TZ))
+
+    # 1. Overload balancing: Day 0 heavily loaded (360m = 6h) vs Day 1 light (60m = 1h) -> picks Day 1
+    picked_balance = _pick_slot(
+        [gap0, gap1],
+        120,
+        "afternoon",
+        None,
+        [],
+        daily_busy_minutes={day0: 360, day1: 60},
+        reference_date=day0,
+    )
+    assert picked_balance is not None and picked_balance.start.date() == day1
+
+    # 2. Anti-weekend-dumping: Day 0 light (120m = 2h) vs empty Day 3 (0m) -> earliness decay keeps Day 0
+    picked_early = _pick_slot(
+        [gap0, gap3],
+        120,
+        "afternoon",
+        None,
+        [],
+        daily_busy_minutes={day0: 120, day3: 0},
+        reference_date=day0,
+    )
+    assert picked_early is not None and picked_early.start.date() == day0
+
+    # 3. Anti-fragmentation (S4_packing): inside 14:00-17:00 gap for 2h task, flush start 14:00-16:00 beats 14:30-16:30
+    picked_pack = _pick_slot([gap0], 120, None, None, [], reference_date=day0)
+    assert picked_pack is not None and picked_pack.start == gap0.start
+    flush_score = score_candidate_35(
+        TimeSlot(gap0.start, gap0.start + timedelta(hours=2)), gap0, None, None, reference_date=day0
+    )
+    middle_score = score_candidate_35(
+        TimeSlot(gap0.start + timedelta(minutes=30), gap0.start + timedelta(minutes=150)),
+        gap0,
+        None,
+        None,
+        reference_date=day0,
+    )
+    assert flush_score > middle_score
+
+    # 4. Preference & avoidance preserved
+    morn_gap = TimeSlot(datetime(2026, 12, 7, 8, 0, tzinfo=VN_TZ), datetime(2026, 12, 7, 11, 0, tzinfo=VN_TZ))
+    picked_aft = _pick_slot([morn_gap, gap0], 90, "afternoon", None, [], reference_date=day0)
+    assert picked_aft is not None and picked_aft.start.hour >= 12
+
+    eve_gap = TimeSlot(datetime(2026, 12, 7, 17, 30, tzinfo=VN_TZ), datetime(2026, 12, 7, 20, 0, tzinfo=VN_TZ))
+    picked_avoid = _pick_slot([eve_gap, gap0], 90, None, "evening", [], reference_date=day0)
+    assert picked_avoid is not None and picked_avoid.end.hour <= 18
+
+    # 5. Hard deadline gate rejects candidates ending past deadline_dt
+    late_cand = TimeSlot(datetime(2026, 12, 8, 15, 0, tzinfo=VN_TZ), datetime(2026, 12, 8, 17, 0, tzinfo=VN_TZ))
+    deadline_dt = datetime(2026, 12, 8, 16, 0, tzinfo=VN_TZ)
+    assert score_candidate_35(late_cand, gap1, None, None, deadline_dt=deadline_dt) == 0.0

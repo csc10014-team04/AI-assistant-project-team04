@@ -13,7 +13,8 @@ from models import PendingClarification, ProposalStatus, TimeSlot, User
 from routers.proposals import ProposalOut, proposal_out
 from services import proposals as proposal_svc
 from services import rag
-from services.nlu import _DATE_HINT_RE, NluResult, _has_scheduling_verb, understand_prompt
+from services.nlu import _DATE_HINT_RE, _DEADLINE_HINT_RE, NluResult, _has_scheduling_verb, understand_prompt
+from services.normalizer import normalize_text
 from services.search_engine import find_user_free_slots
 from services.security import get_current_user
 from services.temporal import resolve_date_hint
@@ -105,6 +106,43 @@ def _slice_fallback_slots(
 
 _MAX_CLASHES_SHOWN = 3
 _MAX_CLASH_DAYS = 14
+
+
+_WEEKDAY_TOKEN_RE = re.compile(
+    r"\b(?:"
+    r"thứ\s*(?:2|hai)|monday|mon|"
+    r"thứ\s*(?:3|ba)|tuesday|tues|tue|"
+    r"thứ\s*(?:4|tư)|wednesday|wed|"
+    r"thứ\s*(?:5|năm)|thursday|thurs|thur|thu|"
+    r"thứ\s*(?:6|sáu)|friday|fri|"
+    r"thứ\s*(?:7|bảy)|saturday|sat|"
+    r"chủ\s*nhật|sunday|sun"
+    r")\b",
+    re.IGNORECASE,
+)
+_WEEKDAY_CANON = {
+    "2": "MON", "hai": "MON", "monday": "MON", "mon": "MON",
+    "3": "TUE", "ba": "TUE", "tuesday": "TUE", "tues": "TUE", "tue": "TUE",
+    "4": "WED", "tư": "WED", "wednesday": "WED", "wed": "WED",
+    "5": "THU", "năm": "THU", "thursday": "THU", "thurs": "THU", "thur": "THU", "thu": "THU",
+    "6": "FRI", "sáu": "FRI", "friday": "FRI", "fri": "FRI",
+    "7": "SAT", "bảy": "SAT", "saturday": "SAT", "sat": "SAT",
+    "chủ nhật": "SUN", "sunday": "SUN", "sun": "SUN",
+}
+
+
+def _distinct_weekday_mentions(raw_prompt: str) -> list[str]:
+    """return ordered distinct canonical weekdays mentioned outside deadline clauses."""
+    without_deadline = _DEADLINE_HINT_RE.sub(" ", raw_prompt)
+    normalized = normalize_text(without_deadline).text.lower()
+    seen: list[str] = []
+    for match in _WEEKDAY_TOKEN_RE.finditer(normalized):
+        tok = re.sub(r"\s+", " ", match.group(0)).strip()
+        tok = re.sub(r"^thứ\s+", "", tok)
+        canon = _WEEKDAY_CANON.get(tok)
+        if canon and canon not in seen:
+            seen.append(canon)
+    return seen
 
 
 def _describe_clashes(db: Session, owner_id: int, nlu: NluResult, now: datetime) -> str:
@@ -490,7 +528,14 @@ def understand(
                 parent.status = ProposalStatus.RESCHEDULED
             db.flush()
             proposal = proposal_out(created)
-            message = "Here is a suggested time slot. Please confirm or adjust it."
+            if parent is None and len(_distinct_weekday_mentions(body.prompt)) > 1:
+                message = (
+                    "Here is a suggested time slot for one matching day. "
+                    "Note: chat schedules one session per proposal, so remaining days were not created yet; "
+                    "please schedule them separately or add recurring classes in Calendar."
+                )
+            else:
+                message = "Here is a suggested time slot. Please confirm or adjust it."
     db.commit()
 
     redirect_target: str | None = None

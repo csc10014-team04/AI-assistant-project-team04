@@ -49,6 +49,7 @@ from services.parser import (  # noqa: E402
     parse_timetable_content,
     parse_timetable_file,
 )
+from services.academic_profile import profile_id_for_program  # noqa: E402
 from services.security import get_current_user  # noqa: E402
 from services.study_program import import_warnings  # noqa: E402
 from services.validator import (  # noqa: E402
@@ -521,6 +522,7 @@ async def parse_preview(
     program = db.scalar(
         select(UserPreference.study_program).where(UserPreference.user_id == current_user.id)
     ) or StudyProgram.CLC
+    active_profile_id = profile_id_for_program(program)
     has_default_first = bool(default_first_date and default_first_date.strip())
     has_default_last = bool(default_last_date and default_last_date.strip())
     if has_default_first != has_default_last:
@@ -565,6 +567,7 @@ async def parse_preview(
                 filename,
                 normalized_default_first,
                 normalized_default_last,
+                active_profile_id,
             )
         except ValueError as extraction_err:
             raise HTTPException(
@@ -588,6 +591,7 @@ async def parse_preview(
             raw_content,
             default_first_date=normalized_default_first,
             default_last_date=normalized_default_last,
+            profile_id=active_profile_id,
         )
 
     else:
@@ -705,6 +709,10 @@ def check_conflicts_endpoint(
     output: dict containing 'non_conflicting_rows' and serialized 'conflict_cards' in +07:00.
     typical flow: query active_events_stmt -> run detect_import_conflicts -> serialize cards -> return.
     """
+    program = db.scalar(
+        select(UserPreference.study_program).where(UserPreference.user_id == current_user.id)
+    ) or StudyProgram.CLC
+    active_profile_id = profile_id_for_program(program)
     db_events = list(db.scalars(active_events_stmt(current_user.id)).all())
     incoming_domains = [row.to_domain() for row in payload.incoming_rows]
     # xem file validator_FUNC_commit_resolved_import.txt (sourceCode/BE/learning/)
@@ -717,7 +725,7 @@ def check_conflicts_endpoint(
         db_events=db_events,
         replace_previous_imports=payload.replace_previous_imports,
     )
-    result = detect_import_conflicts(incoming_domains, existing_domains)
+    result = detect_import_conflicts(incoming_domains, existing_domains, profile_id=active_profile_id)
 
     serialized_cards = [
         {
@@ -746,6 +754,10 @@ def commit_import_endpoint(
     output: CommitImportResponse with import_batch_id, created_count, and EventResponseItem list.
     typical flow: convert payload to domain -> call commit_resolved_import -> map +07:00 items -> return.
     """
+    program = db.scalar(
+        select(UserPreference.study_program).where(UserPreference.user_id == current_user.id)
+    ) or StudyProgram.CLC
+    active_profile_id = profile_id_for_program(program)
     resolved_domains = [row.to_domain() for row in payload.resolved_rows]
     lock_user_calendar(db, current_user.id)  # released by the commit inside commit_resolved_import
     if not payload.allow_conflicts and resolved_domains:
@@ -757,7 +769,7 @@ def commit_import_endpoint(
             db_events=db_events,
             replace_previous_imports=payload.replace_previous_imports,
         )
-        conflict_result = detect_import_conflicts(resolved_domains, existing_domains)
+        conflict_result = detect_import_conflicts(resolved_domains, existing_domains, profile_id=active_profile_id)
         if conflict_result["conflict_cards"]:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
@@ -779,6 +791,7 @@ def commit_import_endpoint(
         import_batch_id=payload.import_batch_id,
         resolved_rows=resolved_domains,
         replace_previous_imports=payload.replace_previous_imports,
+        profile_id=active_profile_id,
     )
     try:
         rag.index_timetable_rows(

@@ -6,13 +6,33 @@ from dataclasses import dataclass, field
 
 # whole-word teencode / abbreviation -> canonical Vietnamese
 TEENCODE: dict[str, str] = {
-    "ko": "không", "k": "không", "hok": "không", "hong": "không", "khong": "không",
-    "dc": "được", "đc": "được", "duoc": "được", "vs": "với", "voi": "với",
-    "bik": "biết", "wa": "quá", "z": "vậy", "ntn": "như thế nào",
-    "hnay": "hôm nay", "hqua": "hôm qua",
-    "t2": "thứ 2", "t3": "thứ 3", "t4": "thứ 4", "t5": "thứ 5", "t6": "thứ 6", "t7": "thứ 7",
-    "cn": "chủ nhật", "dl": "deadline", "pls": "please", "plz": "please",
-    "mk": "mình", "trc": "trước", "bt": "bài tập",
+    # Thời gian & Ngày tháng
+    "hnay": "hôm nay", "hn": "hôm nay", "hqua": "hôm qua", "hq": "hôm qua", "nmai": "ngày mai", "mốt": "ngày mốt",
+    "t2": "thứ 2", "t3": "thứ 3", "t4": "thứ 4", "t5": "thứ 5", "t6": "thứ 6", "t7": "thứ 7", "cn": "chủ nhật",
+    "ct": "cuối tuần", "ctuan": "cuối tuần", "bủi": "buổi", "bui": "buổi", "ság": "sáng", "sag": "sáng",
+    "trc": "trước", "tgian": "thời gian", "tg": "thời gian", "h": "giờ", "g": "giờ", "p": "phút", "ph": "phút",
+
+    # Công việc, Học tập & Sự kiện
+    "dl": "deadline", "bt": "bài tập", "btvn": "bài tập về nhà", "kt": "kiểm tra", "ktra": "kiểm tra",
+    "cv": "công việc", "cviec": "công việc", "kh": "kế hoạch", "nc": "nói chuyện", "cf": "cà phê", "cafe": "cà phê",
+    "sn": "sinh nhật", "snhat": "sinh nhật", "dh": "đi học", "đl": "đi làm",
+    "pv": "phỏng vấn", "bv": "bệnh viện", "bs": "bác sĩ",
+
+    # Phủ định, Khẳng định & Trạng thái
+    "ko": "không", "k": "không", "hok": "không", "hong": "không", "hông": "không", "khong": "không", "hem": "không",
+    "dc": "được", "đc": "được", "duoc": "được", "dk": "được", "r": "rồi", "ồi": "rồi", "òi": "rồi", "roi": "rồi",
+    "ch": "chưa", "cbi": "chuẩn bị", "xog": "xong", "okela": "ok", "oke": "ok",
+
+    # Đại từ nhân xưng
+    "tui": "tôi", "tớ": "tôi", "ta": "tôi", "chế": "tôi", "tau": "tôi", "tao": "tôi", "t": "tôi",
+    "mk": "mình", "mjk": "mình", "m": "mình", "b": "bạn", "bn": "bạn", "ng": "người", "ngta": "người ta",
+    "mn": "mọi người", "mng": "mọi người", "ace": "anh chị em", "ny": "người yêu", "gd": "gia đình", "gđ": "gia đình",
+
+    # Giới từ, Từ nối & Từ phổ biến khác
+    "vs": "với", "voi": "với", "v": "vậy", "z": "vậy", "ntn": "như thế nào", "s": "sao",
+    "bik": "biết", "wa": "quá", "thik": "thích", "thjk": "thích", "cx": "cũng", "cug": "cũng",
+    "nhìu": "nhiều", "nhiu": "nhiều", "lun": "luôn", "luon": "luôn", "nua": "nữa", "nha": "nhé", "nhe": "nhé",
+    "pls": "please", "plz": "please", "tks": "thanks", "thx": "thanks",
 }
 
 # non-diacritic phrase -> diacritic phrase (longest keys applied first)

@@ -55,7 +55,14 @@ from models import (
     ParsedCsvRow,
     Weekday,
 )
-from services.academic_profile import resolve_semester_dates
+from services.academic_profile import (
+    DAI_TRA_PROFILE_ID,
+    DEFAULT_PROFILE_ID,
+    infer_semester_end_for_start_date,
+    load_profile,
+    resolve_period_to_clock,
+    resolve_semester_dates,
+)
 
 MAX_PDF_PAGES = int(os.getenv("MAX_PDF_PAGES", "20"))
 OCR_TIMEOUT_SECONDS = int(os.getenv("OCR_TIMEOUT_SECONDS", "15"))
@@ -215,6 +222,9 @@ _TABLE_HEADER_ALIASES: dict[str, str] = {
     "place": "room",
     "ngay bat dau": "first_date",
     "tu ngay": "first_date",
+    "tuan bat dau": "first_date",
+    "tuanbatdau": "first_date",
+    "start week": "first_date",
     "first date": "first_date",
     "start date": "first_date",
     "from": "first_date",
@@ -280,6 +290,13 @@ _TIME_RANGE_RE = re.compile(
     r"(?<!\d)((?:\d{1,2}(?:[:.]\d{2}|[hHgG]\d{0,2}))\s*(?:AM|PM)?)"
     r"\s*[-–—]\s*"
     r"((?:\d{1,2}(?:[:.]\d{2}|[hHgG]\d{0,2}))\s*(?:AM|PM)?)(?!\d)",
+    re.IGNORECASE,
+)
+_PERIOD_PAREN_RE = re.compile(
+    r"\(\s*(\d{1,2}(?:\.5)?)\s*[-–—]\s*(\d{1,2}(?:\.5)?)\s*\)"
+)
+_PERIOD_KEYWORD_RE = re.compile(
+    r"\b(?:ti[eếệ]t|tiet|period|periods)\s*[:.]?\s*(\d{1,2}(?:\.5)?)\s*[-–—]\s*(\d{1,2}(?:\.5)?)\b",
     re.IGNORECASE,
 )
 
@@ -453,8 +470,8 @@ def _can_parse_date(value: str) -> bool:
 def _normalize_kind_token(value: str) -> Optional[CsvRowKind]:
     normalized = _normalize_header_label(value)
     aliases = {
-        "class": CsvRowKind.CLASS, "lt": CsvRowKind.CLASS, "th": CsvRowKind.CLASS,
-        "ly thuyet": CsvRowKind.CLASS, "thuc hanh": CsvRowKind.CLASS,
+        "class": CsvRowKind.CLASS, "lt": CsvRowKind.CLASS, "bt": CsvRowKind.CLASS, "th": CsvRowKind.CLASS,
+        "ly thuyet": CsvRowKind.CLASS, "bai tap": CsvRowKind.CLASS, "thuc hanh": CsvRowKind.CLASS,
         "hoc": CsvRowKind.CLASS, "mon hoc": CsvRowKind.CLASS, "lecture": CsvRowKind.CLASS,
         "lab": CsvRowKind.CLASS, "practice": CsvRowKind.CLASS, "seminar": CsvRowKind.CLASS,
         "exam": CsvRowKind.EXAM, "thi": CsvRowKind.EXAM, "kiem tra": CsvRowKind.EXAM,
@@ -729,7 +746,7 @@ def _normalize_header_label(label: str) -> str:
         character for character in normalized if not unicodedata.combining(character)
     )
     words = " ".join(re.sub(r"[^a-z0-9]+", " ", without_accents).split())
-    for schedule_label in ("lich lt", "lich th"):  # title-bar words merged in front of a schedule column
+    for schedule_label in ("lich lt", "lich th", "lich hoc", "tuan bat dau"):  # title-bar words merged in front
         if words.endswith(" " + schedule_label):
             return schedule_label
     return words
@@ -830,15 +847,22 @@ def _parse_weekday_token(token: str) -> Optional[Weekday]:
     return WEEKDAY_LOOKUP.get(normalized)
 
 
+def _resolve_period_match(period_match: re.Match[str], profile_id: Optional[str]) -> tuple[str, str]:
+    profile = load_profile(profile_id or DAI_TRA_PROFILE_ID) or load_profile(DEFAULT_PROFILE_ID) or {}
+    time_system = profile.get("time_system") or {}
+    return resolve_period_to_clock(float(period_match.group(1)), float(period_match.group(2)), time_system)
+
+
 def _schedule_entries_from_text(
     schedule_text: str,
+    profile_id: Optional[str] = None,
 ) -> list[tuple[Optional[Weekday], str, str, Optional[str], Optional[str]]]:
     """Split one schedule cell into individual weekday/time/room entries.
 
-    Input: schedule_text, for example 'T4 07:30-09:10 (C.45) T6 07:30-09:10 (I.44)'.
+    Input: schedule_text, for example 'T4 07:30-09:10 (C.45)' or 'T5(6-10)-P.cs2:F104'.
     Output: tuples of weekday, start, end, room, and an optional parse error.
-    Edge Cases Handled: Multiple sessions in one cell, multiline OCR text, dotted times,
-    missing time ranges, and cells containing no recognizable weekday.
+    Edge Cases Handled: Explicit clocks, period ranges (including .5 half-periods),
+    '-P.campus:room' suffixes, multiline OCR text, missing time ranges, and unknown weekdays.
     """
     entries: list[tuple[Optional[Weekday], str, str, Optional[str], Optional[str]]] = []
     weekday_matches = list(_SCHEDULE_WEEKDAY_RE.finditer(schedule_text.upper()))
@@ -856,26 +880,37 @@ def _schedule_entries_from_text(
 
         weekday = _parse_weekday_token(weekday_match.group(0))
         time_match = _TIME_RANGE_RE.search(segment)
-        room_match = re.search(r"\(([^()]*)\)", segment)
+        period_match = None if time_match is not None else (_PERIOD_PAREN_RE.search(segment) or _PERIOD_KEYWORD_RE.search(segment))
+        room_segment = segment
+        if period_match is not None:
+            room_segment = segment[:period_match.start()] + segment[period_match.end():]
+
+        room_match = re.search(r"\(([^()]*)\)", room_segment)
         if room_match:
             room = room_match.group(1).strip()
         else:
             labelled_room = re.search(
-                r"(?:\bph[oò]ng\s+|\bP\.\s*|@\s*)([A-Za-z0-9][A-Za-z0-9.-]*)",
-                segment,
+                r"(?:\bph[oò]ng\s+|\bP\.\s*|@\s*)([^\s,;()]+)",
+                room_segment,
                 re.IGNORECASE,
             )
             room = labelled_room.group(1).strip() if labelled_room else None
 
-        if time_match is None:
+        if time_match is not None:
+            try:
+                start_text = _parse_time_cell(time_match.group(1)).strftime("%H:%M")
+                end_text = _parse_time_cell(time_match.group(2)).strftime("%H:%M")
+            except ValueError as error:
+                entries.append((weekday, "", "", room, str(error)))
+                continue
+        elif period_match is not None:
+            try:
+                start_text, end_text = _resolve_period_match(period_match, profile_id)
+            except ValueError as error:
+                entries.append((weekday, "", "", room, str(error)))
+                continue
+        else:
             entries.append((weekday, "", "", room, "No HH:MM-HH:MM time range was found for this weekday."))
-            continue
-
-        try:
-            start_text = _parse_time_cell(time_match.group(1)).strftime("%H:%M")
-            end_text = _parse_time_cell(time_match.group(2)).strftime("%H:%M")
-        except ValueError as error:
-            entries.append((weekday, "", "", room, str(error)))
             continue
         entries.append((weekday, start_text, end_text, room, None))
 
@@ -889,6 +924,7 @@ def _parse_timetable_table_rows(
     low_confidence_cells: Optional[set[tuple[int, int]]] = None,
     default_first_date: str = "",
     default_last_date: str = "",
+    profile_id: Optional[str] = None,
 ) -> Optional[ParseBatchResult]:
     """Convert an aliased timetable table into the existing parser result contract.
 
@@ -1004,13 +1040,13 @@ def _parse_timetable_table_rows(
             for field_name in ("lecture_schedule", "practice_schedule", "schedule"):
                 schedule_cell = _table_cell(table_row, header_map, field_name)
                 if schedule_cell:
-                    schedule_entries.extend(_schedule_entries_from_text(schedule_cell))
+                    schedule_entries.extend(_schedule_entries_from_text(schedule_cell, profile_id=profile_id))
             time_range_cell = _table_cell(table_row, header_map, "schedule_time_range")
             if time_range_cell:
                 weekday_text = _table_cell(table_row, header_map, "weekday")
                 if weekday_text:
                     schedule_entries.extend(
-                        _schedule_entries_from_text(f"{weekday_text} {time_range_cell}")
+                        _schedule_entries_from_text(f"{weekday_text} {time_range_cell}", profile_id=profile_id)
                     )
                 else:
                     schedule_entries.extend(
@@ -1027,7 +1063,7 @@ def _parse_timetable_table_rows(
                     schedule_entries.append((None, start_text, end_text, room, None))
             elif weekday_text or start_text or end_text:
                 combined_schedule = f"{weekday_text} {start_text}-{end_text}".strip()
-                schedule_entries.extend(_schedule_entries_from_text(combined_schedule))
+                schedule_entries.extend(_schedule_entries_from_text(combined_schedule, profile_id=profile_id))
 
         if not first_date and not last_date:
             date_range_text = _table_cell(table_row, header_map, "date_range")
@@ -1085,10 +1121,24 @@ def _parse_timetable_table_rows(
         first_date = first_date or default_first_date
         last_date = last_date or default_last_date
         if (not first_date or not last_date) and semester:
-            resolved_dates = resolve_semester_dates(semester)
+            resolved_dates = resolve_semester_dates(semester, profile_id=profile_id)
             if resolved_dates is not None:
                 first_date = first_date or resolved_dates[0]
                 last_date = last_date or resolved_dates[1]
+        if first_date and not last_date:
+            normalized_kind = _normalize_kind_token(kind) if kind else CsvRowKind.CLASS
+            if normalized_kind == CsvRowKind.CLASS:
+                try:
+                    parsed_start = _parse_date_cell(first_date)
+                except ValueError:
+                    parsed_start = None
+                if parsed_start is not None:
+                    inferred_end = infer_semester_end_for_start_date(
+                        parsed_start,
+                        profile_id=profile_id,
+                    )
+                    if inferred_end is not None:
+                        last_date = inferred_end.isoformat()
 
         if not schedule_entries:
             invalid_rows.append(InvalidCsvRow(
@@ -1248,6 +1298,7 @@ def _parse_headered_text_table(
     import_batch_id: str,
     default_first_date: str = "",
     default_last_date: str = "",
+    profile_id: Optional[str] = None,
 ) -> Optional[ParseBatchResult]:
     """Recognize common non-canonical CSV/Markdown headers before line parsing.
 
@@ -1271,6 +1322,7 @@ def _parse_headered_text_table(
         import_batch_id,
         default_first_date=default_first_date,
         default_last_date=default_last_date,
+        profile_id=profile_id,
     )
     if structured_result is not None:
         return structured_result
@@ -1285,6 +1337,7 @@ def parse_timetable_content(
     filename: str = "",
     default_first_date: str = "",
     default_last_date: str = "",
+    profile_id: Optional[str] = None,
 ) -> ParseBatchResult:
     """
     Input:
@@ -1305,7 +1358,7 @@ def parse_timetable_content(
     import_batch_id: str = uuid.uuid4().hex[:16]
 
     structured_result = _parse_headered_text_table(
-        raw_content, import_batch_id, default_first_date, default_last_date
+        raw_content, import_batch_id, default_first_date, default_last_date, profile_id=profile_id
     )
     if structured_result is not None:
         return structured_result
@@ -1995,6 +2048,7 @@ def _parse_pdf_timetable(
     filename: str,
     default_first_date: str = "",
     default_last_date: str = "",
+    profile_id: Optional[str] = None,
 ) -> ParseBatchResult:
     """Parse PDF tables, text, or scanned pages into the existing row contract.
 
@@ -2046,6 +2100,7 @@ def _parse_pdf_timetable(
                         import_batch_id,
                         default_first_date=default_first_date,
                         default_last_date=default_last_date,
+                        profile_id=profile_id,
                     )
                     if parsed_table is not None:
                         page_results.append(parsed_table)
@@ -2062,7 +2117,7 @@ def _parse_pdf_timetable(
                 page_text = page.extract_text() or ""
                 if page_text.strip():
                     page_results.append(parse_timetable_content(
-                        page_text, filename, default_first_date, default_last_date
+                        page_text, filename, default_first_date, default_last_date, profile_id=profile_id
                     ))
                     continue
 
@@ -2092,6 +2147,7 @@ def _parse_pdf_timetable(
                             low_confidence_cells=low_confidence_cells,
                             default_first_date=default_first_date,
                             default_last_date=default_last_date,
+                            profile_id=profile_id,
                         )
                         if parsed_table is not None:
                             page_results.append(parsed_table)
@@ -2110,7 +2166,7 @@ def _parse_pdf_timetable(
                         _ocr_with_lang_fallback(pytesseract.image_to_string, page_image)
                     )
                     page_results.append(parse_timetable_content(
-                        page_ocr_text, filename, default_first_date, default_last_date
+                        page_ocr_text, filename, default_first_date, default_last_date, profile_id=profile_id
                     ))
                 except Exception:
                     page_results.append(ParseBatchResult(
@@ -2161,6 +2217,7 @@ def parse_timetable_file(
     filename: str,
     default_first_date: str = "",
     default_last_date: str = "",
+    profile_id: Optional[str] = None,
 ) -> ParseBatchResult:
     """Parse one uploaded timetable file through its format-specific reader.
 
@@ -2174,7 +2231,7 @@ def parse_timetable_file(
 
     if extension == ".pdf":
         return _parse_pdf_timetable(
-            file_bytes, filename, default_first_date, default_last_date
+            file_bytes, filename, default_first_date, default_last_date, profile_id=profile_id
         )
 
     if extension in (".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tiff", ".tif"):
@@ -2203,6 +2260,7 @@ def parse_timetable_file(
                 low_confidence_cells=low_confidence_cells,
                 default_first_date=default_first_date,
                 default_last_date=default_last_date,
+                profile_id=profile_id,
             )
             if structured_result is not None:
                 return structured_result
@@ -2219,7 +2277,7 @@ def parse_timetable_file(
 
         extracted_text = _extract_text_from_image(file_bytes, extension)
         result = parse_timetable_content(
-            extracted_text, filename, default_first_date, default_last_date
+            extracted_text, filename, default_first_date, default_last_date, profile_id=profile_id
         )
         if result.valid_rows:
             return result
@@ -2231,5 +2289,5 @@ def parse_timetable_file(
 
     extracted_text = extract_raw_text_from_file(file_bytes, filename)
     return parse_timetable_content(
-        extracted_text, filename, default_first_date, default_last_date
+        extracted_text, filename, default_first_date, default_last_date, profile_id=profile_id
     )

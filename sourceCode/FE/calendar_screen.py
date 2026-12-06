@@ -473,12 +473,14 @@ class WeekTimeSlotRow(MDBoxLayout):
         time_str = f"{hour:02d}:00"
 
         # Thu gọn bề ngang cột giờ từ 38dp xuống 32dp để nhường tối đa không gian cho 7 cột ngày
+        # Cố định chiều cao nhỏ và pos_hint top=1 + bind text_size để nhãn giờ nằm sát vạch đỉnh khung giờ (tránh bị căn giữa lệch 30 phút)
         self.lbl_time = MDLabel(
-            text=time_str, size_hint_x=None, width=dp(32),
-            halign="center", valign="top",
+            text=time_str, size_hint=(None, None), width=dp(32), height=dp(18),
+            pos_hint={"top": 1}, halign="center", valign="top",
             theme_text_color="Custom", text_color=BLACK_COLOR,
             font_style="Label", role="small", font_size=dp(9), bold=True
         )
+        self.lbl_time.bind(size=lambda w, s: setattr(w, "text_size", s))
         self.add_widget(self.lbl_time)
         
         self.days_area = MDGridLayout(cols=7)

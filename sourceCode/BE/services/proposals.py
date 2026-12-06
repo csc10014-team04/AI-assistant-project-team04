@@ -91,6 +91,87 @@ def _score(candidate: TimeSlot, prefer: str | None, avoid: str | None) -> float:
     return 1.0 if 8 <= hour < 21 else 2.0
 
 
+def _compute_daily_busy_minutes(
+    db: Session,
+    owner_id: int,
+    window_start: datetime,
+    window_end: datetime,
+) -> dict[date, int]:
+    """sum busy minutes per VN local date from active availability-blocking events."""
+    day_floor = window_start.replace(hour=0, minute=0, second=0, microsecond=0)
+    rows = db.scalars(active_events_stmt(owner_id, day_floor, window_end)).all()
+    daily: dict[date, int] = {}
+    for ev in rows:
+        if ev.kind == EventKind.DEADLINE:
+            continue
+        ev_start = max(from_db_to_vn(ev.start_time), day_floor)
+        ev_end = min(from_db_to_vn(ev.end_time), window_end)
+        if ev_end <= ev_start:
+            continue
+        cur_day = ev_start.date()
+        last_day = ev_end.date()
+        while cur_day <= last_day:
+            day_start = datetime.combine(cur_day, time(0, 0), tzinfo=VN_TZ)
+            day_end = day_start + timedelta(days=1)
+            seg_start = max(ev_start, day_start)
+            seg_end = min(ev_end, day_end)
+            if seg_end > seg_start:
+                mins = int((seg_end - seg_start).total_seconds() // 60)
+                daily[cur_day] = daily.get(cur_day, 0) + mins
+            cur_day += timedelta(days=1)
+    return daily
+
+
+def score_candidate_35(
+    candidate: TimeSlot,
+    gap: TimeSlot,
+    prefer: str | None,
+    avoid: str | None,
+    *,
+    daily_busy_minutes: dict[date, int] | None = None,
+    deadline_dt: datetime | None = None,
+    reference_date: date | None = None,
+    earliness_decay_per_day: float = 0.5,
+) -> float:
+    """score a free-slot candidate on the 35-point rubric with an earliness tie-breaker."""
+    if deadline_dt is not None and candidate.end > deadline_dt:
+        return 0.0
+
+    # base = G_overlap (10) + G_deadline (10) for non-overlapping, before-deadline candidates
+    base = 20.0
+
+    tod_tier = _score(candidate, prefer, avoid)
+    if tod_tier == 3.0:
+        i_pref = 0.0
+    elif tod_tier == 0.0:
+        i_pref = 1.0
+    elif prefer is not None:
+        i_pref = 0.2 if tod_tier == 1.0 else 0.1
+    elif tod_tier == 1.0:
+        i_pref = 1.0
+    else:
+        i_pref = 0.5
+
+    busy = (daily_busy_minutes or {}).get(candidate.start.date(), 0)
+    s1_balance = 5.0 * i_pref * max(0.0, 1.0 - busy / 480.0)
+
+    if deadline_dt is not None:
+        margin_h = max(0.0, (deadline_dt - candidate.end).total_seconds() / 3600.0)
+        s2_margin = 5.0 * min(1.0, margin_h / 24.0)
+    else:
+        s2_margin = 5.0
+
+    left_min = max(0.0, (candidate.start - gap.start).total_seconds() / 60.0)
+    right_min = max(0.0, (gap.end - candidate.end).total_seconds() / 60.0)
+    left_clean = left_min == 0.0 or left_min >= 60.0
+    right_clean = right_min == 0.0 or right_min >= 60.0
+    s4_packing = 5.0 if (left_clean and right_clean) else (3.5 if (left_clean or right_clean) else 2.5)
+
+    # slight daily decay keeps light weekday slots ahead of empty weekend days
+    day_offset = max(0, (candidate.start.date() - reference_date).days) if reference_date is not None else 0
+    return base + s1_balance + s2_margin + s4_packing - (earliness_decay_per_day * day_offset)
+
+
 def _parse_hhmm_minutes(hhmm: str) -> int:
     h_str, m_str = hhmm.split(":")
     return int(h_str) * 60 + int(m_str)
@@ -104,15 +185,19 @@ def _pick_slot(
     excluded: list[TimeSlot],
     want_start: str | None = None,
     want_end: str | None = None,
+    *,
+    daily_busy_minutes: dict[date, int] | None = None,
+    deadline_dt: datetime | None = None,
+    reference_date: date | None = None,
 ) -> TimeSlot | None:
-    """Find a duration-long block, enforcing explicitly requested clock boundaries."""
+    """Find the highest-scoring duration-long block on the 35-point rubric."""
     explicit = want_start is not None or want_end is not None
     if explicit and (want_start is None or want_end is None):
         return None
     ws_min = _parse_hhmm_minutes(want_start) if want_start is not None else 0
     we_min = _parse_hhmm_minutes(want_end) if want_end is not None else 0
 
-    best: tuple[float, datetime, TimeSlot] | None = None
+    best: tuple[float, float, float, TimeSlot] | None = None
     length = timedelta(minutes=duration)
 
     for gap in gaps:
@@ -135,18 +220,26 @@ def _pick_slot(
                     continue
 
             if not any(cand.overlaps(x) for x in excluded):
-                if explicit:
-                    # prefer exact window start first, then time-of-day score and earliest slot
-                    exact_bonus = -2.0 if f"{cand.start:%H:%M}" == want_start else -1.0
-                    key = (exact_bonus, cand.start)
-                else:
-                    key = (_score(cand, prefer, avoid), cand.start)
-                if best is None or key < best[:2]:
+                rank_score = score_candidate_35(
+                    cand,
+                    gap,
+                    prefer,
+                    avoid,
+                    daily_busy_minutes=daily_busy_minutes,
+                    deadline_dt=deadline_dt,
+                    reference_date=reference_date,
+                )
+                if rank_score <= 0.0:
+                    start += STEP
+                    continue
+                exact_bonus = 1.0 if (explicit and f"{cand.start:%H:%M}" == want_start) else 0.0
+                key = (exact_bonus, rank_score, -cand.start.timestamp())
+                if best is None or key > best[:3]:
                     best = (*key, cand)
 
             start += STEP
 
-    return best[2] if best else None
+    return best[3] if best else None
 
 
 def _clip_gaps_to_clock_window(gaps: list[TimeSlot], want_start: str, want_end: str) -> list[TimeSlot]:
@@ -373,6 +466,9 @@ def create_proposal(
     # One calendar scan supplies gaps for both continuous placement and task splitting.
     gap_floor = min(duration, MIN_BLOCK_MIN)
     gaps = find_user_free_slots(db, owner_id, window_start, window_end, gap_floor)
+    daily_busy = _compute_daily_busy_minutes(db, owner_id, window_start, window_end)
+    deadline_dt = datetime.combine(nlu.deadline, time(23, 59, 59), tzinfo=VN_TZ) if nlu.deadline is not None else None
+    ref_date = window_start.date()
     pref = db.scalar(select(UserPreference).where(UserPreference.user_id == owner_id))
     cap = pref.max_block_minutes if pref else 180  # longest continuous work block the user accepts
     min_break = pref.min_break_minutes if pref else 0
@@ -396,6 +492,9 @@ def create_proposal(
                 [],
                 want_start=nlu.requested_start,
                 want_end=nlu.requested_end,
+                daily_busy_minutes=daily_busy,
+                deadline_dt=deadline_dt,
+                reference_date=ref_date,
             )
             pieces = [chosen] if chosen else None
         if pieces is None:
@@ -410,6 +509,9 @@ def create_proposal(
                 nlu.preferred_time_of_day,
                 nlu.avoid_time_of_day,
                 [],
+                daily_busy_minutes=daily_busy,
+                deadline_dt=deadline_dt,
+                reference_date=ref_date,
             )
             pieces = [chosen] if chosen else None
 
@@ -436,6 +538,11 @@ def create_proposal(
         f"Free slot {chosen.start:%H:%M}-{chosen.end:%H:%M} on {chosen.start:%d/%m}, "
         "avoiding classes and sleep hours."
     )
+    if parent is None and nlu.date_assumed:
+        rationale = (
+            "No specific date was provided, so the best free slot within the next 7 days was selected. "
+            + rationale
+        )
     if extra:
         split_reason = (
             f"it exceeds your {cap}-minute continuous work limit (with a {min_break}-minute break between blocks)"
@@ -531,6 +638,7 @@ def request_proposal_slot(
     start_time: datetime,
     end_time: datetime,
     title: str | None = None,
+    now: datetime | None = None,
 ) -> Proposal:
     """validate a user-requested replacement slot against calendar & sleep hours and emit a new proposal."""
     parent = get_proposal(db, owner_id, proposal_id)
@@ -543,7 +651,7 @@ def request_proposal_slot(
     actual_dur = int((new_end - new_start).total_seconds() // 60)
     if new_end <= new_start or not (15 <= actual_dur <= 720):
         raise ProposalError(422, "invalid proposal time range (must be 15..720 minutes)")
-    if new_start < datetime.now(VN_TZ) - timedelta(minutes=5):
+    if _is_past(new_start, now=now):
         raise ProposalError(422, "start time must not be in the past")
 
     req_slot = TimeSlot(new_start, new_end)
