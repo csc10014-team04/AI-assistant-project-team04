@@ -80,8 +80,7 @@ class AccountSettingsModal(ModalView):
     def __init__(self, sidebar=None, **kwargs):
         super().__init__(**kwargs)
         self.sidebar = sidebar
-        self.size_hint = (0.92, None)
-        self.height = dp(520)
+        self.size_hint = (0.92, 0.85)
         self.auto_dismiss = True
         self.background_color = [0, 0, 0, 0.5]
 
@@ -189,13 +188,20 @@ class AccountSettingsModal(ModalView):
             role="small",
             theme_text_color="Custom",
             text_color=RED_ERROR_COLOR,
-            adaptive_height=True,
+            size_hint_y=None,
+            height=0,
         )
         root.add_widget(self.lbl_status)
 
         btn_close = MDButton(
-            MDButtonText(text="Close", theme_text_color="Custom", text_color=BLUE_COLOR),
+            MDButtonText(
+                text="Close",
+                theme_text_color="Custom",
+                text_color=BLUE_COLOR,
+                pos_hint={"center_x": 0.5, "center_y": 0.5},
+            ),
             style="outlined",
+            theme_width="Custom",
             size_hint_x=1,
             on_release=self.dismiss,
         )
@@ -205,6 +211,7 @@ class AccountSettingsModal(ModalView):
     def _set_status(self, msg, is_error=True):
         self.lbl_status.text_color = RED_ERROR_COLOR if is_error else [0, 0.55, 0.15, 1]
         self.lbl_status.text = msg
+        self.lbl_status.height = dp(24) if msg else 0
 
     def _do_update_username(self, *_):
         new_u = (self.tf_new_user.text or "").strip()
@@ -594,7 +601,12 @@ class DurationSpinnerModal(ModalView):
 
         btn_row = MDBoxLayout(orientation="horizontal", spacing=dp(10), size_hint_y=None, height=dp(42))
         btn_ok = MDButton(
-            MDButtonText(text="Confirm", theme_text_color="Custom", text_color=WHITE_COLOR),
+            MDButtonText(
+                text="Confirm",
+                theme_text_color="Custom",
+                text_color=WHITE_COLOR,
+                pos_hint={"center_x": 0.5, "center_y": 0.5},
+            ),
             style="filled",
             theme_bg_color="Custom",
             md_bg_color=BLUE_COLOR,
@@ -603,7 +615,12 @@ class DurationSpinnerModal(ModalView):
             on_release=lambda *_: self._confirm(),
         )
         btn_cancel = MDButton(
-            MDButtonText(text="Cancel", theme_text_color="Custom", text_color=BLUE_COLOR),
+            MDButtonText(
+                text="Cancel",
+                theme_text_color="Custom",
+                text_color=BLUE_COLOR,
+                pos_hint={"center_x": 0.5, "center_y": 0.5},
+            ),
             style="outlined",
             theme_width="Custom",
             size_hint_x=1,
@@ -862,8 +879,17 @@ class SideBarMenu(ModalView):
             text_color=WHITE_COLOR,
             pos_hint={"center_y": 0.5}
         )
+        # Nút dấu chấm hỏi ở bên phải block trên cùng của SideBarMenu
+        self.btn_help = MDIconButton(
+            icon="help-circle-outline",
+            theme_icon_color="Custom",
+            icon_color=WHITE_COLOR,
+            pos_hint={"center_y": 0.5},
+            on_release=self._open_help_modal,
+        )
         self.header.add_widget(btn_back)
         self.header.add_widget(lbl_title)
+        self.header.add_widget(self.btn_help)
         
         # 2. MENU CUỘN - TÙY CHỌN XẾP LỊCH XỔ XUỐNG TRỰC TIẾP
         self.scroll = ScrollView(size_hint=(1, 1))
@@ -1026,9 +1052,16 @@ class SideBarMenu(ModalView):
 
         # Nút Lưu
         btn_save = MDButton(
-            MDButtonText(text="SAVE PREFERENCES", text_color=WHITE_COLOR),
+            MDButtonText(
+                text="SAVE PREFERENCES",
+                theme_text_color="Custom",
+                text_color=WHITE_COLOR,
+                pos_hint={"center_x": 0.5, "center_y": 0.5},
+            ),
             style="filled",
+            theme_bg_color="Custom",
             md_bg_color=BLUE_COLOR,
+            theme_width="Custom",
             size_hint_x=1,
             size_hint_y=None,
             height=dp(42),
@@ -1138,6 +1171,66 @@ class SideBarMenu(ModalView):
     def toggle_program(self, *args):
         """switch between the two programs; stored on the server by SAVE PREFERENCES."""
         self.set_program("DAI_TRA" if self.study_program == "CLC" else "CLC")
+
+    def _open_help_modal(self, *args):
+        """Hiển thị hộp thoại hướng dẫn nhanh các chức năng trong SideBarMenu."""
+        is_mobile = (platform in ["android", "ios"]) or (Window.width < dp(600))
+        help_modal = ModalView(
+            size_hint=(0.90, None) if is_mobile else (None, None),
+            height=dp(360),
+            background_color=[0, 0, 0, 0.5],
+            auto_dismiss=True,
+        )
+        if not is_mobile:
+            help_modal.width = min(dp(420), Window.width * 0.85)
+
+        box = MDBoxLayout(
+            orientation="vertical",
+            padding=dp(16),
+            spacing=dp(10),
+            md_bg_color=WHITE_COLOR,
+            radius=[dp(14)],
+        )
+        box.add_widget(MDLabel(
+            text="Menu Guide",
+            bold=True,
+            font_style="Title",
+            role="medium",
+            theme_text_color="Custom",
+            text_color=BLUE_COLOR,
+            adaptive_height=True,
+        ))
+        guide_scroll = ScrollView(size_hint=(1, 1))
+        guide_lbl = MDLabel(
+            text=(
+                "• Snooze Time: Set delay before a snoozed reminder rings again.\n\n"
+                "• Priority Tasks Queue: Add flexible tasks and auto-schedule them by priority.\n\n"
+                "• Program (CLC / Regular): Switch your study program for timetable import hints.\n\n"
+                "• Sleep Schedule / Break / Max Continuous: Set your daily rest and focus limits, then tap SAVE PREFERENCES.\n\n"
+                "• Gear icon (bottom right): Open Account Settings or Log out."
+            ),
+            font_style="Body",
+            role="medium",
+            adaptive_height=True,
+        )
+        guide_scroll.add_widget(guide_lbl)
+        box.add_widget(guide_scroll)
+        box.add_widget(MDButton(
+            MDButtonText(
+                text="Close",
+                theme_text_color="Custom",
+                text_color=WHITE_COLOR,
+                pos_hint={"center_x": 0.5, "center_y": 0.5},
+            ),
+            style="filled",
+            theme_bg_color="Custom",
+            md_bg_color=BLUE_COLOR,
+            theme_width="Custom",
+            size_hint_x=1,
+            on_release=help_modal.dismiss,
+        ))
+        help_modal.add_widget(box)
+        help_modal.open()
 
     def _open_tasks_queue(self, *args):
         """Dismiss sidebar and open the Priority Tasks Queue modal."""

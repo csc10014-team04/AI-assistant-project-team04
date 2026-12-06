@@ -131,40 +131,37 @@ class EventCard(ButtonBehavior, MDBoxLayout):
         room = event.get("room")
         room_clean = str(room).strip() if (room and str(room).strip() and str(room).lower() not in ("none", "null")) else ""
 
+        def _make_card_label(txt, markup_flag=False):
+            # Dùng Label thuần Kivy thay MDLabel bên trong thẻ kết quả để giảm tải theme binding khi tải nhiều sự kiện
+            lbl = Label(
+                text=txt,
+                markup=markup_flag,
+                font_size=dp(14),
+                color=BLACK_COLOR,
+                halign="left",
+                valign="top",
+                size_hint_x=1,
+                size_hint_y=None,
+            )
+            lbl.bind(width=lambda inst, w: setattr(inst, "text_size", (w, None)))
+            lbl.bind(texture_size=lambda inst, ts: setattr(inst, "height", max(dp(20), ts[1])))
+            return lbl
+
         if event.get("kind") == "DEADLINE":
-            lbl_deadline = MDLabel(
-                text=f"[b]Deadline:[/b] {title}{prio_tag} - {end_time_str} ({date_str})",
-                markup=True, halign='left', valign='top',
-                theme_text_color="Custom", text_color=BLACK_COLOR,
-                adaptive_height=True, size_hint_x=1
+            lbl_deadline = _make_card_label(
+                f"[b]Deadline:[/b] {title}{prio_tag} - {end_time_str} ({date_str})",
+                markup_flag=True,
             )
             self.labels.append(lbl_deadline)
         else:
-            lbl_date = MDLabel(
-                text=f"[b]{day_str}, {date_str}:[/b]",
-                markup=True, halign='left',
-                theme_text_color="Custom", text_color=BLACK_COLOR,
-                adaptive_height=True, size_hint_x=1
-            )
-            lbl_title = MDLabel(
-                text=f"Event: {title}{prio_tag}",
-                markup=True, halign='left',
-                theme_text_color="Custom", text_color=BLACK_COLOR,
-                adaptive_height=True, size_hint_x=1
-            )
-            lbl_time = MDLabel(
-                text=f"Time: {start_time_str} - {end_time_str}",
-                halign='left',
-                theme_text_color="Custom", text_color=BLACK_COLOR,
-                adaptive_height=True, size_hint_x=1
-            )
+            lbl_date = _make_card_label(f"[b]{day_str}, {date_str}:[/b]", markup_flag=True)
+            lbl_title = _make_card_label(f"Event: {title}{prio_tag}", markup_flag=True)
+            lbl_time = _make_card_label(f"Time: {start_time_str} - {end_time_str}", markup_flag=False)
             self.labels.extend([lbl_date, lbl_title, lbl_time])
 
-        self.lbl_room = MDLabel(
-            text=f"[b]Location:[/b] {escape_markup(room_clean)}" if room_clean else "",
-            markup=True, halign='left',
-            theme_text_color="Custom", text_color=BLACK_COLOR,
-            adaptive_height=True, size_hint_x=1
+        self.lbl_room = _make_card_label(
+            f"[b]Location:[/b] {escape_markup(room_clean)}" if room_clean else "",
+            markup_flag=True,
         )
         if room_clean:
             self.labels.append(self.lbl_room)
@@ -584,10 +581,14 @@ class SearchScreen(MDScreen):
     def open_filter_modal(self, *args):
         from event_modals import DatePickerModal
         from notifier import VN_TZ
+        is_pc = (platform not in ['android', 'ios']) and (Window.width >= dp(600))
         self.filter_modal = ModalView(
-            size_hint=(0.92, None), height=dp(360),
+            size_hint=(None, None) if is_pc else (0.92, None),
+            height=dp(360),
             background_color=[0, 0, 0, 0.5], auto_dismiss=True
         )
+        if is_pc:
+            self.filter_modal.width = min(dp(440), Window.width * 0.9)
 
         # Dùng MDBoxLayout adaptive_height=True để ôm sát nội dung, loại bỏ khoảng trắng thừa bên trên
         modal_content = MDBoxLayout(
@@ -715,7 +716,7 @@ class SearchScreen(MDScreen):
         date_row.add_widget(btn_to)
         modal_content.add_widget(date_row)
 
-        # Hàng nút hành động: Apply & Search bên trái, Clear bên phải (bo tròn đồng bộ, giữ nguyên màu)
+        # Hàng nút hành động: Apply & Search vừa đủ chữ ở bên trái, Clear đứng ngay bên phải
         action_row = MDBoxLayout(orientation='horizontal', size_hint_y=None, height=dp(42), spacing=dp(10))
 
         def _clear_all(*_):
@@ -736,8 +737,6 @@ class SearchScreen(MDScreen):
             style="filled",
             theme_bg_color="Custom",
             md_bg_color=BLUE_COLOR,
-            theme_width="Custom",
-            size_hint_x=0.6,
             size_hint_y=None,
             height=dp(42),
             on_release=self.apply_filters,
@@ -747,8 +746,6 @@ class SearchScreen(MDScreen):
             style="filled",
             theme_bg_color="Custom",
             md_bg_color=[0.78, 0.78, 0.82, 1],
-            theme_width="Custom",
-            size_hint_x=0.4,
             size_hint_y=None,
             height=dp(42),
             on_release=_clear_all,
@@ -756,6 +753,7 @@ class SearchScreen(MDScreen):
 
         action_row.add_widget(btn_apply)
         action_row.add_widget(btn_clear)
+        action_row.add_widget(Widget(size_hint_x=1))
         modal_content.add_widget(action_row)
 
         self.filter_modal.add_widget(modal_content)
@@ -819,8 +817,8 @@ class SearchScreen(MDScreen):
             self.hide_loading()
             return
 
-        # Mỗi nhịp Clock thêm 1-2 sự kiện để mắt người dùng thấy xuất hiện nối tiếp và không drop frame
-        batch_slice = 2
+        # Mỗi nhịp Clock thêm 4 thẻ nhẹ để danh sách hiện nhanh và giữ mượt khung hình
+        batch_slice = 4
         for _ in range(batch_slice):
             if self._render_queue:
                 event = self._render_queue.pop(0)
@@ -881,6 +879,7 @@ class SearchScreen(MDScreen):
         nav_btn = MDButton(
             MDButtonText(text=f"Switch to {redirect_label}", text_color=WHITE_COLOR),
             style="filled",
+            theme_bg_color="Custom",
             md_bg_color=BLUE_COLOR,
             size_hint=(None, None),
             size=(dp(220), dp(40)),

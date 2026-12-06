@@ -1,5 +1,9 @@
 import time
 
+from kivy.config import Config
+# Tắt dấu chấm đỏ multitouch khi click chuột phải trên PC (phải đặt trước khi import Window)
+Config.set("input", "mouse", "mouse,disable_multitouch")
+
 from kivy.clock import Clock
 from kivy.core.window import Window
 from kivy.graphics import Color, RoundedRectangle

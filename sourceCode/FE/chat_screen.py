@@ -4,14 +4,15 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from kivy.core.window import Window
+from kivy.core.clipboard import Clipboard
 from kivy.metrics import dp
 from kivy.clock import Clock
-from kivy.utils import escape_markup
+from kivy.utils import escape_markup, platform
 from kivy.graphics import Color, RoundedRectangle, Line
 from kivy.uix.modalview import ModalView
 from kivy.uix.scrollview import ScrollView
 from kivy.uix.textinput import TextInput
-from kivy.uix.behaviors import ButtonBehavior
+from kivy.uix.behaviors import ButtonBehavior, FocusBehavior
 from kivy.uix.screenmanager import Screen
 from kivy.uix.widget import Widget
 from kivy.uix.screenmanager import SlideTransition
@@ -146,10 +147,14 @@ class SelectableChatLabel(TextInput):
     """
     Widget hiển thị nội dung tin nhắn dạng văn bản cho phép người dùng:
     - Bôi đen, chọn vùng văn bản (select text region).
-    - Sao chép bằng phím tắt Ctrl+C trên Desktop hoặc công cụ chọn/sao chép vùng trên mobile.
+    - Trên PC: click giữ chuột trái và kéo để bôi đen NGAY LẬP TỨC (0ms), tắt bubble Copy của Kivy,
+      chỉ copy bằng Ctrl+C (hoặc cơ chế copy hệ thống trên Android).
+    - Khi bôi đen sang khung chat khác thì tự động hủy bôi đen ở khung hiện tại.
     - readonly=True: Ngăn chặn sửa đổi nội dung và không bật bàn phím ảo.
     - cursor_color=[0,0,0,0]: Ẩn con trỏ nhấp nháy, giữ giao diện sạch đẹp như nhãn văn bản thuần.
     """
+    _active_selected_ref = None
+
     def __init__(self, text="", text_color=BLACK_COLOR, **kwargs):
         super().__init__(**kwargs)
         self.text = text
@@ -162,21 +167,154 @@ class SelectableChatLabel(TextInput):
         self.cursor_color = [0, 0, 0, 0]
         # Màu đánh dấu khi bôi đen vùng văn bản
         self.selection_color = [0.2, 0.5, 0.9, 0.4] if text_color == BLACK_COLOR else [1, 1, 1, 0.4]
+        self.allow_copy = True
+        # Tắt bubble Cut/Copy/Paste mặc định của Kivy
+        self.use_bubble = False
         self.padding = [0, 0, 0, 0]
         self.font_size = dp(14)
         self.size_hint_y = None
         self.size_hint_x = 1
         self.do_scroll_y = False
         self.do_scroll_x = False
+        self._pc_selecting = False
+        self._pc_anchor_idx = 0
+        self._pc_hovering = False
         self.bind(minimum_height=self._on_min_height)
         self.bind(width=self._on_width_change)
+        self.bind(focus=self._on_pc_focus)
         self.height = max(dp(20), self.minimum_height)
+        if platform in ("win", "linux", "macosx"):
+            Window.bind(mouse_pos=self._on_mouse_pos)
 
     def _on_min_height(self, instance, val):
         self.height = max(dp(20), val)
 
     def _on_width_change(self, instance, val):
         Clock.schedule_once(lambda dt: setattr(self, 'height', max(dp(20), self.minimum_height)), 0)
+
+    def _on_mouse_pos(self, _window, pos):
+        """Đổi con trỏ chuột sang dạng chữ I (ibeam) khi di chuyển vào vùng văn bản chat trên PC."""
+        if not self.get_root_window():
+            if self._pc_hovering:
+                self._pc_hovering = False
+                Window.set_system_cursor("arrow")
+            return
+        local_pos = self.to_widget(*pos)
+        inside = self.collide_point(*local_pos)
+        if inside and not self._pc_hovering:
+            self._pc_hovering = True
+            Window.set_system_cursor("ibeam")
+        elif not inside and self._pc_hovering:
+            self._pc_hovering = False
+            Window.set_system_cursor("arrow")
+
+    @classmethod
+    def _clear_previous_selection(cls, current):
+        """Hủy bôi đen ở bong bóng chat trước đó khi người dùng chuyển sang bôi đen bong bóng khác."""
+        prev = cls._active_selected_ref
+        if prev is not None and prev is not current:
+            try:
+                prev.cancel_selection()
+                prev.focus = False
+            except Exception:
+                pass
+        cls._active_selected_ref = current
+
+    def on_touch_down(self, touch):
+        # Khi chạm vào khung này, xóa bôi đen ở khung khác (nếu có)
+        if self.collide_point(*touch.pos):
+            self._clear_previous_selection(self)
+        # Trên PC (chuột trái): bắt đầu chọn vùng văn bản ngay lập tức, không đợi 1s long_touch
+        if platform in ("win", "linux", "macosx") and getattr(touch, "button", "left") == "left":
+            if self.collide_point(*touch.pos):
+                self.focus = True
+                # Báo cho FocusBehavior biết touch này thuộc về widget focus để không bị unfocus ngay sau đó
+                if touch not in FocusBehavior.ignored_touch:
+                    FocusBehavior.ignored_touch.append(touch)
+                self.cancel_long_touch_event()
+                self.cursor = self.get_cursor_from_xy(touch.x, touch.y)
+                idx = self.cursor_index()
+                self._pc_anchor_idx = idx
+                self._pc_selecting = True
+                self.select_text(idx, idx)
+                touch.grab(self)
+                return True
+        return super().on_touch_down(touch)
+
+    def keyboard_on_key_down(self, window, keycode, text, modifiers):
+        """Hỗ trợ Ctrl+C / Cmd+C (sao chép) và Ctrl+A (chọn tất cả) trên Desktop."""
+        _key, key_str = keycode
+        mods = set(modifiers) if modifiers else set()
+        if ("ctrl" in mods or "meta" in mods) and key_str == "c":
+            if self.selection_text:
+                Clipboard.copy(self.selection_text)
+                return True
+        if ("ctrl" in mods or "meta" in mods) and key_str == "a":
+            self.select_all()
+            return True
+        return super().keyboard_on_key_down(window, keycode, text, modifiers)
+
+    def _on_pc_focus(self, _instance, value):
+        # Bỏ bôi đen ở bong bóng cũ khi người dùng chuyển sang bong bóng khác
+        if not value and not self._pc_selecting:
+            self.cancel_selection()
+
+    def on_touch_move(self, touch):
+        if self._pc_selecting and touch.grab_current is self:
+            self.cursor = self.get_cursor_from_xy(touch.x, touch.y)
+            cur_idx = self.cursor_index()
+            a, b = self._pc_anchor_idx, cur_idx
+            self.select_text(min(a, b), max(a, b))
+            return True
+        return super().on_touch_move(touch)
+
+    def on_touch_up(self, touch):
+        if self._pc_selecting and touch.grab_current is self:
+            touch.ungrab(self)
+            self._pc_selecting = False
+            self.cursor = self.get_cursor_from_xy(touch.x, touch.y)
+            cur_idx = self.cursor_index()
+            a, b = self._pc_anchor_idx, cur_idx
+            if a != b:
+                self.select_text(min(a, b), max(a, b))
+            else:
+                self.cancel_selection()
+            return True
+        return super().on_touch_up(touch)
+
+
+class _ChatScrollView(ScrollView):
+    """
+    ScrollView cho khung chat: trên PC, khi click chuột trái trực tiếp lên vùng chữ
+    SelectableChatLabel thì truyền thẳng sự kiện xuống để bôi đen tức thì (0ms),
+    không bị ScrollView giữ lại chờ scroll_timeout (250ms).
+    """
+
+    def _hits_selectable_label(self, widget, win_pos):
+        if isinstance(widget, SelectableChatLabel):
+            local_pos = widget.to_widget(*win_pos)
+            return widget.collide_point(*local_pos)
+        for child in getattr(widget, "children", ()):
+            if self._hits_selectable_label(child, win_pos):
+                return True
+        return False
+
+    def on_touch_down(self, touch):
+        if (
+            platform in ("win", "linux", "macosx")
+            and getattr(touch, "button", "left") == "left"
+            and self.collide_point(*touch.pos)
+        ):
+            win_pos = self.to_window(*touch.pos)
+            for child in self.children:
+                if self._hits_selectable_label(child, win_pos):
+                    # Biến đổi toạ độ touch qua self.to_local để khớp vị trí cuộn hiện tại của ScrollView
+                    touch.push()
+                    touch.apply_transform_2d(self.to_local)
+                    ret = super(ScrollView, self).on_touch_down(touch)
+                    touch.pop()
+                    return ret
+        return super().on_touch_down(touch)
 
 
 class ChatBubble(MDBoxLayout):
@@ -225,17 +363,36 @@ class ChatInputField(TextInput):
     Ô nhập liệu tin nhắn chat:
     - Bấm Enter: Kích hoạt nút gửi (thực hiện gửi tin nhắn).
     - Bấm Shift + Enter hoặc bật CapsLock (hỗ trợ cho Android): Xuống hàng.
+    - Hỗ trợ phím di chuyển con trỏ trái/phải từ bàn phím Android (bao gồm thao tác giữ Spacebar kéo con trỏ
+      nếu bàn phím gửi sự kiện DPAD_LEFT/DPAD_RIGHT) và bật tay cầm kéo con trỏ (use_handles=True) trên Android.
     """
     def __init__(self, on_send_callback=None, **kwargs):
+        if platform == "android":
+            kwargs.setdefault("use_handles", True)
+        kwargs.setdefault("use_bubble", False)
         super().__init__(**kwargs)
         self.on_send_callback = on_send_callback
 
+    def on_touch_down(self, touch):
+        # Khi chạm vào ô nhập chat, bỏ bôi đen ở bong bóng chat (hoặc khung khác) đang chọn
+        if self.collide_point(*touch.pos):
+            SelectableChatLabel._clear_previous_selection(self)
+        return super().on_touch_down(touch)
+
     def keyboard_on_key_down(self, window, keycode, text, modifiers):
         key, key_str = keycode
+        mods = set(modifiers) if modifiers else set()
+        if ("ctrl" in mods or "meta" in mods) and key_str == "c":
+            if self.selection_text:
+                Clipboard.copy(self.selection_text)
+                return True
+        if ("ctrl" in mods or "meta" in mods) and key_str == "a":
+            self.select_all()
+            return True
+
         is_enter = (key in (13, 271) or key_str in ('enter', 'numpadenter'))
 
         if is_enter:
-            mods = set(modifiers) if modifiers else set()
             # Bấm Shift + Enter hoặc khi bật CapsLock -> xuống dòng
             if 'shift' in mods or 'capslock' in mods:
                 self.insert_text('\n')
@@ -245,6 +402,14 @@ class ChatInputField(TextInput):
                 if self.on_send_callback:
                     self.on_send_callback()
                 return True
+
+        # Hỗ trợ phím điều hướng trái/phải từ IME Android (khi giữ Spacebar kéo con trỏ phát DPAD_LEFT=21 / DPAD_RIGHT=22)
+        if key_str == 'left' or key in (276, 21):
+            self.do_cursor_movement('cursor_left')
+            return True
+        if key_str == 'right' or key in (275, 22):
+            self.do_cursor_movement('cursor_right')
+            return True
 
         return super().keyboard_on_key_down(window, keycode, text, modifiers)
 
@@ -850,12 +1015,24 @@ class ProposalCard(MDBoxLayout):
             self.proposal.get("extra_slots") or []
         )
         has_extra_slots = len(all_slots) > 1
-        extra_box_h = min(132, 34 * (len(all_slots) + 1)) if has_extra_slots else 0
-        modal_h = min(740, 540 + (72 + extra_box_h if has_extra_slots else 0))
-        modal = ModalView(size_hint=(0.9, None), height=dp(modal_h), auto_dismiss=False, background_color=[0, 0, 0, 0.55])
+        extra_box_h = min(110, 32 * (len(all_slots) + 1)) if has_extra_slots else 0
+
+        # Giới hạn chiều cao modal luôn nằm gọn trong màn hình (cả Android 360x640 lẫn PC), phần form dùng ScrollView
+        is_mobile = Window.width < dp(600)
+        modal_w_hint = 0.92 if is_mobile else None
+        modal_h = min(dp(560), Window.height * 0.86)
+        modal = ModalView(
+            size_hint=(modal_w_hint, None),
+            height=modal_h,
+            auto_dismiss=False,
+            background_color=[0, 0, 0, 0.55],
+        )
+        if not is_mobile:
+            modal.width = min(dp(460), Window.width * 0.9)
+
         box = MDBoxLayout(
             orientation="vertical",
-            padding=dp(16),
+            padding=dp(14),
             spacing=dp(8),
             md_bg_color=[1, 1, 1, 1],
             radius=[dp(12)],
@@ -868,13 +1045,24 @@ class ProposalCard(MDBoxLayout):
             halign="center",
             adaptive_height=True,
         ))
+
+        form_scroll = ScrollView(size_hint=(1, 1))
+        form_box = MDBoxLayout(
+            orientation="vertical",
+            spacing=dp(8),
+            padding=[0, dp(2), 0, dp(2)],
+            adaptive_height=True,
+        )
+        form_scroll.add_widget(form_box)
+        box.add_widget(form_scroll)
+
         slot_checkboxes = []
         cb_all = None
         multi_slot_hint_lbl = None
         sync_mode_fn = [None]  # populated once form fields & buttons are built
 
         if has_extra_slots:
-            box.add_widget(MDLabel(
+            form_box.add_widget(MDLabel(
                 text="Slots to reschedule (unchecked blocks stay locked):",
                 font_style="Label",
                 role="medium",
@@ -929,7 +1117,7 @@ class ProposalCard(MDBoxLayout):
                 slots_list.add_widget(srow)
 
             slots_scroll.add_widget(slots_list)
-            box.add_widget(slots_scroll)
+            form_box.add_widget(slots_scroll)
 
             multi_slot_hint_lbl = MDLabel(
                 text="",
@@ -940,28 +1128,28 @@ class ProposalCard(MDBoxLayout):
                 adaptive_height=True,
                 opacity=0,
             )
-            box.add_widget(multi_slot_hint_lbl)
+            form_box.add_widget(multi_slot_hint_lbl)
 
-        box.add_widget(MDLabel(text="Title", font_style="Label", role="medium", bold=True, adaptive_height=True))
+        form_box.add_widget(MDLabel(text="Title", font_style="Label", role="medium", bold=True, adaptive_height=True))
         tf_title = MDTextField(
             MDTextFieldHintText(text="Activity title"),
             text=orig_title,
             mode="outlined",
         )
-        box.add_widget(tf_title)
+        form_box.add_widget(tf_title)
 
-        box.add_widget(MDLabel(text="Date", font_style="Label", role="medium", bold=True, adaptive_height=True))
+        form_box.add_widget(MDLabel(text="Date", font_style="Label", role="medium", bold=True, adaptive_height=True))
         tf_date = ClickableTextField(
             MDTextFieldHintText(text="Tap to choose date"),
             text=orig_date if orig_date >= today_vn.isoformat() else today_vn.isoformat(),
             mode="outlined",
         )
-        box.add_widget(tf_date)
+        form_box.add_widget(tf_date)
 
         lbl_row = MDBoxLayout(orientation="horizontal", spacing=dp(8), adaptive_height=True)
         lbl_row.add_widget(MDLabel(text="Start Time", font_style="Label", role="medium", bold=True, adaptive_height=True))
         lbl_row.add_widget(MDLabel(text="End Time", font_style="Label", role="medium", bold=True, adaptive_height=True))
-        box.add_widget(lbl_row)
+        form_box.add_widget(lbl_row)
 
         time_row = MDBoxLayout(orientation="horizontal", spacing=dp(8), adaptive_height=True)
         tf_start = ClickableTextField(
@@ -976,14 +1164,15 @@ class ProposalCard(MDBoxLayout):
         )
         time_row.add_widget(tf_start)
         time_row.add_widget(tf_end)
-        box.add_widget(time_row)
+        form_box.add_widget(time_row)
 
         err_box = MDBoxLayout(
             orientation="horizontal",
-            padding=[dp(10), dp(6)],
+            padding=[dp(10), dp(4)],
             md_bg_color=[1.0, 0.92, 0.92, 1],
             radius=[dp(8)],
-            adaptive_height=True,
+            size_hint_y=None,
+            height=0,
             opacity=0,
         )
         err_lbl = MDLabel(
@@ -992,7 +1181,7 @@ class ProposalCard(MDBoxLayout):
             text_color=(0.78, 0.08, 0.08, 1),
             bold=True,
             font_style="Body",
-            role="medium",
+            role="small",
             adaptive_height=True,
         )
         err_box.add_widget(err_lbl)
@@ -1001,18 +1190,31 @@ class ProposalCard(MDBoxLayout):
         def _set_error(msg):
             err_lbl.text = msg
             err_box.opacity = 1 if msg else 0
+            err_box.height = dp(34) if msg else 0
 
-        primary_txt = MDButtonText(text="Save Changes", theme_text_color="Custom", text_color=WHITE_COLOR)
+        primary_txt = MDButtonText(
+            text="Save Changes",
+            theme_text_color="Custom",
+            text_color=WHITE_COLOR,
+            pos_hint={"center_x": 0.5, "center_y": 0.5},
+        )
         btn_primary = MDButton(
             primary_txt,
             style="filled",
             theme_bg_color="Custom",
             md_bg_color=BLUE_COLOR,
+            theme_width="Custom",
             size_hint_x=1,
         )
         btn_cancel = MDButton(
-            MDButtonText(text="Cancel", theme_text_color="Custom", text_color=BLUE_COLOR),
+            MDButtonText(
+                text="Cancel",
+                theme_text_color="Custom",
+                text_color=BLUE_COLOR,
+                pos_hint={"center_x": 0.5, "center_y": 0.5},
+            ),
             style="outlined",
+            theme_width="Custom",
             size_hint_x=1,
         )
         btn_ask_ai = MDButton(
@@ -1023,11 +1225,15 @@ class ProposalCard(MDBoxLayout):
                 bold=True,
                 font_style="Label",
                 role="large",
+                pos_hint={"center_x": 0.5, "center_y": 0.5},
             ),
             style="tonal",
             theme_bg_color="Custom",
             md_bg_color=[0.91, 0.94, 1.0, 1],
+            theme_width="Custom",
             size_hint_x=1,
+            size_hint_y=None,
+            height=dp(40),
         )
 
         active_baseline = {
@@ -1448,7 +1654,7 @@ class ChatAssistantScreen(MDScreen):
         
         self.main_layout.add_widget(top_bar)
 
-        self.chat_scroll = ScrollView(size_hint=(1, 1), do_scroll_x=False)
+        self.chat_scroll = _ChatScrollView(size_hint=(1, 1), do_scroll_x=False)
         self.chat_history = MDBoxLayout(
             orientation='vertical', size_hint_y=None, spacing=dp(15), padding=dp(10)
         )
@@ -1483,10 +1689,6 @@ class ChatAssistantScreen(MDScreen):
             self.input_border = Line(width=1.15)
         self.input_area.bind(pos=self._update_input_shape, size=self._update_input_shape)
         
-        self.btn_attach = MDIconButton(
-            icon="paperclip", theme_icon_color="Custom", icon_color=BLUE_COLOR, pos_hint={"center_y": 0.5},
-            on_release=self._open_import_from_chat
-        )
         self.txt_input = ChatInputField(
             on_send_callback=self.send_message,
             multiline=True, hint_text="Type a scheduling request...", 
@@ -1500,7 +1702,6 @@ class ChatAssistantScreen(MDScreen):
             on_release=self.send_message
         )
         
-        self.input_area.add_widget(self.btn_attach)
         self.input_area.add_widget(self.txt_input)
         self.input_area.add_widget(self.btn_send)
         self.input_container.add_widget(self.input_area)
@@ -1522,7 +1723,8 @@ class ChatAssistantScreen(MDScreen):
             self.append_ai_message("Hello! How can I help optimize your schedule this week?")
 
     def _update_input_shape(self, *args):
-        r = self.input_area.height / 2.0
+        # Bo 4 góc vừa phải (dp(14)) để khung nhập nhiều dòng trông vuông vắn, không cắt góc chữ
+        r = dp(14)
         self.input_bg.pos = self.input_area.pos
         self.input_bg.size = self.input_area.size
         self.input_bg.radius = [r, r, r, r]
@@ -1781,11 +1983,6 @@ class ChatAssistantScreen(MDScreen):
         self.append_ai_message(result.get("message") or nlu.get("clarification_question")
                                or "I could not fully understand your request. Could you please specify more details?")
         Clock.schedule_once(self.scroll_to_bottom, 0.2)
-
-    def _open_import_from_chat(self, *args):
-        """UC02: mở luồng đính kèm/import lịch ngay từ khung chat."""
-        from event_modals import ImportStep1Modal
-        ImportStep1Modal().open()
 
     def _open_manual_picker(self, nlu):
         title = nlu.get("title") or "Activity"

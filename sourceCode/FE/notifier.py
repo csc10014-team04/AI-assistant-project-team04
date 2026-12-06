@@ -135,6 +135,7 @@ class DeviceNotificationModal(ModalView):
         btn_confirm = MDButton(
             MDButtonText(text="Confirm", text_color=[1, 1, 1, 1]),
             style="filled",
+            theme_bg_color="Custom",
             md_bg_color=[0, 51/255, 204/255, 1],
             size_hint_x=0.5,
             on_release=self.confirm_action
