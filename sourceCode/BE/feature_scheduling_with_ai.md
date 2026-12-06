@@ -1,6 +1,11 @@
 # Đặc tả Kỹ thuật Tính năng: Xếp lịch Thông minh cùng AI (Scheduling with AI)
 
-## 0. Kịch bản Trình bày Luồng Xử lý (Từ Input đến Output - Dành cho Thuyết trình)
+> **Bảng dẫn đọc nhanh theo PIC (dựa trên [`BE_team_task_description.md`](BE_team_task_description.md)):**
+> * **`[PIC: Khôi]`:** Tầng NLU & Cổng giao tiếp AI ([routers/assistant.py](routers/assistant.py), [services/nlu.py](services/nlu.py), [services/normalizer.py](services/normalizer.py), [services/privacy.py](services/privacy.py), [services/validator.py](services/validator.py)). Trọng tâm: Mục `3`, `4.1 (1-3)`, `4.2`.
+> * **`[PIC: Lâm]`:** Quy đổi thời gian, Quét giờ trống, Chấm điểm/Chia nhỏ slot, Vòng đời `Proposal`, Hàng đợi FIFO & Logging ([services/temporal.py](services/temporal.py), [services/proposals.py](services/proposals.py), [routers/proposals.py](routers/proposals.py), [services/inference_queue.py](services/inference_queue.py)). Trọng tâm: Mục `4.1 (4)`, `7` (bộ chấm điểm `score_candidate_35`).
+> * **`[PIC: Khôi & Lâm]`:** Các phần tổng quan luồng chạy, sơ đồ tương tác, cây phân loại và hợp đồng Input/Output dùng chung (Mục `0`, `1`, `2`, `4.3`, `5`, `6`).
+
+## 0. Kịch bản Trình bày Luồng Xử lý (Từ Input đến Output - Dành cho Thuyết trình) `[PIC: Khôi & Lâm]`
 
 Phần này trình bày liền mạch từng kịch bản tiêu biểu của tính năng từ lúc người dùng nhập yêu cầu cho tới khi nhận được kết quả cuối cùng, tập trung vào bản chất xử lý và công nghệ áp dụng ở từng chặng.
 
@@ -26,7 +31,7 @@ Khi người dùng vô tình gõ một câu hỏi thuộc phạm vi tra cứu (c
 
 ---
 
-## 1. Tóm tắt Kiến trúc Luồng Chạy (Dành cho Nhóm Phát triển)
+## 1. Tóm tắt Kiến trúc Luồng Chạy (Dành cho Nhóm Phát triển) `[PIC: Khôi & Lâm]`
 
 Tính năng Xếp lịch cùng AI tuân thủ kiến trúc tách bạch nghiêm ngặt giữa **Trích xuất ngữ nghĩa bằng AI (NLU)** và **Tìm kiếm - Chấm điểm lịch trình bằng Thuật toán Tất định**, đảm bảo người dùng luôn kiểm soát bước xác nhận cuối cùng (Human-in-the-Loop):
 
@@ -73,7 +78,7 @@ hoặc thao tác Confirm / Reject / Reset + JWT Token
 
 ---
 
-## 2. Sơ đồ Kiến trúc Luồng Xử lý (Pipeline Flow Diagram) & Kịch bản Luồng chạy
+## 2. Sơ đồ Kiến trúc Luồng Xử lý (Pipeline Flow Diagram) & Kịch bản Luồng chạy `[PIC: Khôi & Lâm]`
 
 ![Scheduling with AI Pipeline Flow Diagram](./assets/scheduling_with_AI.svg)
 
@@ -105,7 +110,7 @@ hoặc thao tác Confirm / Reject / Reset + JWT Token
 
 ---
 
-## 3. Nguyên tắc Rào chắn Vùng xử lý của AI & Vai trò của `NluResult`
+## 3. Nguyên tắc Rào chắn Vùng xử lý của AI & Vai trò của `NluResult` `[PIC: Khôi]` *(giao tiếp Pha 1-2 sang `[PIC: Lâm]`)*
 
 ### 3.1. Phân định ranh giới AI và Thuật toán Tất định
 * **Vùng duy nhất AI được phép xử lý (NLU Layer):** Mô hình `Meta-Llama-3.1-8B-Instruct-AWQ-INT4` (cấu hình mặc định tại `services/llm_config.py`, đổi qua biến `LLM_MODEL`) chạy trên `vLLM` chỉ đọc câu yêu cầu tự nhiên để điền các trường ngữ nghĩa vào [`NluResult`](services/nlu.py#L79-L125): `intent`, `title`, `duration_minutes`, `priority`, `preferred_time_of_day`, `avoid_time_of_day`, `date_hint`, `deadline_hint`, cùng các cờ kiểm soát `needs_clarification`, `clarification_question`, `profanity_found`, `fallback_mode`, `fallback_reason`, `source`. AI bị cấm tự tính ngày dương lịch, không tự tìm giờ trống và không có quyền ghi vào bảng `events`.
@@ -116,9 +121,9 @@ hoặc thao tác Confirm / Reject / Reset + JWT Token
 
 ---
 
-## 4. Đặc tả Input chặt chẽ, Ba chốt chặn Input & Cơ chế Điều hướng Chéo
+## 4. Đặc tả Input chặt chẽ, Ba chốt chặn Input & Cơ chế Điều hướng Chéo `[PIC: Khôi & Lâm]`
 
-### 4.1. Các nhóm Input theo vòng đời xếp lịch
+### 4.1. Các nhóm Input theo vòng đời xếp lịch `[PIC: Khôi (1-3) | Lâm (4)]`
 1. **Input gửi yêu cầu tại khung Trợ lý AI ([`POST /api/v1/assistant/understand`](routers/assistant.py#L117-L464)):**
    * Header bắt buộc: `Authorization: Bearer <jwt_token>` (`HTTP 401` nếu thiếu/sai).
    * JSON Body (`UnderstandRequest`):
@@ -139,7 +144,7 @@ hoặc thao tác Confirm / Reject / Reset + JWT Token
    * `POST /api/v1/proposals/{proposal_id}/reject`: Từ chối đề xuất hiện tại.
    * `POST /api/v1/proposals/manual`: Lấy khóa `lock_user_calendar`, kiểm tra `_is_past(..., now=...)` và lưu khung giờ người dùng tự chọn từ chế độ Fallback.
 
-### 4.2. Ba chốt chặn kiểm tra tính đầy đủ và trung thực của Input
+### 4.2. Ba chốt chặn kiểm tra tính đầy đủ và trung thực của Input `[PIC: Khôi]`
 * **Chốt chặn 1 - Kiểm tra biên cú pháp & Khử nhiễu:** Giới hạn độ dài chuỗi, che thông tin cá nhân (`sanitize_prompt`), chuẩn hóa tiếng Việt không dấu/teencode (`normalize_text`), giữ nguyên 6 từ tiếng Anh dễ nhầm với teencode (`gap`, `hop`, `lam`, `vs`, `bai`, `hoc`) trong `_AMBIGUOUS_ENGLISH_TOKENS` ([`services/normalizer.py`](services/normalizer.py)) khi câu không có ngữ cảnh tiếng Việt, không đổi `"k"` đứng sau chữ số (ví dụ `"50k"`) thành `"không"`, và dùng `_TOI_AS_ME` để khôi phục `"cho toi"` / `"giup toi"` thành `"cho tôi"` / `"giúp tôi"` trừ trường hợp ngay sau đó là mốc ngày hoặc giờ (như `"cho toi mai"`).
 * **Chốt chặn 2 - Khóa Schema JSON & Đối chiếu chữ gốc (`Literal-Text Guards`):**
   * Ép đầu ra khớp `NluResult` (`duration_minutes` thuộc `15..720`, `priority` thuộc `1..3`).
@@ -151,7 +156,7 @@ hoặc thao tác Confirm / Reject / Reset + JWT Token
   * Nếu `intent == "query_schedule"` và câu hỏi không nằm trong chuỗi đang đổi lịch (`PendingClarification`): trả `message` nhắc chuyển sang trang Search kèm `redirect_target = "search_home"` và `redirect_button_label = "Search"`. Với các câu nối ngắn trong luồng đổi lịch (ví dụ `"later"`, `"tomorrow afternoon"`, `"after 3pm"` hoặc đổi tên công việc), `_RESCHEDULE_SHIFT_CUE_RE` và `_EXPLICIT_QUERY_CUE_RE` ([`routers/assistant.py#L23-L33`](routers/assistant.py#L23-L33), [`routers/assistant.py#L345-L376`](routers/assistant.py#L345-L376), [`routers/assistant.py#L450-L454`](routers/assistant.py#L450-L454)) cứu ý định từ `unknown`/`query_schedule` về lại `reschedule`; nếu người dùng nối câu mơ hồ trong khi đang reschedule, hệ thống hỏi rõ ngày/giờ mới thay vì điều hướng sang Search.
   * Nếu `intent == "schedule_task"` nhưng thiếu `title`, thiếu `duration_minutes`, chỉ có khoảng giờ trần (`"9am - 11am"` -> `intent="unknown"`, `needs_clarification=True`, `fallback_mode=False`, [`services/nlu.py#L938-L991`](services/nlu.py#L938-L991)), hoặc ngày tháng mơ hồ: bật `needs_clarification = True` kèm `clarification_question` cụ thể bằng tiếng Anh và lưu ngữ cảnh vào `PendingClarification.context_json` (gồm cả `reschedule_proposal_id`, `window_start`, `window_end`, `requested_start`, `requested_end`, `title`, `duration_minutes`, `intent`, `original_prompt` tại [`routers/assistant.py#L188-L217`](routers/assistant.py#L188-L217) và [`routers/assistant.py#L325-L329`](routers/assistant.py#L325-L329)). Khi người dùng gõ lệnh hủy (`cancel`, `hủy`, `thôi`...), hệ thống xóa ngữ cảnh chờ ngay mà không gọi LLM; khi LLM khỏe trả `unknown` nhưng prompt chỉ có thời lượng hoặc động từ xếp lịch, tầng NLU thăng cấp sang `schedule_task` thay vì rơi sang Fallback.
 
-### 4.3. Cây phân loại 5 loại sự kiện (`EventKind`) và Luồng xử lý khi thiếu trường quan trọng
+### 4.3. Cây phân loại 5 loại sự kiện (`EventKind`) và Luồng xử lý khi thiếu trường quan trọng `[PIC: Khôi & Lâm]`
 
 Trong `models.py`, hệ thống có 5 loại sự kiện `CLASS`, `EXAM`, `DEADLINE`, `EVENT`, `TASK`, nhưng khung chat AI chỉ tạo được việc linh hoạt `TASK`, 4 cái `EVENT` `CLASS`, `EXAM`, `DEADLINE` đều có điểm chung là có lịch cố định, trong khi gửi yêu cầu xếp lịch trong khung chat AI sẽ gửi request đến AI và chạy thuật toán tìm giờ trống. Một việc đã có giờ cố định mà user phải tuân theo (vd lịch thi cuối kỳ) thì có cần tìm thời gian trống để nhét việc vào nữa không? Nên 4 cái kia có lịch cố định chỉ tạo được qua "Add Event" ở giao diện lịch chính.
 
@@ -194,7 +199,7 @@ Trong `models.py`, hệ thống có 5 loại sự kiện `CLASS`, `EXAM`, `DEADL
 
 ---
 
-## 5. Quy trình xử lý bên trong (5 bước End-to-End)
+## 5. Quy trình xử lý bên trong (5 bước End-to-End) `[PIC: Khôi (Bước 1-2) | Lâm (Bước 3-5)]`
 
 1. **Bước 1 - Quản lý Ngữ cảnh & Bộ nhớ Từ chối (Clarification TTL & Rejection Memory):**
    * Nếu `reset_context = True` hoặc chuyển sang chủ đề mới (`is_new_topic`, [`routers/assistant.py#L164-L175`](routers/assistant.py#L164-L175)): tự động xóa `PendingClarification` cũ và gọi [`abandon_pending_proposals`](database.py#L198-L213) chuyển các đề xuất đang treo (`PROPOSED`) sang `ABANDONED`.
@@ -214,7 +219,7 @@ Trong `models.py`, hệ thống có 5 loại sự kiện `CLASS`, `EXAM`, `DEADL
 
 ---
 
-## 6. Đặc tả Output tương ứng cho từng Kịch bản
+## 6. Đặc tả Output tương ứng cho từng Kịch bản `[PIC: Khôi & Lâm]`
 1. **Kịch bản 1 - Đề xuất xếp lịch thành công (`HTTP 200 OK`):** Trả `nlu` (`fallback_mode = False`, `needs_clarification = False`), đối tượng `proposal` (`ProposalOut` tại [`routers/proposals.py#L17-L28`](routers/proposals.py#L17-L28) gồm đúng 10 trường: `id`, `task_id`, `parent_id`, `task_title`, `duration_minutes`, `start_time` `+07:00`, `end_time` `+07:00`, `rationale`, `status = "PROPOSED"`, `extra_slots`) và `abandoned_proposals`. Lưu ý `ProposalOut` dùng trường `task_title` (không phải `title`) và không trả trường `priority`. Trường `rationale` luôn xuất hiện trên mọi `Proposal` do BE (`services/proposals.py`) sinh tự động để nêu rõ khung giờ trống phù hợp đã chọn; khi công việc buộc phải chia thành nhiều khối (`extra_slots` khác rỗng) vì vượt `max_block_minutes` hoặc thiếu khoảng trống liền mạch đủ dài, trường này nêu thêm lý do tách khối.
 2. **Kịch bản 2 - Điều hướng chéo sang trang Tìm kiếm (`HTTP 200 OK`):** Khi `nlu.intent == "query_schedule"`, trả `message` nhắc chuyển tab bằng tiếng Anh, `redirect_target = "search_home"` và `redirect_button_label = "Search"`.
 3. **Kịch bản 3 - Thiếu thông tin hoặc Lệnh hủy (`HTTP 200 OK`):** Nếu thiếu thông tin, trả `nlu` với `needs_clarification = True`, `clarification_question` cụ thể bằng tiếng Anh và `proposal = None`. Nếu hủy hội thoại, trả `intent = "unknown"`, `message = "Clarification cancelled."`.
@@ -222,7 +227,7 @@ Trong `models.py`, hệ thống có 5 loại sự kiện `CLASS`, `EXAM`, `DEADL
 
 ---
 
-## 7. Công thức Chấm điểm Phương án & Thang Đánh giá Chất lượng AI (Rubric 35 Điểm & Ví dụ Minh họa)
+## 7. Công thức Chấm điểm Phương án & Thang Đánh giá Chất lượng AI (Rubric 35 Điểm & Ví dụ Minh họa) `[PIC: Lâm (score_candidate_35) & Khôi (đánh giá NLU)]`
 
 ### 7.1. Giải thích nguyên lý: Tại sao chấm điểm khung giờ đề xuất cuối cùng dựa trên Prompt gốc lại đánh giá chính xác AI?
 Nếu chỉ chấm riêng lẻ đầu ra JSON của mô hình NLU, ta mới chỉ biết mô hình điền đúng bao nhiêu trường từ vựng nhưng không định lượng được mức độ ảnh hưởng của một lỗi trích xuất lên lịch trình thực tế của sinh viên, đồng thời không chứng minh được tính năng xếp lịch của hệ thống tốt hơn việc đặt ngẫu nhiên vào giờ rảnh (Random/First-Fit) bao nhiêu điểm.

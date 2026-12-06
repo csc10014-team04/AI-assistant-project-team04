@@ -520,6 +520,9 @@ def create_proposal(
     cap = pref.max_block_minutes if pref else 180  # longest continuous work block the user accepts
     min_break = pref.min_break_minutes if pref else 0
     slot_step = pref.slot_step_minutes if pref else 15
+    requested_duration = duration
+    if slot_step > 1 and duration % slot_step != 0:
+        duration = min(720, ((duration + slot_step - 1) // slot_step) * slot_step)
 
     ancestor_excluded = _filter_ancestor_excluded(raw_ancestor_excluded, nlu, window_start, window_end)
     break_td = timedelta(minutes=min_break)
@@ -598,27 +601,33 @@ def create_proposal(
         db.add(task)
         db.flush()
 
+    bullets: list[str] = []
     if locked_slots:
         kept_str = ", ".join(f"{s.start:%H:%M}-{s.end:%H:%M}" for s in locked_slots)
         moved_str = ", ".join(f"{s.start:%H:%M}-{s.end:%H:%M} ({s.start:%d/%m})" for s in pieces)
-        rationale = f"Kept {kept_str}; rescheduled selected block(s) to {moved_str}."
+        bullets.append(f"- Kept: {kept_str}")
+        bullets.append(f"- Rescheduled: {moved_str}")
+        if duration != requested_duration:
+            bullets.append(f"- Duration rounded: {requested_duration}m -> {duration}m ({slot_step}m grid)")
     else:
-        rationale = (
-            f"Free slot {chosen.start:%H:%M}-{chosen.end:%H:%M} on {chosen.start:%d/%m}, "
-            "avoiding classes and sleep hours."
-        )
-        if parent is None and nlu.date_assumed:
-            rationale = (
-                "No specific date was provided, so the best free slot within the next 7 days was selected. "
-                + rationale
-            )
         if extra:
             split_reason = (
-                f"it exceeds your {cap}-minute continuous work limit (with a {min_break}-minute break between blocks)"
+                f"{cap}m max/block, {min_break}m break as set in Scheduling Preferences."
                 if duration > cap
-                else "no single continuous free gap was long enough"
+                else "no single gap long enough"
             )
-            rationale = f"This {total_duration}-minute task was split into {len(final_pieces)} blocks because {split_reason}. " + rationale
+            bullets.append(f"- Split into {len(final_pieces)} blocks ({split_reason})")
+        if duration != requested_duration:
+            bullets.append(f"- Duration rounded: {requested_duration}m -> {duration}m ({slot_step}m grid)")
+        if parent is None and nlu.date_assumed:
+            bullets.append("- Date window: next 7 days (no date given)")
+        if extra:
+            bullets.append("- Conflict-free: avoids classes & sleep hours")
+        else:
+            bullets.append(
+                f"- Slot: {chosen.start:%H:%M}-{chosen.end:%H:%M} ({chosen.start:%d/%m}), avoids classes & sleep"
+            )
+    rationale = "\n".join(bullets)
     proposal = Proposal(
         owner_id=owner_id,
         task_id=task.id,
