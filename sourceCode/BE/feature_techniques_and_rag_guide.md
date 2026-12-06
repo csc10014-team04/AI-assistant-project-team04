@@ -115,7 +115,7 @@ TRỤC GIỜ : 08:00   08:45  09:00  09:30  09:45  10:00  10:15  10:45  11:00   
 ```
 
 
-### 2.5. Chấm điểm Slot, Bộ nhớ Từ chối (`excluded_slots`), Chia nhỏ Việc và Hàng đợi FIFO `[PIC: Lâm]`
+### 2.5. Chấm điểm Slot, Bộ nhớ Từ chối, Chia nhỏ Việc dài (thành nhiều khối), Chỉnh sửa Đề xuất có nhiều khối và Hàng đợi FIFO `[PIC: Lâm]`
 
 * **Chọn khung giờ tối ưu theo thang 35 điểm & Khung giờ rộng ([services/proposals.py](services/proposals.py#L77-L235)):** Hàm `_pick_slot` trượt bước `15` phút trong các khoảng trống khả dụng và dùng trực tiếp hàm `score_candidate_35` (kết hợp `_score` và `_compute_daily_busy_minutes`) để chấm đồng thời 4 yếu tố: 
    - tuân thủ buổi mong muốn (`preferred_time_of_day`) / né toàn khoảng với buổi cần tránh (`avoid_time_of_day`)
@@ -124,9 +124,15 @@ TRỤC GIỜ : 08:00   08:45  09:00  09:30  09:45  10:00  10:15  10:45  11:00   
    - chống phân mảnh khoảng trống (`S4_packing`, ưu tiên đặt sát mép đầu/cuối của `gap` thay vì băm vụn giữa khoảng) <br>
 kèm hệ số suy giảm nhẹ theo số ngày trễ (`-0.5 * day_offset`) để tránh dồn việc ngày nhẹ sang cuối tuần. Khi người dùng chỉ định khung giờ cụ thể (kể cả khoảng rộng như *"từ 2pm đến 5pm trong 1 tiếng"*), `_pick_slot` tìm khối phù hợp nằm gọn trong `[want_start, want_end]` thay vì ép độ dài phải bằng đúng cả khoảng.
 
-* **Bộ nhớ Từ chối (`excluded_slots`) & Chỉnh sửa Đề xuất:** Khi người dùng bấm `Reschedule` để nhờ AI tìm giờ khác, hệ thống truy ngược chuỗi `parent_id` của đề xuất để thu thập mọi khung giờ đã từng gợi ý trước đó và cắt bỏ ra khỏi các khoảng trống, tránh đề xuất lặp lại đúng giờ người dùng vừa từ chối. Khi người dùng đổi ý và nêu rõ giờ cụ thể bằng ngôn ngữ tự nhiên (`requested_start` và `requested_end`), hàm `_filter_ancestor_excluded` bỏ lọc các khung giờ tiền nhiệm trùng với khoảng giờ tường minh đó để người dùng có thể lấy lại khung giờ cũ. Với thẻ đề xuất bị chia nhỏ nhiều khối (`extra_slots`), cửa sổ chỉnh sửa `Edit Proposal` hiển thị danh sách tick chọn (`All slots`, `Slot 1`, `Slot 2`, ...) để giữ nguyên các khối không chọn (khóa kèm đệm nghỉ `min_break_minutes`) và chỉ xếp lại phần được chọn thông qua `target_slot_indices` trên cả `POST /api/v1/assistant/understand` lẫn `POST /api/v1/proposals/{id}/request-slot`. Song song đó, cửa sổ chỉnh sửa trên thẻ đề xuất dùng bộ chọn ngày/giờ đóng (`DatePickerModal`, `Time30mPickerModal`) khóa ngày quá khứ và làm mờ các mốc giờ kết thúc nhỏ hơn hoặc bằng giờ bắt đầu: khi chỉ sửa tiêu đề, FE gọi `PATCH /api/v1/proposals/{id}` để lưu trực tiếp; khi sửa ngày/giờ cụ thể, FE gọi `POST /api/v1/proposals/{id}/request-slot` để kiểm tra xung đột lịch và giờ ngủ rồi sinh thẻ `Proposal` mới kèm lý do (`rationale`).
+* **Bộ nhớ Từ chối (`excluded_slots`):** Khi người dùng bấm `Reschedule` để nhờ AI tìm giờ khác, hệ thống truy ngược chuỗi `parent_id` của đề xuất để thu thập mọi khung giờ đã từng gợi ý trước đó và cắt bỏ ra khỏi các khoảng trống, tránh đề xuất lặp lại đúng giờ người dùng vừa từ chối. Khi người dùng đổi ý và nêu rõ giờ cụ thể bằng ngôn ngữ tự nhiên (`requested_start` và `requested_end`), hàm `_filter_ancestor_excluded` bỏ lọc các khung giờ tiền nhiệm trùng với khoảng giờ tường minh đó để người dùng có thể lấy lại khung giờ cũ.
 
 * **Chia nhỏ Việc dài (`split_task`):** Nếu thời lượng vượt quá giới hạn làm việc liên tục (`max_block_minutes`, mặc định `180` phút) hoặc không có một khoảng trống đơn lẻ đủ dài, hàm đệ quy `split_task` chia công việc thành nhiều khối (mỗi khối tối thiểu `30` phút, tối đa `6` mảnh), chừa khoảng nghỉ `min_break_minutes` giữa các khối và lưu phần phụ vào `extra_slots_json`.
+
+* **Chỉnh sửa Đề xuất có nhiều khối (`slots`):** Với thẻ đề xuất bị chia nhỏ nhiều khối (`extra_slots`), cửa sổ chỉnh sửa `Edit Proposal` hiển thị danh sách tick chọn (`All slots`, `Slot 1`, `Slot 2`, ...) để giữ nguyên các khối không được tick chọn (khóa kèm đệm nghỉ `min_break_minutes`) và chỉ xếp lại phần được chọn thông qua `target_slot_indices` trên cả `POST /api/v1/assistant/understand` lẫn `POST /api/v1/proposals/{id}/request-slot`.
+**Lưu ý:**
+   * Chỉ khi đúng 1 slot được chọn thì mới hiện bộ chọn ngày/giờ đóng (`DatePickerModal`, `Time30mPickerModal`) khóa ngày quá khứ và làm mờ các mốc giờ kết thúc nhỏ hơn hoặc bằng giờ bắt đầu; `Date`, `Start Time`, `End Time` được mở khóa và tự điền đúng ngày, giờ bắt đầu, giờ kết thúc của slot đang chọn. Khi sửa ngày/giờ cụ thể, FE gọi `POST /api/v1/proposals/{id}/request-slot` để kiểm tra xung đột lịch và giờ ngủ rồi sinh thẻ `Proposal` mới kèm lý do (`rationale`).
+   * Khi tick từ 2 slot trở lên (`len(selected) > 1`, ví dụ `All slots` hoặc `Slot 2 + Slot 3`): một bộ 3 ô `Date / Start / End` đơn lẻ không thể biểu diễn đồng thời nhiều khung giờ tách rời nhau. Hệ thống **khóa mờ (disable)** 3 ô này, trả `_time_changed()` về `False` để tránh bấm nhầm gửi một khung giờ đè lên nhiều block, và hiện hướng dẫn rõ ngay bên dưới danh sách tick: người dùng có thể sửa `Title` (`Save Changes` qua `PATCH`) hoặc bấm `Describe Time in Chat (Ask AI)` để AI dời toàn bộ các slot đã chọn.
+   * Khi bỏ tick hết (`len(selected) == 0`): khóa cả 3 ô ngày giờ lẫn nút `Describe Time in Chat (Ask AI)`, chỉ giữ lại khả năng sửa tiêu đề hoặc nhắc chọn ít nhất 1 slot.
 
 * **Hàng đợi FIFO `InferenceBroker` ([services/inference_queue.py](services/inference_queue.py)):** Dùng hàng đợi vé `deque` kết hợp biến điều kiện `threading.Condition` để bảo đảm mỗi thời điểm chỉ có 1 yêu cầu suy luận chạy tới mô hình cục bộ, tránh quá tải GPU/VRAM; nếu đợi hàng quá `1.0s` sẽ ngắt ngay để không treo trải nghiệm người dùng.
 
@@ -140,7 +146,7 @@ kèm hệ số suy giảm nhẹ theo số ngày trễ (`-0.5 * day_offset`) đ�
 
 * **Vì sao Tra cứu Lịch cá nhân không gọi LLM?** Câu trả lời cho *"tuần sau mình thi môn gì"* phải chính xác tuyệt đối 100% theo dữ liệu thực trong DB. Nếu đưa cho LLM tự tóm tắt danh sách lịch, LLM có thể bỏ sót hoặc nhìn nhầm giờ/phòng. Vì vậy luồng Schedule Search dừng hẳn ở bước xếp hạng Vector rồi trả thẻ sự kiện có cấu trúc từ MySQL.
 * **Thứ tự 2 pha ([services/search_engine.py](services/search_engine.py#L538-L646)):**
-  1. **Pha SQL (Lọc cứng trước):** Truy vấn ngay những sự kiện thuộc đúng `owner_id`, chưa xóa mềm (`deleted_at IS NULL`), nằm trong khung thời gian, đúng `kind` và `room`. Mục tiêu là vừa bảo mật chống xem chéo dữ liệu người khác (anti-IDOR), vừa thu hẹp tập ứng viên về đúng phạm vi cấu trúc.
+  1. **Pha SQL (Lọc cứng trước):** Truy vấn ngay những sự kiện thuộc đúng `owner_id`, chưa bị xóa mềm (`deleted_at IS NULL`), nằm trong khung thời gian, đúng `kind` và `room`. Mục tiêu là vừa bảo mật chống xem chéo dữ liệu người khác (anti-IDOR), vừa thu hẹp tập candidates về đúng phạm vi cấu trúc.
   2. **Pha Vector & Từ vựng (Xếp hạng ngữ nghĩa sau):** Nếu người dùng có từ khóa chủ đề (`keywords`), hệ thống tính điểm tương đồng giữa truy vấn và từng sự kiện ứng viên rồi sắp xếp giảm dần theo điểm và tăng dần theo thời gian.
 
 ### 3.2. Độ tương đồng Cosine & Cơ chế Vector 2 Tầng
