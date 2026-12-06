@@ -612,7 +612,7 @@ def create_proposal(
     else:
         if extra:
             split_reason = (
-                f"{cap}m max/block, {min_break}m break"
+                f"{cap}m max/block, {min_break}m break as set in Scheduling Preferences."
                 if duration > cap
                 else "no single gap long enough"
             )
