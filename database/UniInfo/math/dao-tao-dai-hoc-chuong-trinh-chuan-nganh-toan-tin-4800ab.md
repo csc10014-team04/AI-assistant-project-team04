@@ -3,8 +3,8 @@ source_url: https://www.math.hcmus.edu.vn/dao-tao-dai-hoc/chuong-trinh-chuan/nga
 site: math
 site_name: Khoa Toán - Tin học
 title: "Khoa Toán - Tin học - Ngành Toán tin"
-fetched_at: 2026-11-09T00:18:36+07:00
-sha256: a7f34db76e29843c3bcd2f65c69d819aa73afbf5759a0495857c4bbe1c44b7b2
+fetched_at: 2026-12-03T08:56:03+07:00
+sha256: 66f2fe5fd559c4415dfedea7811653d3f95f8f93f7032f30326b44bd1cd5708d
 ---
 
 # Khoa Toán - Tin học - Ngành Toán tin
@@ -12,6 +12,8 @@ sha256: a7f34db76e29843c3bcd2f65c69d819aa73afbf5759a0495857c4bbe1c44b7b2
 # Ngành Toán tin
 
 # Giới thiệu ngành Toán tin
+Chi tiết
+Cập nhật lần cuối: 28 Tháng 9 2026
 Chương trình chuẩn
 Đào tạo cử nhân có nền tảng kết hợp giữa Toán học, Khoa học tính toán và Khoa học máy tính. Sinh viên được trang bị năng lực lập trình, thiết kế thuật toán, xử lý dữ liệu và phát triển các ứng dụng trong trí tuệ nhân tạo, khoa học dữ liệu, kỹ thuật phần mềm và các lĩnh vực công nghệ hiện đại.
 Tra cứu chương trình Các chuyên ngành Cơ hội nghề nghiệp Tra cứu học phần

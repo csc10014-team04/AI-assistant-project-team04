@@ -3,8 +3,8 @@ source_url: https://www.math.hcmus.edu.vn/dao-tao-dai-hoc/chuong-trinh-tcta/ngan
 site: math
 site_name: Khoa Toán - Tin học
 title: "Khoa Toán - Tin học - Ngành Toán ứng dụng"
-fetched_at: 2026-11-09T00:18:46+07:00
-sha256: e54aabf33e7f0ef7ffcc53493c21c3425f1da9b88388ac036a2f5856e20e6a70
+fetched_at: 2026-12-03T08:56:13+07:00
+sha256: e579a12cd8706e9cd5c1beb20a928c07ead4ebabaa4c0ee383bd80628041a2f4
 ---
 
 # Khoa Toán - Tin học - Ngành Toán ứng dụng
@@ -12,6 +12,8 @@ sha256: e54aabf33e7f0ef7ffcc53493c21c3425f1da9b88388ac036a2f5856e20e6a70
 # Ngành Toán ứng dụng
 
 # Giới thiệu chương trình tăng cường tiếng Anh ngành Toán ứng dụng
+Chi tiết
+Cập nhật lần cuối: 18 Tháng 9 2026
 Chương trình tăng cường tiếng Anh
 Đào tạo cử nhân có khả năng vận dụng Toán học và công cụ tính toán để mô hình hóa, mô phỏng, tối ưu hóa và giải quyết các vấn đề thực tiễn. Sinh viên có thể làm việc trong các lĩnh vực khoa học tính toán, tài chính định lượng, định phí bảo hiểm, tối ưu hóa, giáo dục toán học và các lĩnh vực ứng dụng Toán học.
 Tra cứu chương trình Các chuyên ngành Cơ hội nghề nghiệp Tra cứu học phần

@@ -57,8 +57,9 @@ hoặc thao tác Confirm / Reject / Reset + JWT Token
    |
    +--> Bước 3 (Tìm giờ trống & Chấm điểm Tất định - Python Sort-and-Sweep < 200ms):
    |    Quy đổi cửa sổ thời gian & khóa cận trên theo hạn chót (window_end <= deadline) -> trừ lịch bận,
-   |    giờ ngủ, nghỉ đệm và excluded_slots -> chọn slot tối ưu (kể cả trong khoảng giờ rộng như 2pm-5pm)
-   |    hoặc chia nhỏ khối việc -> lưu nháp Task (PENDING) + Proposal (PROPOSED) vào MySQL -> trả Proposal Card
+   |    giờ ngủ, nghỉ đệm và excluded_slots (bỏ lọc tiền nhiệm nếu người dùng nêu giờ tường minh, đồng thời giữ
+   |    các block không được tick khi reschedule thẻ chia nhỏ qua `target_slot_indices`) -> chọn slot tối ưu
+   |    (kể cả trong khoảng giờ rộng như 2pm-5pm) hoặc chia nhỏ khối việc -> lưu nháp Task (PENDING) + Proposal (PROPOSED) vào MySQL -> trả Proposal Card
    |    và hiển thị slot gợi ý mờ (`SUGGESTED`) trên lịch thông qua `GET /api/v1/proposals`.
    |    (Nếu giờ yêu cầu cụ thể bị trùng lịch, trả tên tối đa 3 sự kiện trùng qua `_describe_clashes`).
    |
@@ -111,7 +112,7 @@ hoặc thao tác Confirm / Reject / Reset + JWT Token
 * **Tại sao `NluResult` bắt buộc phải tách riêng trường `deadline_hint` (và `deadline`) khỏi `date_hint`?**
   Sau khi tầng NLU chạy xong, đối tượng `NluResult` được truyền làm đầu vào điều khiển **hai pha xử lý tất định kế tiếp**:
   1. **Pha 1 - Bộ quy đổi cửa sổ và Quét giờ trống (`resolve_date_hint` + [`find_user_free_slots`](services/search_engine.py#L1788-L1846)):** Thuật toán `sort-and-sweep` chỉ tìm các khoảng trống nằm trong đoạn `[window_start, window_end]`. Khi sinh viên nói câu ghép: *"Hạn nộp bài tập CTDL là thứ 6, xếp cho mình 2 tiếng làm bài trong tuần này"*, cụm `"tuần này"` mở rộng `window_end` đến hết tối Chủ Nhật. Nếu không có trường `deadline_hint = "thứ 6"` để khóa cận trên `window_end = min(window_end, deadline)` (tức tối Thứ Sáu) tại [`_finalize`](services/nlu.py#L709-L829), thuật toán `find_user_free_slots` sẽ quét sang cả Thứ Bảy, Chủ Nhật và trả về các khung giờ trễ hạn nộp bài.
-  2. **Pha 2 - Chọn khung giờ và Đánh giá chất lượng (Runtime Selection + Rubric 35 điểm):** Tại runtime, bộ chọn khung giờ trong [`services/proposals.py`](services/proposals.py#L76-L146) ưu tiên khung giờ khớp giờ yêu cầu tường minh (hoặc khớp `preferred_time_of_day`, tránh `avoid_time_of_day`, và chọn slot sớm nhất không trùng lịch). Đồng thời, ở tầng đánh giá chất lượng AI (Mục 7), tham số `deadline` là điều kiện tiên quyết để kiểm tra chốt chặn cứng **`No Missed Deadline (+10 điểm)`** ($t_{\text{end}} \le t_{\text{deadline}}$) và chấm **Mục 2 - Khoảng đệm an toàn hạn chót ($S_{2,\text{margin}}$, tối đa `+5` điểm)** dựa trên $t_{\text{deadline}} - t_{\text{end}}$.
+  2. **Pha 2 - Chọn khung giờ và Đánh giá chất lượng (Runtime 35-Point Scorer + Rubric 35 điểm):** Tại runtime, bộ chọn khung giờ `score_candidate_35` và `_pick_slot` trong [`services/proposals.py`](services/proposals.py#L77-L235) áp dụng trực tiếp thang 35 điểm (`+20` nền không trùng/đúng hạn, cân bằng tải ngày $S_{1,\text{balance}}$ qua `_compute_daily_busy_minutes`, khoảng đệm hạn chót $S_{2,\text{margin}}$, chống phân mảnh $S_{4,\text{packing}}$) kết hợp hệ số giảm dần theo ngày (`-0.5 * day_offset`) để tránh dồn việc ngày nhẹ sang cuối tuần. Khi có giờ yêu cầu tường minh (`requested_start`), slot bắt đầu đúng giờ yêu cầu vẫn được ưu tiên trước. Đồng thời, ở tầng đánh giá chất lượng AI (Mục 7), tham số `deadline` là điều kiện tiên quyết để kiểm tra chốt chặn cứng **`No Missed Deadline (+10 điểm)`** ($t_{\text{end}} \le t_{\text{deadline}}$) và chấm **Mục 2 - Khoảng đệm an toàn hạn chót ($S_{2,\text{margin}}$, tối đa `+5` điểm)** dựa trên $t_{\text{deadline}} - t_{\text{end}}$.
 
 ---
 
@@ -123,6 +124,7 @@ hoặc thao tác Confirm / Reject / Reset + JWT Token
    * JSON Body (`UnderstandRequest`):
      * `prompt` (`str`, bắt buộc, độ dài `1..2000` ký tự).
      * `reschedule_proposal_id` (`int | None`, mặc định `None`): Để `None` khi tạo yêu cầu mới; truyền `id` của đề xuất hiện tại khi người dùng bấm nút **Reschedule** kèm lời nhắn điều chỉnh.
+     * `target_slot_indices` (`list[int] | None`, mặc định `None`): Danh sách chỉ số slot (tính từ `0`) cần đổi lịch trên thẻ đề xuất bị chia nhỏ; các slot không nằm trong danh sách được giữ nguyên và khóa kèm đệm nghỉ `min_break_minutes`.
      * `reset_context` (`bool`, mặc định `False`): Đặt `True` khi giao diện bắt đầu luồng trò chuyện mới hoặc chuyển phiên chat để xóa `PendingClarification` cũ trước khi phân tích prompt.
 2. **Input dọn ngữ cảnh hội thoại ([`POST /api/v1/assistant/reset`](routers/assistant.py#L467-L478)):**
    * Xóa bản ghi `PendingClarification` của `current_user.id` và chuyển các `Proposal` đang `PROPOSED` sang `ABANDONED`.
@@ -132,7 +134,7 @@ hoặc thao tác Confirm / Reject / Reset + JWT Token
    * `GET /api/v1/proposals` ([`routers/proposals.py`](routers/proposals.py)): Liệt kê các `Proposal` đang ở trạng thái `PROPOSED` để FE vẽ các khối gợi ý mờ `SUGGESTED` trên lịch.
    * `GET /api/v1/proposals/{proposal_id}`: Đồng bộ trạng thái đề xuất hiện tại (FE dùng khi khôi phục phiên trò chuyện để tránh đánh dấu `ABANDONED` nhầm).
    * `PATCH /api/v1/proposals/{proposal_id}`: Sửa trực tiếp `title`, `duration_minutes`, `start_time`, `end_time` trên một `Proposal` đang `PROPOSED` không cần gọi lại AI (kiểm tra `_require_live_task` và `_is_past(..., now=...)`).
-   * `POST /api/v1/proposals/{proposal_id}/request-slot`: Nhận khung giờ cụ thể do người dùng chọn từ giao diện, kiểm tra `_require_live_task`, `_is_past(..., now=...)`, xung đột với lịch hiện có và giờ ngủ trong `UserPreference`, rồi tạo thẻ `Proposal` mới thay thế.
+   * `POST /api/v1/proposals/{proposal_id}/request-slot`: Nhận khung giờ cụ thể do người dùng chọn từ giao diện (kèm tùy chọn `target_slot_indices` khi chỉ muốn thay thế một hoặc vài slot trên đề xuất chia nhỏ), kiểm tra `_require_live_task`, `_is_past(..., now=...)`, xung đột với lịch hiện có, khối giữ nguyên và giờ ngủ trong `UserPreference`, rồi tạo thẻ `Proposal` mới thay thế.
    * `POST /api/v1/proposals/{proposal_id}/confirm`: Lấy khóa `lock_user_calendar`, xác nhận đề xuất thành sự kiện chính thức.
    * `POST /api/v1/proposals/{proposal_id}/reject`: Từ chối đề xuất hiện tại.
    * `POST /api/v1/proposals/manual`: Lấy khóa `lock_user_calendar`, kiểm tra `_is_past(..., now=...)` và lưu khung giờ người dùng tự chọn từ chế độ Fallback.
@@ -149,6 +151,47 @@ hoặc thao tác Confirm / Reject / Reset + JWT Token
   * Nếu `intent == "query_schedule"` và câu hỏi không nằm trong chuỗi đang đổi lịch (`PendingClarification`): trả `message` nhắc chuyển sang trang Search kèm `redirect_target = "search_home"` và `redirect_button_label = "Search"`. Với các câu nối ngắn trong luồng đổi lịch (ví dụ `"later"`, `"tomorrow afternoon"`, `"after 3pm"` hoặc đổi tên công việc), `_RESCHEDULE_SHIFT_CUE_RE` và `_EXPLICIT_QUERY_CUE_RE` ([`routers/assistant.py#L23-L33`](routers/assistant.py#L23-L33), [`routers/assistant.py#L345-L376`](routers/assistant.py#L345-L376), [`routers/assistant.py#L450-L454`](routers/assistant.py#L450-L454)) cứu ý định từ `unknown`/`query_schedule` về lại `reschedule`; nếu người dùng nối câu mơ hồ trong khi đang reschedule, hệ thống hỏi rõ ngày/giờ mới thay vì điều hướng sang Search.
   * Nếu `intent == "schedule_task"` nhưng thiếu `title`, thiếu `duration_minutes`, chỉ có khoảng giờ trần (`"9am - 11am"` -> `intent="unknown"`, `needs_clarification=True`, `fallback_mode=False`, [`services/nlu.py#L938-L991`](services/nlu.py#L938-L991)), hoặc ngày tháng mơ hồ: bật `needs_clarification = True` kèm `clarification_question` cụ thể bằng tiếng Anh và lưu ngữ cảnh vào `PendingClarification.context_json` (gồm cả `reschedule_proposal_id`, `window_start`, `window_end`, `requested_start`, `requested_end`, `title`, `duration_minutes`, `intent`, `original_prompt` tại [`routers/assistant.py#L188-L217`](routers/assistant.py#L188-L217) và [`routers/assistant.py#L325-L329`](routers/assistant.py#L325-L329)). Khi người dùng gõ lệnh hủy (`cancel`, `hủy`, `thôi`...), hệ thống xóa ngữ cảnh chờ ngay mà không gọi LLM; khi LLM khỏe trả `unknown` nhưng prompt chỉ có thời lượng hoặc động từ xếp lịch, tầng NLU thăng cấp sang `schedule_task` thay vì rơi sang Fallback.
 
+### 4.3. Cây phân loại 5 loại sự kiện (`EventKind`) và Luồng xử lý khi thiếu trường quan trọng
+
+Trong `models.py`, hệ thống có 5 loại sự kiện `CLASS`, `EXAM`, `DEADLINE`, `EVENT`, `TASK`, nhưng khung chat AI chỉ tạo được việc linh hoạt `TASK`, 4 cái `EVENT` `CLASS`, `EXAM`, `DEADLINE` đều có điểm chung là có lịch cố định, trong khi gửi yêu cầu xếp lịch trong khung chat AI sẽ gửi request đến AI và chạy thuật toán tìm giờ trống. Một việc đã có giờ cố định mà user phải tuân theo (vd lịch thi cuối kỳ) thì có cần tìm thời gian trống để nhét việc vào nữa không? Nên 4 cái kia có lịch cố định chỉ tạo được qua "Add Event" ở giao diện lịch chính.
+
+```text
+[Prompt tại khung chat AI Assistant] -> NLU trích xuất các cụm từ rồi điền vào NluResult + đối chiếu chữ gốc (_finalize)
+|
+|-- 1. TASK (Việc cần làm linh hoạt - loại chính mà khung chat AI tạo mới)
+|   |-- Đủ duration_minutes + mốc ngày rõ (hoặc bỏ trống ngày -> mặc định 7 ngày tới)
+|   |   -> Tìm slot tốt nhất -> Tạo Proposal (PROPOSED) -> Confirm -> Event(kind=TASK)
+|   |-- Thiếu duration_minutes
+|   |   -> Lưu PendingClarification (10 phút) -> Hỏi lại thời lượng -> Chờ lượt trả lời kế tiếp
+|   |      Quá 10p thì bản ghi PendingClarification sẽ bị xóa, và cuộc hỏi làm rõ cũ đã hết hạn. 
+|   |      Khi đó user vẫn chat bình thường, chỉ là câu mới gửi lên sẽ được xử lý như một yêu cầu mới hoàn toàn 
+|   |      chứ không nối vào câu dở dang của hơn 10 phút trước nữa.
+|   |-- Có cụm ngày mơ hồ (_VAGUE: "sắp tới", "lúc nào rảnh", ...)
+|   |   -> Lưu PendingClarification (10 phút) -> Hỏi lại ngày cụ thể -> Chờ lượt trả lời kế tiếp
+|   |-- Có giờ cụ thể nhưng thiếu tên hoạt động
+|       -> Không mở Fallback -> Bật needs_clarification hỏi lại hoạt động ("What activity would you like to schedule?")
+|
+|-- 2. EVENT (Sự kiện cá nhân có khung giờ cố định)
+|   |-- Khung chat KHÔNG tạo mới (tạo qua Calendar)
+|   |-- Vai trò trong chat: Ràng buộc cứng (is_hard=True) khi quét khoảng trống
+|
+|-- 3. DEADLINE (Mốc hạn chót có start_time == end_time)
+|   |-- Khung chat KHÔNG tạo Event(kind=DEADLINE) độc lập (việc tạo deadline riêng làm qua Calendar/Import)
+|   |-- Trong khung chat, deadline_hint là ràng buộc cận trên cho TASK cần làm trước hạn
+|       |-- Đủ duration_minutes + deadline_hint -> Khóa window_end <= deadline -> Xếp TASK trước hạn
+|       |-- Chỉ nêu hạn chót, thiếu duration_minutes làm bài -> Hỏi lại thời lượng (PendingClarification)
+|
+|-- 4. CLASS (Lịch học định kỳ từ thời khóa biểu)
+|   |-- Khung chat KHÔNG tạo mới (chỉ tạo qua Import thời khóa biểu / Academic Profile)
+|   |-- Vai trò trong chat: Ràng buộc cứng (is_hard=True) khi quét khoảng trống
+|   |-- Nếu user gõ câu hỏi về lịch học vào khung chat -> Cross-Tab Redirect sang tab Search
+|
+\-- 5. EXAM (Lịch thi cố định)
+    |-- Khung chat KHÔNG tạo mới (tạo qua Calendar hoặc Import lịch thi)
+    |-- Vai trò trong chat: Ràng buộc cứng (is_hard=True) khi quét khoảng trống
+    |-- Nếu user gõ câu hỏi về lịch thi vào khung chat -> Cross-Tab Redirect sang tab Search
+```
+
 ---
 
 ## 5. Quy trình xử lý bên trong (5 bước End-to-End)
@@ -162,8 +205,8 @@ hoặc thao tác Confirm / Reject / Reset + JWT Token
    * Quy đổi `date_hint` sang `[window_start, window_end]` (`+07:00`; mặc định 7 ngày tới nếu `date_hint is None`) và khóa cận trên `window_end = min(window_end, deadline)` khi có `deadline_hint`, đồng thời tách `requested_start/requested_end` cho các cụm giờ cụ thể (hỗ trợ cả `between ... and ...`, `am/pm` và ràng buộc một phía).
 3. **Bước 3 - Quét Khung giờ Trống (`< 200ms`), Chọn Slot & Chia nhỏ Việc (`services/proposals.py`):**
    * Gọi [`find_user_free_slots`](services/search_engine.py#L1788-L1846) trừ lịch học/thi/sự kiện, giờ ngủ, khoảng nghỉ đệm `min_break_minutes` và `excluded_slots`, căn lưới `15` phút.
-   * Nếu người dùng chỉ định khung giờ cụ thể (`explicit_clock`), `_pick_slot` hỗ trợ đặt cả công việc ngắn nằm lọt bên trong cửa sổ rộng (ví dụ đặt 1 tiếng trong khoảng `14:00 - 17:00`, ưu tiên sát đầu khung giờ trước rồi tới slot sớm nhất); nếu thời lượng vượt `max_block_minutes`, `_clip_gaps_to_clock_window` cắt khoảng trống vào khung giờ yêu cầu rồi gọi `split_task` chia nhỏ khối việc kèm thời gian nghỉ.
-   * Nếu không có khung giờ cố định, `_pick_slot` chọn slot đạt điểm tốt nhất theo `preferred_time_of_day`, kiểm tra giao cắt toàn khoảng với `avoid_time_of_day` trong `_score` (tránh tình trạng slot như `17:30-19:00` lọt qua khung cần tránh buổi tối) và ưu tiên giờ sớm; nếu không đủ một khoảng liền mạch, gọi `split_task`. Các `Task` đã có đề xuất cuối ở trạng thái `REJECTED` hoặc `RESCHEDULED` được bỏ qua trong `schedule_pending_tasks`, và mọi thao tác tạo/sửa/xác nhận đề xuất đều kiểm tra `_require_live_task` cùng `_is_past(..., now=...)`. Sau đó lưu `Task (PENDING)` + `Proposal (PROPOSED)` xuống MySQL (nếu đang reschedule thì lúc này mới chuyển đề xuất cha sang `RESCHEDULED`).
+   * Nếu người dùng chỉ định khung giờ cụ thể (`explicit_clock`), `_pick_slot` hỗ trợ đặt cả công việc ngắn nằm lọt bên trong cửa sổ rộng (ví dụ đặt 1 tiếng trong khoảng `14:00 - 17:00`, ưu tiên khớp `want_start` trước rồi mới xếp hạng theo điểm `score_candidate_35` và giờ sớm nhất); nếu thời lượng vượt `max_block_minutes`, `_clip_gaps_to_clock_window` cắt khoảng trống vào khung giờ yêu cầu rồi gọi `split_task` chia nhỏ khối việc kèm thời gian nghỉ.
+   * Nếu không có khung giờ cố định, `create_proposal` gọi `_compute_daily_busy_minutes` tính tải bận từng ngày trong cửa sổ tìm kiếm, rồi `_pick_slot` chấm mọi ứng viên bằng `score_candidate_35` (kết hợp `preferred_time_of_day`, phạt chồng lấn `avoid_time_of_day`, cân bằng tải ngày, khoảng đệm `deadline`, chống phân mảnh khoảng trống và độ ưu tiên làm sớm `-0.5 * day_offset`); nếu không đủ một khoảng liền mạch, gọi `split_task`. Khi `date_assumed = True` (không nêu ngày), `rationale` ghi rõ hệ thống đã chọn khung giờ tối ưu trong 7 ngày tới. Các `Task` đã có đề xuất cuối ở trạng thái `REJECTED` hoặc `RESCHEDULED` được bỏ qua trong `schedule_pending_tasks`, và mọi thao tác tạo/sửa/xác nhận đề xuất đều kiểm tra `_require_live_task` cùng `_is_past(..., now=...)`. Sau đó lưu `Task (PENDING)` + `Proposal (PROPOSED)` xuống MySQL (nếu đang reschedule thì lúc này mới chuyển đề xuất cha sang `RESCHEDULED`).
 4. **Bước 4 - Xử lý Nhánh Sự cố AI (Graceful Fallback):**
    * Nếu `vLLM` quá hạn 3 giây, hết giờ chờ hàng đợi (`QueueWaitTimeout`) hoặc lỗi định dạng, ghi `AiErrorLog`, chạy `rule_based_understand`. Đối với ý định xếp/đổi lịch (hoặc prompt có thời lượng/khung giờ), gọi `find_user_free_slots` và `_slice_fallback_slots` (căn bội số 15 phút, mặc định `60` phút nếu thiếu thời lượng, giới hạn tối đa `limit = 20` khung) trả `fallback_mode = True` kèm `available_slots` cho bảng chọn giờ thủ công (nếu slot yêu cầu cụ thể bị trùng, `_describe_clashes` nêu tối đa 3 sự kiện trùng). Đối với yêu cầu xóa/dời sự kiện có sẵn ngoài luồng `Reschedule`, `existing_event_request` nhắc mở `Search`/`Calendar`; đối với `unknown`, đặt `fallback_mode = False` và trả hướng dẫn thao tác phù hợp.
 5. **Bước 5 - Xác nhận hoặc Từ chối Đề xuất (Human-in-the-Loop Commit):**
@@ -184,8 +227,9 @@ hoặc thao tác Confirm / Reject / Reset + JWT Token
 ### 7.1. Giải thích nguyên lý: Tại sao chấm điểm khung giờ đề xuất cuối cùng dựa trên Prompt gốc lại đánh giá chính xác AI?
 Nếu chỉ chấm riêng lẻ đầu ra JSON của mô hình NLU, ta mới chỉ biết mô hình điền đúng bao nhiêu trường từ vựng nhưng không định lượng được mức độ ảnh hưởng của một lỗi trích xuất lên lịch trình thực tế của sinh viên, đồng thời không chứng minh được tính năng xếp lịch của hệ thống tốt hơn việc đặt ngẫu nhiên vào giờ rảnh (Random/First-Fit) bao nhiêu điểm.
 
-Ngược lại, khi dùng công thức đánh giá 35 điểm trong bộ kiểm định QA để chấm **Khung giờ Đề xuất Cuối cùng ($p_i$) đối chiếu trực tiếp với các Ràng buộc Thật trong Câu Prompt Gốc của Người dùng**:
+Ngược lại, khi dùng công thức đánh giá 35 điểm trong bộ kiểm định QA (cũng chính là hàm `score_candidate_35` chạy trực tiếp trong `_pick_slot` của [`services/proposals.py`](services/proposals.py#L118-L162) lúc gợi ý slot runtime) để chấm **Khung giờ Đề xuất Cuối cùng ($p_i$) đối chiếu trực tiếp với các Ràng buộc Thật trong Câu Prompt Gốc của Người dùng**:
 * Thuật toán tìm lịch và chọn slot phía sau là tất định (chạy 1000 lần như nhau nếu cùng đầu vào), nhưng nó phụ thuộc hoàn toàn vào các tham số do AI trích xuất (`duration_minutes`, `deadline`, `priority`, `preferred_time_of_day`, `avoid_time_of_day`).
+* Tại runtime, `score_candidate_35` trừ thêm thành phần suy giảm nhẹ theo ngày (`-0.5 * day_offset`) trên cùng thang 35 điểm để tránh bẫy đẩy các công việc ở ngày còn rảnh nhẹ sang cuối tuần chỉ vì cuối tuần có `t_busy = 0`, trong khi vẫn chuyển được việc khỏi những ngày đã quá tải (ví dụ đã bận 6 tiếng/ngày) sang ngày rảnh hơn và tránh cắt vụn khoảng trống (`S_4,packing`).
 * Nếu AI trích xuất **đúng 100%** ý người dùng trong prompt gốc, hệ thống nhận đúng ràng buộc và cho ra phương án đạt điểm cao nhất (`30 - 35/35` điểm).
 * Nếu AI trích xuất **sai hoặc sót dù chỉ 1 ràng buộc** (ví dụ: câu gốc ghi *"hạn nộp tối thứ 6"* mà AI làm rơi mất `deadline_hint`, hoặc câu gốc ghi *"đừng xếp buổi tối"* mà AI bỏ sót `avoid_time_of_day`), bộ chọn slot phía sau có thể chọn khung giờ rơi vào **sáng Thứ Bảy** (bị nhân `0` điểm vì trễ hạn thật của prompt!) hoặc chọn khung giờ **buổi tối** (mất điểm Mục 1!).
 

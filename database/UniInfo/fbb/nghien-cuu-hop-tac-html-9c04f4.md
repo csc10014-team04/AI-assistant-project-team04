@@ -3,13 +3,13 @@ source_url: https://fbb.hcmus.edu.vn/nghien-cuu-hop-tac.html
 site: fbb
 site_name: Khoa Sinh học - Công nghệ Sinh học
 title: "Khoa học - đối ngoại"
-fetched_at: 2026-11-09T00:18:31+07:00
-sha256: 23415a7a9b874024f30db570074e1d335dc081e342dc9adda37ab6c263e9ea74
+fetched_at: 2026-12-03T08:54:15+07:00
+sha256: 48492da323d7652c0506529d23771293da30d881af129bdf824b45d0950e64cb
 ---
 
 # Khoa học - đối ngoại
 
-Nghiên cứu
+## Nghiên cứu
 - Tất cả
 30/09/2026
 

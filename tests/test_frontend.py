@@ -225,8 +225,11 @@ def test_FE17_security_idempotency_alarm_manager_attach_and_requirements():
     assert "natural_language_preference" in sidebar_src
 
     assert (FE_DIR / "requirements-frontend.txt").is_file()
+<<<<<<< HEAD
 
 
+=======
+>>>>>>> 3ce1eaebbc4067b0cdc339d105a1868a69843b4d
 def test_FE_calendar_label_top_aligned_and_search_upcoming_first():
     import ast
 

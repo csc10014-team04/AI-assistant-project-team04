@@ -3,8 +3,8 @@ source_url: https://fbb.hcmus.edu.vn/le-trao-hoc-bong-dong-manh-nam-2026-lan-toa
 site: fbb
 site_name: Khoa Sinh học - Công nghệ Sinh học
 title: "LỄ TRAO HỌC BỔNG ĐỒNG MẠNH NĂM 2026 - LAN TỎA TINH THẦN ĐỒNG HÀNH VÀ TIẾP SỨC SINH VIÊN"
-fetched_at: 2026-11-09T00:19:51+07:00
-sha256: 189e12f8a18c68208cf15f27684f556cf1c511a1f5e0fe022ed90c3830c7947e
+fetched_at: 2026-12-03T08:55:34+07:00
+sha256: 07ef91160bbfc464b4511c046ff30f206b5688aa3983074d581f4d2af9d1269e
 ---
 
 # LỄ TRAO HỌC BỔNG ĐỒNG MẠNH NĂM 2026 - LAN TỎA TINH THẦN ĐỒNG HÀNH VÀ TIẾP SỨC SINH VIÊN
@@ -13,7 +13,7 @@ Tin từ khoa
 
 # LỄ TRAO HỌC BỔNG ĐỒNG MẠNH NĂM 2026 - LAN TỎA TINH THẦN ĐỒNG HÀNH VÀ TIẾP SỨC SINH VIÊN
 Thứ 6, 15/05/2026, 14:56 GMT+7
-995 Lượt xem
+1242 Lượt xem
 Vừa qua, Khoa Sinh học - Công nghệ Sinh học, Trường Đại học Khoa học tự nhiên, ĐHQG-HCM đã tổ chức thành công Lễ trao học bổng Đồng Mạnh năm 2026 trong không khí trang trọng và ấm áp. Chương trình không chỉ là dịp trao tặng những suất học bổng ý nghĩa đến các bạn sinh viên giàu nghị lực, luôn nỗ lực vươn lên trong học tập, mà còn thể hiện tinh thần sẻ chia, đồng hành và niềm tin dành cho thế hệ sinh viên Khoa Sinh học - Công nghệ Sinh học trên hành trình chinh phục tri thức. Tham dự chương trình có:
 - TS. Bùi Thị Như Ngọc - Phó Trưởng Khoa Sinh học - Công nghệ Sinh học
 - Thầy Lê Nguyễn Anh Tú - Trợ lý sinh viên Khoa Sinh học - Công nghệ Sinh học
@@ -28,16 +28,18 @@ Kính chúc Quý Mạnh thường quân thật nhiều sức khỏe, hạnh phú
 Tags:
 
 ## Các tin khác
-02/11/2026
+02/12/2026
 
-### Seminar "Bioinformatics with AI: what changes, what doesn’t – a metabolic-disease multi-omics story"
+### [CƠ HỘI GIAO LƯU HỌC THUẬT QUỐC TẾ] CHƯƠNG TRÌNH NGHIÊN CỨU MÙA HÈ LẦN THỨ 17 - SRP 2027 TẠI ĐẠI HỌC TSUKUBA (NHẬT BẢN)
+01/12/2026
 
-### Seminar học thuật "Growing wheat in vertical farms"
+### Đăng ký tham quan gian hàng Hội chợ khoa học - BioXplore năm 2026
+28/11/2026
 
-### BUỔI GIỚI THIỆU VÀ PHỎNG VẤN VỚI ĐẠI HỌC THANH HOA, ĐÀI LOAN
-30/10/2026
+### KẾT QUẢ SINH VIÊN NHẬN HỌC BỔNG QUỸ VƯỢT KHÓ NĂM 2026
+23/11/2026
 
-### BUỔI SEMINAR HỌC THUẬT VÀ GIỚI THIỆU ĐẠI HỌC QUỐC GIA CHONNAM, HÀN QUỐC
-27/10/2026
+### THƯ MỜI THAM DỰ LỄ KỶ NIỆM 20 NĂM THÀNH LẬP VÀ TRAO HỌC BỔNG QUỸ VƯỢT KHÓ
+19/11/2026
 
-### 20 NĂM CÙNG SINH VIÊN VƯỢT KHÓ
+### HỘI THI VĂN NGHỆ VIÊN CHỨC - NGƯỜI LAO ĐỘNG NĂM 2026 ĐỂ LẠI NHIỀU KỶ NIỆM KHÓ QUÊN

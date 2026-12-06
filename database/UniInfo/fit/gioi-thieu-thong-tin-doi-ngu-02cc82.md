@@ -3,8 +3,8 @@ source_url: https://www.fit.hcmus.edu.vn/gioi-thieu/thong-tin-doi-ngu
 site: fit
 site_name: Khoa Công nghệ Thông tin
 title: "Thông tin đội ngũ - Khoa Công Nghệ Thông Tin - Trường ĐH KHTN, ĐHQG-HCM"
-fetched_at: 2026-11-09T00:04:53+07:00
-sha256: 5142ffa991bd78fe09d7e0dd9a8a258edadb1d44071ce44ba8e3043a1ba09c0e
+fetched_at: 2026-12-03T08:25:37+07:00
+sha256: 2897faadf9ffac8fa92493c1b1a43583846dc80178ebe4ed06a045621f4cd6e6
 ---
 
 # Thông tin đội ngũ - Khoa Công Nghệ Thông Tin - Trường ĐH KHTN, ĐHQG-HCM
@@ -34,7 +34,6 @@ Cán bộ giảng dạy - Cơ hữu
 - TS. Nguyễn Hồng Bửu Long
 - TS. Nguyễn Hải Minh
 - TS. Cao Xuân Nam
-- TS. Nguyễn Tuấn Nam
 - TS. Lê Trung Nghĩa
 - TS. Lê Thị Nhàn
 - TS. Ngô Minh Nhựt
@@ -104,6 +103,7 @@ Cán bộ giảng dạy - Cơ hữu
 - ThS. Lê Giang Thanh
 - ThS. Trần Duy Thảo
 - ThS. Bùi Huy Thông
+- ThS. Đặng Hoài Thương
 - ThS. Huỳnh Thụy Bảo Trân
 - ThS. Nguyễn Trọng Việt
 - ThS. Hồ Thị Hoàng Vy
@@ -131,7 +131,6 @@ Cán bộ giảng dạy - Thỉnh giảng
 - TS. Đỗ Đức Cường
 - TS. Nguyễn Đình Quốc Cường
 - TS. Vũ Đỗ Huy Cường
-- TS. Trần Kim Chi
 - TS. Huỳnh Nguyên Chính
 - TS. Trần Nam Dũng
 - TS. Nguyễn Tiến Đạt
@@ -195,6 +194,7 @@ Cán bộ giảng dạy - Thỉnh giảng
 - ThS. Hồ Hữu Bình
 - ThS. Lê Văn Chánh
 - ThS. Trần Thị Châu
+- ThS. Trần Kim Chi
 - ThS. Nguyễn Thị Thùy Dung
 - ThS. Nguyễn Hải Đăng
 - ThS. Nguyễn Cao Đẳng
@@ -242,7 +242,6 @@ Cán bộ giảng dạy - Thỉnh giảng
 - ThS. Nguyễn Trọng Thuận
 - ThS. Nguyễn Văn Thuận
 - ThS. Nguyễn Văn Thùy
-- ThS. Đặng Hoài Thương
 - ThS. Trương Hữu Ngân Thy
 - ThS. Nguyễn Thị Thu Trang
 - ThS. Nguyễn Thị Tú Trinh
@@ -271,6 +270,7 @@ Cán bộ giảng dạy - Thỉnh giảng
 Cán bộ hỗ trợ
 - ThS. Nguyễn Thị Phương Hoa
 - ThS. Nguyễn Lê Huy
+- ThS. Đỗ Thị Kim Hương
 - ThS. Trần Huy Quang
 - ThS. Trần Viết Sơn
 - ThS. Trần Nhật Tiến
@@ -278,7 +278,6 @@ Cán bộ hỗ trợ
 - ThS. Nguyễn Trần Thục Uyên
 - CN. Nguyễn Văn Đức
 - CN. Trịnh Thiện Hiền
-- CN. Đỗ Thị Kim Hương
 - CN. Lê Nguyễn Minh Khoa
 - CN. Hoàng Hà My
 - CN. Nguyễn Thị Minh Phúc

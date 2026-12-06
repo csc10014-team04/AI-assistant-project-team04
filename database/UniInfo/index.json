@@ -1,6 +1,96 @@
 {
-  "generated_at": "2026-11-09T01:15:06+07:00",
+  "generated_at": "2026-12-03T08:57:13+07:00",
   "pages": [
+    {
+      "site": "ctda",
+      "url": "http://www.ctda.hcmus.edu.vn/courses/chuong-trinh-chat-luong-cao/",
+      "title": "Chương trình Chất lượng cao - Chương trình đề án FIT, VNUHCM-US",
+      "file": "ctda/courses-chuong-trinh-chat-luong-cao-bac621.md",
+      "fetched_at": "2026-12-03T08:52:46+07:00",
+      "sha256": "716a52441e2844b527ec7661f747d67f6a7e2e2152b24dfb59cd8fea11e21c55",
+      "chars": 2340
+    },
+    {
+      "site": "ctda",
+      "url": "http://www.ctda.hcmus.edu.vn/courses/chuong-trinh-tien-tien/",
+      "title": "Chương trình Tiên tiến - Chương trình đề án FIT, VNUHCM-US",
+      "file": "ctda/courses-chuong-trinh-tien-tien-9ee195.md",
+      "fetched_at": "2026-12-03T08:52:43+07:00",
+      "sha256": "30276a5366a4e386297112c6be87aaa8fec6854d1e36948fbb0b58ea3f466be5",
+      "chars": 5398
+    },
+    {
+      "site": "ctda",
+      "url": "https://www.ctda.hcmus.edu.vn/vi/2025/10/thong-bao-dang-ky-hoc-phan-khoa-luan-thuc-tap-va-thuc-tap-du-an-tot-nghiep-khoa-2022/",
+      "title": "Thông báo đăng ký học phần Khóa luận, Thực tập và Thực tập dự án tốt nghiệp, Khóa 2022 - Chương trình đề án FIT, VNUHCM-US",
+      "file": "ctda/vi-2025-10-thong-bao-dang-ky-hoc-phan-khoa-luan-thuc-tap-va-thuc-tap-du-an-tot-n-9d0788.md",
+      "fetched_at": "2026-12-03T08:52:29+07:00",
+      "sha256": "2318b1cabb4e395e8bef3a1fb757019a82d39f7d1619cf800661e4775e5154d6",
+      "chars": 2196
+    },
+    {
+      "site": "ctda",
+      "url": "https://www.ctda.hcmus.edu.vn/vi/2026/09/ctda-ke-hoach-mo-hoc-phan-nam-hoc-2025-2026-du-kien-2/",
+      "title": "[CTĐA] Kế hoạch mở học phần năm học 2026-2027 (dự kiến) - Chương trình đề án FIT, VNUHCM-US",
+      "file": "ctda/vi-2026-09-ctda-ke-hoach-mo-hoc-phan-nam-hoc-2025-2026-du-kien-2-b44444.md",
+      "fetched_at": "2026-12-03T08:52:47+07:00",
+      "sha256": "8f3f20a4cad590720473be7bdbe3ac42d8315c6d49ac9ac1602d10118c3cc5ae",
+      "chars": 2202
+    },
+    {
+      "site": "ctda",
+      "url": "https://www.ctda.hcmus.edu.vn/vi/2026/09/huong-dan-truy-cap-email-fitus-danh-cho-sinh-vien-chuong-trinh-dao-tao-theo-de-an-khoa-2026/",
+      "title": "Hướng dẫn truy cập email fitus dành cho sinh viên Chương trình đào tạo theo Đề án – khóa 2026 - Chương trình đề án FIT, VNUHCM-US",
+      "file": "ctda/vi-2026-09-huong-dan-truy-cap-email-fitus-danh-cho-sinh-vien-chuong-trinh-dao-ta-181db4.md",
+      "fetched_at": "2026-12-03T08:52:37+07:00",
+      "sha256": "3a0609855af7d35b0f4ed00a1b3cf453da5d6f29d28f2081324decd93887e3fd",
+      "chars": 2124
+    },
+    {
+      "site": "ctda",
+      "url": "https://www.ctda.hcmus.edu.vn/vi/",
+      "title": "Trang chủ - Chương trình đề án FIT, VNUHCM-US",
+      "file": "ctda/vi-2d36d9.md",
+      "fetched_at": "2026-12-03T08:52:27+07:00",
+      "sha256": "0412cb2b63e0718a3e037920a65bb5046258609a051d4aa4a248c0a8d40a2351",
+      "chars": 5676
+    },
+    {
+      "site": "ctda",
+      "url": "https://www.ctda.hcmus.edu.vn/vi/educational-program/",
+      "title": "Chương trình đào tạo - Chương trình đề án FIT, VNUHCM-US",
+      "file": "ctda/vi-educational-program-61067b.md",
+      "fetched_at": "2026-12-03T08:52:31+07:00",
+      "sha256": "2ace3926b884da0ac134ca0a68a5a25d625be1182c0d6cdf48fb743f28ad587c",
+      "chars": 1360
+    },
+    {
+      "site": "ctda",
+      "url": "https://www.ctda.hcmus.edu.vn/vi/educational-program/chuong-trinh-tien-tien/",
+      "title": "Chương trình Tiên tiến - Chương trình đề án FIT, VNUHCM-US",
+      "file": "ctda/vi-educational-program-chuong-trinh-tien-tien-1b3f8d.md",
+      "fetched_at": "2026-12-03T08:52:33+07:00",
+      "sha256": "30276a5366a4e386297112c6be87aaa8fec6854d1e36948fbb0b58ea3f466be5",
+      "chars": 5398
+    },
+    {
+      "site": "ctda",
+      "url": "https://www.ctda.hcmus.edu.vn/vi/educational-program/chuong-trinh-viet-phap/",
+      "title": "Chương trình cử nhân liên kết với ĐH Claude Bernard Lyon 1 - Chương trình đề án FIT, VNUHCM-US",
+      "file": "ctda/vi-educational-program-chuong-trinh-viet-phap-81c1c4.md",
+      "fetched_at": "2026-12-03T08:52:35+07:00",
+      "sha256": "ccab4732718626a989f395af25e1f735414af4cc3ce7cf2b2dc3e00e3d21e9b9",
+      "chars": 4586
+    },
+    {
+      "site": "ctda",
+      "url": "https://www.ctda.hcmus.edu.vn/vi/educational-program/high-quality-program/",
+      "title": "Chương trình Chất lượng cao - Chương trình đề án FIT, VNUHCM-US",
+      "file": "ctda/vi-educational-program-high-quality-program-85cf7a.md",
+      "fetched_at": "2026-12-03T08:52:39+07:00",
+      "sha256": "716a52441e2844b527ec7661f747d67f6a7e2e2152b24dfb59cd8fea11e21c55",
+      "chars": 2340
+    },
     {
       "site": "fbb",
       "url": "https://fbb.hcmus.edu.vn/bo-mon.html",
@@ -15,9 +105,9 @@
       "url": "https://fbb.hcmus.edu.vn/boston-biopharma-research-center-tuyen-dung.html",
       "title": "Boston Biopharma Research Center tuyển dụng",
       "file": "fbb/boston-biopharma-research-center-tuyen-dung-html-2f3905.md",
-      "fetched_at": "2026-11-09T00:19:45+07:00",
-      "sha256": "a5bd50269071f1876003a8b6662058267ec4b4f8716ae96e0266396c8bc77ace",
-      "chars": 562
+      "fetched_at": "2026-12-03T08:54:47+07:00",
+      "sha256": "117951795a20f93c03d0f589ff0e2095a637fb2791b16eaba380c8946941e161",
+      "chars": 563
     },
     {
       "site": "fbb",
@@ -42,17 +132,17 @@
       "url": "https://fbb.hcmus.edu.vn/-call-for-applications-ms-phd-and-integrated-phd-positions-in-medical-research-center-mrc-.html",
       "title": "[Call for Applications] MS, PhD and Integrated PhD Positions in Medical Research Center (MRC)",
       "file": "fbb/call-for-applications-ms-phd-and-integrated-phd-positions-in-medical-research-ce-df03c0.md",
-      "fetched_at": "2026-11-09T00:18:43+07:00",
-      "sha256": "b7ba462c0740facde3ac5b3fc21c4adc8321864e3da9f9780f00e5e03aafac41",
-      "chars": 2475
+      "fetched_at": "2026-12-03T08:54:27+07:00",
+      "sha256": "09333689a9384a4aa39b4c3208206c7740b27917209c66df4a5320666d8f0d8a",
+      "chars": 2577
     },
     {
       "site": "fbb",
       "url": "https://fbb.hcmus.edu.vn/camellia-nganiana-nguyen-phi-1790737039.html",
       "title": "Camellia nganiana Nguyen-Phi & Luu, loài Hồng trà mới được công bố từ Việt Nam",
       "file": "fbb/camellia-nganiana-nguyen-phi-1790737039-html-9052f9.md",
-      "fetched_at": "2026-11-09T00:18:41+07:00",
-      "sha256": "e2cabce976fee99207dd52458792b1c8b208ca1bfa4f3413273d4edcb9beba0f",
+      "fetched_at": "2026-12-03T08:54:26+07:00",
+      "sha256": "ef10c38f9ee767389d30fd109952e3726d703edf3d90770db6ce78d3769f479b",
       "chars": 4130
     },
     {
@@ -60,18 +150,27 @@
       "url": "https://fbb.hcmus.edu.vn/chuong-trinh-tuyen-dung-heineken-vietnam-nextgen-2027-supply-chain.html",
       "title": "CHƯƠNG TRÌNH TUYỂN DỤNG HEINEKEN VIETNAM NEXTGEN 2027-SUPPLY CHAIN",
       "file": "fbb/chuong-trinh-tuyen-dung-heineken-vietnam-nextgen-2027-supply-chain-html-c4e4e5.md",
-      "fetched_at": "2026-11-09T00:19:47+07:00",
-      "sha256": "b11dce7bee657d9d02cd788725b5ea50c43ff11bdb0d3ddbdf4456c3a0098b3a",
-      "chars": 1214
+      "fetched_at": "2026-12-03T08:54:45+07:00",
+      "sha256": "c51c39762a6444fa9d53b851347f2fc0978a410431b4b895eb05ce9a2e4aec9d",
+      "chars": 3587
+    },
+    {
+      "site": "fbb",
+      "url": "https://fbb.hcmus.edu.vn/-co-hoi-giao-luu-hoc-thuat-quoc-te-chuong-trinh-nghien-cuu-mua-he-lan-thu-17-srp-2027-tai-dai-hoc-tsukuba-nhat-ban-.html",
+      "title": "[CƠ HỘI GIAO LƯU HỌC THUẬT QUỐC TẾ] CHƯƠNG TRÌNH NGHIÊN CỨU MÙA HÈ LẦN THỨ 17 - SRP 2027 TẠI ĐẠI HỌC TSUKUBA (NHẬT BẢN)",
+      "file": "fbb/co-hoi-giao-luu-hoc-thuat-quoc-te-chuong-trinh-nghien-cuu-mua-he-lan-thu-17-srp--0b174b.md",
+      "fetched_at": "2026-12-03T08:54:49+07:00",
+      "sha256": "5daa0f9de8d68506e2068faddb944b0e12f75ca94d5bcc42616c3e92d9dd1dd4",
+      "chars": 3009
     },
     {
       "site": "fbb",
       "url": "https://fbb.hcmus.edu.vn/co-hoi-nghe-nghiep-nganh-sinh-hoc-cnsh.html",
       "title": "Co hoi nghe nghiep nganh Sinh hoc - CNSH",
       "file": "fbb/co-hoi-nghe-nghiep-nganh-sinh-hoc-cnsh-html-efee67.md",
-      "fetched_at": "2026-11-09T00:19:43+07:00",
-      "sha256": "d7f766cfa24d97a47637d992e3b2f69dad759f7c540135241fcbcc0527b28a8a",
-      "chars": 715
+      "fetched_at": "2026-12-03T08:54:51+07:00",
+      "sha256": "9bb6f307320d1a2e881813d4dc36136089e8fa87e64fcfd0845bf994830df508",
+      "chars": 727
     },
     {
       "site": "fbb",
@@ -156,6 +255,15 @@
     },
     {
       "site": "fbb",
+      "url": "https://fbb.hcmus.edu.vn/giao-duc-co-chat-luong.html",
+      "title": "Giáo dục có chất lượng",
+      "file": "fbb/giao-duc-co-chat-luong-html-b401ed.md",
+      "fetched_at": "2026-12-03T08:55:41+07:00",
+      "sha256": "5f821da3b142636f02e895db13e14d266a448485af55f5eccc73a59349bcd6aa",
+      "chars": 1695
+    },
+    {
+      "site": "fbb",
       "url": "https://fbb.hcmus.edu.vn/gioi-thieu.html",
       "title": "Về Khoa Sinh học -  Công nghệ Sinh học",
       "file": "fbb/gioi-thieu-html-ed7c40.md",
@@ -177,45 +285,45 @@
       "url": "https://fbb.hcmus.edu.vn/hm-clause-internship-program-1777367720.html",
       "title": "HM.CLAUSE INTERNSHIP PROGRAM",
       "file": "fbb/hm-clause-internship-program-1777367720-html-98806a.md",
-      "fetched_at": "2026-11-09T00:18:59+07:00",
-      "sha256": "68658fd1070627ac1bc6b5730f130914ca5fdb8c8cf6a1fe32b3cc1c34fe770a",
-      "chars": 5260
+      "fetched_at": "2026-12-03T08:54:44+07:00",
+      "sha256": "71f8e771fa3e60183a1c643ec95fafbbb8286a2e121b87484c1ba29180bc8a80",
+      "chars": 5362
     },
     {
       "site": "fbb",
       "url": "http://fbb.hcmus.edu.vn",
       "title": "Khoa Sinh học - Công nghệ Sinh học, Trường Đại học Khoa học tự nhiên, ĐHQG-HCM",
       "file": "fbb/home-0e26b0.md",
-      "fetched_at": "2026-11-09T00:19:05+07:00",
-      "sha256": "50176371aecda2ae02f7cc775eb9c1c17b07cff8cff7690caf622945b7ef69f0",
-      "chars": 2222
+      "fetched_at": "2026-12-03T08:54:53+07:00",
+      "sha256": "00aeed6dbbafb9f1e3f1d91f7c7a0a6a7651f4d401f364023edf6d2a1fae6576",
+      "chars": 2436
     },
     {
       "site": "fbb",
       "url": "https://fbb.hcmus.edu.vn/",
       "title": "Khoa Sinh học - Công nghệ Sinh học, Trường Đại học Khoa học tự nhiên, ĐHQG-HCM",
       "file": "fbb/home-173962.md",
-      "fetched_at": "2026-11-09T00:18:19+07:00",
-      "sha256": "50176371aecda2ae02f7cc775eb9c1c17b07cff8cff7690caf622945b7ef69f0",
-      "chars": 2222
+      "fetched_at": "2026-12-03T08:54:03+07:00",
+      "sha256": "00aeed6dbbafb9f1e3f1d91f7c7a0a6a7651f4d401f364023edf6d2a1fae6576",
+      "chars": 2436
     },
     {
       "site": "fbb",
       "url": "https://fbb.hcmus.edu.vn/le-trao-hoc-bong-dong-manh-nam-2026-lan-toa-tinh-than-dong-hanh-va-tiep-suc-sinh-vien.html",
       "title": "LỄ TRAO HỌC BỔNG ĐỒNG MẠNH NĂM 2026 - LAN TỎA TINH THẦN ĐỒNG HÀNH VÀ TIẾP SỨC SINH VIÊN",
       "file": "fbb/le-trao-hoc-bong-dong-manh-nam-2026-lan-toa-tinh-than-dong-hanh-va-tiep-suc-sinh-d5f165.md",
-      "fetched_at": "2026-11-09T00:19:51+07:00",
-      "sha256": "189e12f8a18c68208cf15f27684f556cf1c511a1f5e0fe022ed90c3830c7947e",
-      "chars": 2737
+      "fetched_at": "2026-12-03T08:55:34+07:00",
+      "sha256": "07ef91160bbfc464b4511c046ff30f206b5688aa3983074d581f4d2af9d1269e",
+      "chars": 2840
     },
     {
       "site": "fbb",
       "url": "https://fbb.hcmus.edu.vn/lich-bao-ve-khoa-luan-tot-nghiep-chuong-trinh-de-an-hoc-ky-2-nam-hoc-2025-2026.html",
       "title": "LỊCH BẢO VỆ KHOÁ LUẬN TỐT NGHIỆP - CHƯƠNG TRÌNH ĐỀ ÁN - HỌC KỲ 2 NĂM HỌC 2025-2026",
       "file": "fbb/lich-bao-ve-khoa-luan-tot-nghiep-chuong-trinh-de-an-hoc-ky-2-nam-hoc-2025-2026-h-316252.md",
-      "fetched_at": "2026-11-09T00:18:45+07:00",
-      "sha256": "cb180336366698773682382e44c48d82e02f04437cf238ce324ce83ff151ee3d",
-      "chars": 737
+      "fetched_at": "2026-12-03T08:54:30+07:00",
+      "sha256": "29f267464972e47326623b6cf60fdea64f093408af425d2a803796bd1a26419d",
+      "chars": 839
     },
     {
       "site": "fbb",
@@ -231,18 +339,18 @@
       "url": "https://fbb.hcmus.edu.vn/nghien-cuu-hop-tac.html",
       "title": "Khoa học - đối ngoại",
       "file": "fbb/nghien-cuu-hop-tac-html-9c04f4.md",
-      "fetched_at": "2026-11-09T00:18:31+07:00",
-      "sha256": "23415a7a9b874024f30db570074e1d335dc081e342dc9adda37ab6c263e9ea74",
-      "chars": 639
+      "fetched_at": "2026-12-03T08:54:15+07:00",
+      "sha256": "48492da323d7652c0506529d23771293da30d881af129bdf824b45d0950e64cb",
+      "chars": 642
     },
     {
       "site": "fbb",
       "url": "https://fbb.hcmus.edu.vn/nguoi-hoc.html",
       "title": "Người học",
       "file": "fbb/nguoi-hoc-html-ebf416.md",
-      "fetched_at": "2026-11-09T00:19:41+07:00",
-      "sha256": "40f5a9e0cfb644b9dd6da12353b9bb182abc0d82319096a41e64d872ec833cbd",
-      "chars": 715
+      "fetched_at": "2026-12-03T08:55:30+07:00",
+      "sha256": "729656768a24f469a99ada09be9512ed7ea22a951d7a8865af24a061d613d459",
+      "chars": 681
     },
     {
       "site": "fbb",
@@ -258,26 +366,26 @@
       "url": "https://fbb.hcmus.edu.vn/quy-trinh-viet-thu-gioi-thieu-tu-khoa-sinh-hoc-cong-nghe-sinh-hoc.html",
       "title": "Quy trình viết Thư giới thiệu từ Khoa Sinh học - Công nghệ Sinh học",
       "file": "fbb/quy-trinh-viet-thu-gioi-thieu-tu-khoa-sinh-hoc-cong-nghe-sinh-hoc-html-e3abe7.md",
-      "fetched_at": "2026-11-09T00:18:47+07:00",
-      "sha256": "41eeb0be6c0d6b3a3b6208c6f49f3b179a040e04911924534e39bd18553b6c6f",
-      "chars": 984
+      "fetched_at": "2026-12-03T08:54:32+07:00",
+      "sha256": "035590e479a3370e580dfd9feee7b5a379c9cce09f98bff9b5715e9f81643b00",
+      "chars": 1086
     },
     {
       "site": "fbb",
       "url": "https://fbb.hcmus.edu.vn/suc-khoe-va-co-cuoc-song-tot.html",
       "title": "Sức khỏe và có cuộc sống tốt",
       "file": "fbb/suc-khoe-va-co-cuoc-song-tot-html-b49b00.md",
-      "fetched_at": "2026-11-09T00:19:55+07:00",
-      "sha256": "fa673ea8b7949d07cbdc8183746cd5521b59aaed353781748eef286c9e99cbdc",
-      "chars": 2024
+      "fetched_at": "2026-12-03T08:55:38+07:00",
+      "sha256": "76373b1a0e7d00a42d0997eafcf3476ad917818de7118c55364272ba2b549302",
+      "chars": 1703
     },
     {
       "site": "fbb",
       "url": "https://fbb.hcmus.edu.vn/thoi-khoa-bieu-hoc-ky-1/2025-2026-chuong-trinh-chuan.html",
       "title": "THỜI KHÓA BIỂU HỌC KỲ 1/2025-2026 CHƯƠNG TRÌNH CHUẨN",
       "file": "fbb/thoi-khoa-bieu-hoc-ky-1-2025-2026-chuong-trinh-chuan-html-058050.md",
-      "fetched_at": "2026-11-09T00:18:51+07:00",
-      "sha256": "81962ef9b23cc45149b550d66d8944df2a1a9a69c84bd473008011d40d13cecc",
+      "fetched_at": "2026-12-03T08:54:35+07:00",
+      "sha256": "c872652f910a95494b7315b025880d775e2286e481327cbd5e944394df1e4f55",
       "chars": 802
     },
     {
@@ -285,8 +393,8 @@
       "url": "https://fbb.hcmus.edu.vn/thoi-khoa-bieu-hoc-ky-1/2025-2026-chuong-trinh-de-an.html",
       "title": "THỜI KHÓA BIỂU HỌC KỲ 1/2025-2026 CHƯƠNG TRÌNH ĐỀ ÁN",
       "file": "fbb/thoi-khoa-bieu-hoc-ky-1-2025-2026-chuong-trinh-de-an-html-69cc72.md",
-      "fetched_at": "2026-11-09T00:18:53+07:00",
-      "sha256": "1d995289a6ad7601ab0f195bd975a432724911e0003ea799a816ba54dc1a5ec1",
+      "fetched_at": "2026-12-03T08:54:37+07:00",
+      "sha256": "f08d6750d30f0d7b9254493403332125854278aabccc820d70ec4802dcab7e46",
       "chars": 802
     },
     {
@@ -294,9 +402,18 @@
       "url": "https://fbb.hcmus.edu.vn/thoi-khoa-bieu-hoc-ky-1/2026-2027-chuong-trinh-chuan.html",
       "title": "THỜI KHÓA BIỂU HỌC KỲ 1/2026-2027 CHƯƠNG TRÌNH CHUẨN",
       "file": "fbb/thoi-khoa-bieu-hoc-ky-1-2026-2027-chuong-trinh-chuan-html-082eb1.md",
-      "fetched_at": "2026-11-09T00:19:09+07:00",
-      "sha256": "ca28516bc3ec574f4c82c9bb00c4ac5c151bb7d04e304067e43a391b471dd44d",
-      "chars": 792
+      "fetched_at": "2026-12-03T08:54:57+07:00",
+      "sha256": "ad617af8d027799c12777d0633ca153f4144d6d2440a0d08a9ea5d1c207f58cf",
+      "chars": 894
+    },
+    {
+      "site": "fbb",
+      "url": "https://fbb.hcmus.edu.vn/thoi-khoa-bieu-hoc-ky-1/2026-2027-chuong-trinh-de-an.html",
+      "title": "THỜI KHÓA BIỂU HỌC KỲ 1/2026-2027 CHƯƠNG TRÌNH ĐỀ ÁN",
+      "file": "fbb/thoi-khoa-bieu-hoc-ky-1-2026-2027-chuong-trinh-de-an-html-a5e09c.md",
+      "fetched_at": "2026-12-03T08:54:59+07:00",
+      "sha256": "1b44e7c512f5bb3bc15b2b4cd604a822bd62bafbcee4ee402d46c268b3fdd39d",
+      "chars": 893
     },
     {
       "site": "fbb",
@@ -312,17 +429,17 @@
       "url": "https://fbb.hcmus.edu.vn/thoi-khoa-bieu-hoc-ky-2/2025-2026-chuong-trinh-chuan.html",
       "title": "THỜI KHÓA BIỂU HỌC KỲ 2/2025-2026 CHƯƠNG TRÌNH CHUẨN",
       "file": "fbb/thoi-khoa-bieu-hoc-ky-2-2025-2026-chuong-trinh-chuan-html-bcdd7e.md",
-      "fetched_at": "2026-11-09T00:18:57+07:00",
-      "sha256": "4593f5d21a602f24e4a4a55a21555d933b10ec5b74053a94c8e013ff4b6b8236",
-      "chars": 1032
+      "fetched_at": "2026-12-03T08:54:41+07:00",
+      "sha256": "5deb6c693a7748fa1674ba079c4c95e93abc0975e9d6155323cb4c206ff9a1f7",
+      "chars": 1134
     },
     {
       "site": "fbb",
       "url": "https://fbb.hcmus.edu.vn/thoi-khoa-bieu-hoc-ky-2/2025-2026-chuong-trinh-de-an.html",
       "title": "THỜI KHÓA BIỂU HỌC KỲ 2/2025-2026 CHƯƠNG TRÌNH ĐỀ ÁN",
       "file": "fbb/thoi-khoa-bieu-hoc-ky-2-2025-2026-chuong-trinh-de-an-html-944251.md",
-      "fetched_at": "2026-11-09T00:18:55+07:00",
-      "sha256": "1403be3fa98d1f83066f0c4191c415982863d89d7a7b9a3e8ba3bac799809581",
+      "fetched_at": "2026-12-03T08:54:39+07:00",
+      "sha256": "cb050d384235b7609f289f6d075b4a0f4f4f63699b77225b104a8d87d0c8d353",
       "chars": 801
     },
     {
@@ -330,18 +447,18 @@
       "url": "https://fbb.hcmus.edu.vn/thoi-khoa-bieu-hoc-ky-3/2025-2026-chuong-trinh-de-an.html",
       "title": "THỜI KHÓA BIỂU HỌC KỲ 3/2025-2026 CHƯƠNG TRÌNH ĐỀ ÁN",
       "file": "fbb/thoi-khoa-bieu-hoc-ky-3-2025-2026-chuong-trinh-de-an-html-0a3618.md",
-      "fetched_at": "2026-11-09T00:18:49+07:00",
-      "sha256": "454ffc4f449880c99e8b8c04ecf0a9667c98f2dfcb34f3fd9afe216b6998d061",
-      "chars": 1029
+      "fetched_at": "2026-12-03T08:54:33+07:00",
+      "sha256": "7eba9f8d9d1cf2b9392facc44d8475d90c0aced5c55bb795f28aaab571a7922b",
+      "chars": 1131
     },
     {
       "site": "fbb",
       "url": "https://fbb.hcmus.edu.vn/tin-tuc.html",
       "title": "Tin tức",
       "file": "fbb/tin-tuc-html-9916c6.md",
-      "fetched_at": "2026-11-09T00:19:07+07:00",
-      "sha256": "29b341ba56424dabc0c92c412785c58d510a6c1e7b99aecc816fe6083efecc35",
-      "chars": 1485
+      "fetched_at": "2026-12-03T08:54:55+07:00",
+      "sha256": "a67513513f91f3ce685da2bec2e45443cb4b086a2997675b5e744d79c9a4bd33",
+      "chars": 1665
     },
     {
       "site": "fbb",
@@ -357,9 +474,9 @@
       "url": "https://fbb.hcmus.edu.vn/xoa-ngheo.html",
       "title": "Xóa nghèo",
       "file": "fbb/xoa-ngheo-html-73725e.md",
-      "fetched_at": "2026-11-09T00:19:53+07:00",
-      "sha256": "b8c5040e6fcbc6673d6e981548bd6d6fd9193efac62a34066b2cbdd5b295154b",
-      "chars": 1980
+      "fetched_at": "2026-12-03T08:55:36+07:00",
+      "sha256": "b8a02a16404ab9aefc06c6272c411837ce06b32a2aba704c80d95105f88e6445",
+      "chars": 1850
     },
     {
       "site": "fit",
@@ -528,18 +645,18 @@
       "url": "https://www.fit.hcmus.edu.vn/gioi-thieu/thong-tin-doi-ngu",
       "title": "Thông tin đội ngũ - Khoa Công Nghệ Thông Tin - Trường ĐH KHTN, ĐHQG-HCM",
       "file": "fit/gioi-thieu-thong-tin-doi-ngu-02cc82.md",
-      "fetched_at": "2026-11-09T00:04:53+07:00",
-      "sha256": "5142ffa991bd78fe09d7e0dd9a8a258edadb1d44071ce44ba8e3043a1ba09c0e",
-      "chars": 6340
+      "fetched_at": "2026-12-03T08:25:37+07:00",
+      "sha256": "2897faadf9ffac8fa92493c1b1a43583846dc80178ebe4ed06a045621f4cd6e6",
+      "chars": 6320
     },
     {
       "site": "fit",
       "url": "https://www.fit.hcmus.edu.vn/",
       "title": "Trang chủ - Khoa Công Nghệ Thông Tin - Trường ĐH KHTN, ĐHQG-HCM",
       "file": "fit/home-4edf0d.md",
-      "fetched_at": "2026-11-09T01:04:40+07:00",
-      "sha256": "8b2dd517cdd1cc0f42820195299276992abe463a19f22218295ccec46214465b",
-      "chars": 55613
+      "fetched_at": "2026-12-03T08:25:33+07:00",
+      "sha256": "eb2b086a982ae1dd589305423e61e1808b352a591083ef075f4e1b905638cfee",
+      "chars": 55751
     },
     {
       "site": "fit",
@@ -555,18 +672,18 @@
       "url": "https://www.fit.hcmus.edu.vn/nghien-cuu/cong-trinh-khoa-hoc",
       "title": "Công trình NCKH - Khoa Công Nghệ Thông Tin - Trường ĐH KHTN, ĐHQG-HCM",
       "file": "fit/nghien-cuu-cong-trinh-khoa-hoc-d0c6e1.md",
-      "fetched_at": "2026-11-09T00:52:42+07:00",
-      "sha256": "e3fefd3b9b97ad30e842d3bf9e7c2e8d369d2535c3c7d49e46f980c64e10b847",
-      "chars": 26210
+      "fetched_at": "2026-12-03T08:53:32+07:00",
+      "sha256": "c793add2a473d4b8df86b7c98f464945c15145fbfccc5a84fedddd981ba23869",
+      "chars": 33948
     },
     {
       "site": "fit",
       "url": "https://www.fit.hcmus.edu.vn/nghien-cuu/nhom-nghien-cuu",
       "title": "Nhóm nghiên cứu - Khoa Công Nghệ Thông Tin - Trường ĐH KHTN, ĐHQG-HCM",
       "file": "fit/nghien-cuu-nhom-nghien-cuu-3c0008.md",
-      "fetched_at": "2026-11-09T01:04:59+07:00",
-      "sha256": "d81d8d4b24bfc99f6bd5a14d751c591a1744d2b1dbd5cb49be40f4f5e44db57f",
-      "chars": 662
+      "fetched_at": "2026-12-03T08:53:25+07:00",
+      "sha256": "f7fd202bbb5314c78ca122b39ba19a98d08c39c0f20b0abe49178db717e802c8",
+      "chars": 712
     },
     {
       "site": "fit",
@@ -807,9 +924,9 @@
       "url": "https://hcmus.edu.vn/category/dao-tao/dai-hoc/thong-tin-danh-cho-sinh-vien/",
       "title": "Thông tin dành cho sinh viên - Trường Đại học Khoa học tự nhiên, ĐHQG-HCM",
       "file": "hcmus/category-dao-tao-dai-hoc-thong-tin-danh-cho-sinh-vien-912dc2.md",
-      "fetched_at": "2026-11-09T01:13:01+07:00",
-      "sha256": "ce3bc98d8d3ab20863f8f1bf118a6f4807bc1a51ef44722d0d2a0c021a4bffb0",
-      "chars": 3428
+      "fetched_at": "2026-12-03T08:44:55+07:00",
+      "sha256": "ce6587f86e3289bbd68bca7c648f6482fcdf5079b64b5175ca401b03d9e902bd",
+      "chars": 3386
     },
     {
       "site": "hcmus",
@@ -825,17 +942,17 @@
       "url": "https://hcmus.edu.vn/category/dao-tao/sau-dai-hoc/chuong-trinh-dao-tao-sau-dai-hoc/",
       "title": "Chương trình đào tạo sau đại học - Trường Đại học Khoa học tự nhiên, ĐHQG-HCM",
       "file": "hcmus/category-dao-tao-sau-dai-hoc-chuong-trinh-dao-tao-sau-dai-hoc-33eaf3.md",
-      "fetched_at": "2026-11-09T01:13:21+07:00",
-      "sha256": "3b75f150ce7155da1a3e4514131f9620b7b1801720ee5bd0ccd8ba5e6d6f7b11",
-      "chars": 4054
+      "fetched_at": "2026-12-03T08:46:05+07:00",
+      "sha256": "851549ad4a5ea07b7a01dd4b62bfef1409912ad4fbc5388e5c79a67503956de2",
+      "chars": 4018
     },
     {
       "site": "hcmus",
       "url": "https://hcmus.edu.vn/chuong-trinh-dao-tao-trinh-do-dai-hoc-khoa-2024/",
       "title": "Chương trình đào tạo trình độ đại học Khóa 2024 - Trường Đại học Khoa học tự nhiên, ĐHQG-HCM",
       "file": "hcmus/chuong-trinh-dao-tao-trinh-do-dai-hoc-khoa-2024-0ca6b0.md",
-      "fetched_at": "2026-11-09T01:13:41+07:00",
-      "sha256": "19fc7849dfd241820253ce7c94372ad6f30a2db0dd34b040491b9d979957ebd5",
+      "fetched_at": "2026-12-03T08:45:46+07:00",
+      "sha256": "3ebf25e3e1de4b1e8cbe3fa99272130271e20aef3bc93c3bbec7628614b43110",
       "chars": 1178
     },
     {
@@ -843,8 +960,8 @@
       "url": "https://hcmus.edu.vn/chuong-trinh-ket-noi-dao-tao-nganh-kinh-te-dat-dai-giua-truong-dai-hoc-khoa-hoc-tu-nhien-dhqg-hcm-va-truong-dai-hoc-kinh-te-luat-dhqg-hcm/",
       "title": "Chương trình kết nối đào tạo ngành Kinh tế đất đai giữa Trường Đại học Khoa học tự nhiên và Trường Đại học Kinh tế – Luật - Trường Đại học Khoa học tự nhiên, ĐHQG-HCM",
       "file": "hcmus/chuong-trinh-ket-noi-dao-tao-nganh-kinh-te-dat-dai-giua-truong-dai-hoc-khoa-hoc--472791.md",
-      "fetched_at": "2026-11-09T01:13:51+07:00",
-      "sha256": "ecc97f2ddbcc222bf188f87bd5697989d7b9730cd3eeb3c0ab66124f9a006e08",
+      "fetched_at": "2026-12-03T08:46:44+07:00",
+      "sha256": "daa16f45cc0173022d38d873df51b957689ffb2ee69f079197524de052241392",
       "chars": 2635
     },
     {
@@ -906,9 +1023,9 @@
       "url": "https://hcmus.edu.vn/",
       "title": "University of Science - VNUHCM",
       "file": "hcmus/home-f7bd75.md",
-      "fetched_at": "2026-11-09T01:12:41+07:00",
-      "sha256": "9020c85894a974bcf96b596db9e22ed604e3314ce729cc0f1d5e278fc975cf75",
-      "chars": 2844
+      "fetched_at": "2026-12-03T08:44:34+07:00",
+      "sha256": "36c1486d3662521f9402c18811c86f8afbefc51f79b7b50a1f38509f6d3f8e0f",
+      "chars": 2196
     },
     {
       "site": "hcmus",
@@ -933,8 +1050,8 @@
       "url": "https://hcmus.edu.vn/postech-call-for-2026-postech-summer-program-research-intensive/",
       "title": "[POSTECH] Call for 2026 POSTECH Summer Program (Research Intensive) - Trường Đại học Khoa học tự nhiên, ĐHQG-HCM",
       "file": "hcmus/postech-call-for-2026-postech-summer-program-research-intensive-1eea72.md",
-      "fetched_at": "2026-11-09T01:14:11+07:00",
-      "sha256": "97f7a4629b329dedcc6e8c280e1d0755d7e1e89f9aa7502cdcf9099a8e3fe36e",
+      "fetched_at": "2026-12-03T08:47:03+07:00",
+      "sha256": "e133493c18af43e3405626c621cdbec346f9558cee69045c375a7793b4859e6e",
       "chars": 3268
     },
     {
@@ -942,297 +1059,333 @@
       "url": "https://hcmus.edu.vn/thong-bao-buoi-noi-chuyen-gioi-thieu-chuong-trinh-vef-2-0-hoc-ky-fall-2027/",
       "title": "[THÔNG BÁO] BUỔI NÓI CHUYỆN GIỚI THIỆU CHƯƠNG TRÌNH VEF 2.0 – HỌC KỲ FALL 2027 - Trường Đại học Khoa học tự nhiên, ĐHQG-HCM",
       "file": "hcmus/thong-bao-buoi-noi-chuyen-gioi-thieu-chuong-trinh-vef-2-0-hoc-ky-fall-2027-878cf2.md",
-      "fetched_at": "2026-11-09T01:14:01+07:00",
-      "sha256": "65948ad3827ad0995682038156608c90a4689ec30139ce52b9ae60dd5b3ee192",
+      "fetched_at": "2026-12-03T08:46:57+07:00",
+      "sha256": "71942b7615623eb53d39f5f15e0c42e4bd5e51435f1857b9d80c8652ab41f305",
       "chars": 2406
+    },
+    {
+      "site": "hcmus",
+      "url": "https://hcmus.edu.vn/thong-bao-dang-ky-hoc-phan-hoc-ky-2-nam-hoc-2026-2027-chuong-trinh-chat-luong-cao-tang-cuong-tieng-anh-va-viet-phap/",
+      "title": "Thông báo đăng ký học phần học kỳ 2 năm học 2026-2027 – Chương trình Chất lượng cao, Tăng cường tiếng Anh và Việt – Pháp - Trường Đại học Khoa học tự nhiên, ĐHQG-HCM",
+      "file": "hcmus/thong-bao-dang-ky-hoc-phan-hoc-ky-2-nam-hoc-2026-2027-chuong-trinh-chat-luong-ca-b541dd.md",
+      "fetched_at": "2026-12-03T08:46:24+07:00",
+      "sha256": "da12a6e57ad6cab4866bb64951f5982c5e3fd518eca91c302e8759f552264db5",
+      "chars": 2550
+    },
+    {
+      "site": "hcmus",
+      "url": "https://hcmus.edu.vn/thong-bao-danh-gia-mon-hoc-danh-cho-sinh-vien-chuong-trinh-de-an/",
+      "title": "Thông báo đánh giá môn học dành cho sinh viên chương trình đề án - Trường Đại học Khoa học tự nhiên, ĐHQG-HCM",
+      "file": "hcmus/thong-bao-danh-gia-mon-hoc-danh-cho-sinh-vien-chuong-trinh-de-an-9b27ee.md",
+      "fetched_at": "2026-12-03T08:46:34+07:00",
+      "sha256": "c938812462a6cd0ce38c714dace146cdd34773d2d1aaa966dff8d55eadb9e9c0",
+      "chars": 415
     },
     {
       "site": "hcmus",
       "url": "https://hcmus.edu.vn/thong-bao-nop-ho-so-xet-tot-nghiep-dai-hoc-he-chinh-quy-cac-chuong-trinh-cho-cac-dot-cong-bo-danh-sach-tot-nghiep-thang-9-10-va-11-nam-2025/",
       "title": "Thông báo nộp hồ sơ xét tốt nghiệp đại học hệ chính quy các chương trình cho các đợt công bố danh sách tốt nghiệp tháng 9, 10 và 11 năm 2025 - Trường Đại học Khoa học tự nhiên, ĐHQG-HCM",
       "file": "hcmus/thong-bao-nop-ho-so-xet-tot-nghiep-dai-hoc-he-chinh-quy-cac-chuong-trinh-cho-cac-8fa67f.md",
-      "fetched_at": "2026-11-09T01:13:31+07:00",
-      "sha256": "358e93f6c36b7e8bdd99e4366e5062a5cfd2d2ef54a1e4f2470d426af1a4baf7",
+      "fetched_at": "2026-12-03T08:46:14+07:00",
+      "sha256": "70ee79cea1401506211b544ba4615f755df61c43f158043b1df07568e5b6ce14",
       "chars": 8919
+    },
+    {
+      "site": "hcmus",
+      "url": "https://hcmus.edu.vn/thong-bao-nop-hoc-phi-hoc-ky-1-2026-2027-chuong-trinh-de-an/",
+      "title": "Thông báo nộp học phí học kỳ 1/2026-2027, chương trình đề án - Trường Đại học Khoa học tự nhiên, ĐHQG-HCM",
+      "file": "hcmus/thong-bao-nop-hoc-phi-hoc-ky-1-2026-2027-chuong-trinh-de-an-a3141f.md",
+      "fetched_at": "2026-12-03T08:45:23+07:00",
+      "sha256": "aeefaa6890fb5ebc87bcf6c8495c64db07b5408758a25017a9d965bf8478f707",
+      "chars": 536
+    },
+    {
+      "site": "hcmus",
+      "url": "https://hcmus.edu.vn/thong-bao-thu-hoc-phi-hoc-ky-2-nam-hoc-2025-2026-doi-voi-sinh-vien-trinh-do-dai-hoc-cac-chuong-trinh-theo-de-an/",
+      "title": "Thông báo thu học phí học kỳ 2 năm học 2025-2026 đối với sinh viên trình độ đại học các chương trình theo đề án - Trường Đại học Khoa học tự nhiên, ĐHQG-HCM",
+      "file": "hcmus/thong-bao-thu-hoc-phi-hoc-ky-2-nam-hoc-2025-2026-doi-voi-sinh-vien-trinh-do-dai--ed5d4a.md",
+      "fetched_at": "2026-12-03T08:45:34+07:00",
+      "sha256": "aba454d13877e7ce0ed24b68ae7f2fd89c21f3f65fb5932661e4a547bb37ce40",
+      "chars": 4965
     },
     {
       "site": "math",
       "url": "https://www.math.hcmus.edu.vn/dao-tao-dai-hoc/chuong-trinh-chuan",
       "title": "Khoa Toán - Tin học - Chương trình chuẩn",
       "file": "math/dao-tao-dai-hoc-chuong-trinh-chuan-682271.md",
-      "fetched_at": "2026-11-09T00:18:30+07:00",
-      "sha256": "1a0dd179063e74a193ee944eb101066df3c716fc48a75200367a71693cbbbe31",
-      "chars": 4084
+      "fetched_at": "2026-12-03T08:55:57+07:00",
+      "sha256": "d41733193fbbbbdcd7341760326b9deaff47579d7a8005753f5ef93827180ad2",
+      "chars": 4128
     },
     {
       "site": "math",
       "url": "https://www.math.hcmus.edu.vn/dao-tao-dai-hoc/chuong-trinh-chuan/nganh-khoa-hoc-du-lieu",
       "title": "Khoa Toán - Tin học - Ngành Khoa học dữ liệu",
       "file": "math/dao-tao-dai-hoc-chuong-trinh-chuan-nganh-khoa-hoc-du-lieu-532ddd.md",
-      "fetched_at": "2026-11-09T00:18:40+07:00",
-      "sha256": "b173d7019906ff806faaaa4d9006d0249f869f45be71e4341d111b7a13146f6d",
-      "chars": 4759
+      "fetched_at": "2026-12-03T08:56:07+07:00",
+      "sha256": "8e87cc804556de5ca374bcf89e6dceb73d8b018acf39297e4e11347c4db657a3",
+      "chars": 4803
     },
     {
       "site": "math",
       "url": "https://www.math.hcmus.edu.vn/dao-tao-dai-hoc/chuong-trinh-chuan/nganh-thong-ke",
       "title": "Khoa Toán - Tin học - Ngành Thống kê",
       "file": "math/dao-tao-dai-hoc-chuong-trinh-chuan-nganh-thong-ke-635940.md",
-      "fetched_at": "2026-11-09T00:18:42+07:00",
-      "sha256": "f7ab05a147946030af2f51d8adad118d0a2d289a5c4ababb19cee9a9d0b0e63e",
-      "chars": 4399
+      "fetched_at": "2026-12-03T08:56:09+07:00",
+      "sha256": "73deabd29ac4a57fbe413f8cbaf91c35d088556ebb1e39e391ac04d8dd4eaad4",
+      "chars": 4443
     },
     {
       "site": "math",
       "url": "https://www.math.hcmus.edu.vn/dao-tao-dai-hoc/chuong-trinh-chuan/nganh-toan-hoc",
       "title": "Khoa Toán - Tin học - Ngành Toán học",
       "file": "math/dao-tao-dai-hoc-chuong-trinh-chuan-nganh-toan-hoc-295924.md",
-      "fetched_at": "2026-11-09T00:18:34+07:00",
-      "sha256": "1ce1d865a04a9223730b39bf3c559308e7d61731a2e5b3198317e03bfca82298",
-      "chars": 4232
+      "fetched_at": "2026-12-03T08:56:01+07:00",
+      "sha256": "b25033719dda1214796ffad0dfb39fd583ddda5b787cce60cedf5aa35cebc60f",
+      "chars": 4276
     },
     {
       "site": "math",
       "url": "https://www.math.hcmus.edu.vn/dao-tao-dai-hoc/chuong-trinh-chuan/nganh-toan-tin",
       "title": "Khoa Toán - Tin học - Ngành Toán tin",
       "file": "math/dao-tao-dai-hoc-chuong-trinh-chuan-nganh-toan-tin-4800ab.md",
-      "fetched_at": "2026-11-09T00:18:36+07:00",
-      "sha256": "a7f34db76e29843c3bcd2f65c69d819aa73afbf5759a0495857c4bbe1c44b7b2",
-      "chars": 4439
+      "fetched_at": "2026-12-03T08:56:03+07:00",
+      "sha256": "66f2fe5fd559c4415dfedea7811653d3f95f8f93f7032f30326b44bd1cd5708d",
+      "chars": 4483
     },
     {
       "site": "math",
       "url": "https://www.math.hcmus.edu.vn/dao-tao-dai-hoc/chuong-trinh-chuan/nganh-toan-ung-dung",
       "title": "Khoa Toán - Tin học - Ngành Toán ứng dụng",
       "file": "math/dao-tao-dai-hoc-chuong-trinh-chuan-nganh-toan-ung-dung-0c68be.md",
-      "fetched_at": "2026-11-09T00:18:38+07:00",
-      "sha256": "f2b21cdb2bd9a181fed12c781896681fc67df6dbebb24ee41187ce3f60ea37c7",
-      "chars": 4571
+      "fetched_at": "2026-12-03T08:56:05+07:00",
+      "sha256": "e7a67d01786225e33c1d6a4996619e57fa30d49fea96e94e1f8c6191230aa4a2",
+      "chars": 4615
     },
     {
       "site": "math",
       "url": "https://www.math.hcmus.edu.vn/dao-tao-dai-hoc/chuong-trinh-cntn",
       "title": "Khoa Toán - Tin học - Cử nhân tài năng",
       "file": "math/dao-tao-dai-hoc-chuong-trinh-cntn-0b5566.md",
-      "fetched_at": "2026-11-09T00:21:50+07:00",
-      "sha256": "e863eaf9006806c3283398ba9d887f3fcd6b1ecc86c77960638cc5c3229178a9",
-      "chars": 6086
+      "fetched_at": "2026-12-03T08:56:54+07:00",
+      "sha256": "b3ee250dfab152fb77dc00d5e44c6b11cb740f6ab697cc8e3ef37fc5a9e854a0",
+      "chars": 6130
     },
     {
       "site": "math",
       "url": "https://www.math.hcmus.edu.vn/dao-tao-dai-hoc/chuong-trinh-tcta",
       "title": "Khoa Toán - Tin học - Tăng cường tiếng Anh",
       "file": "math/dao-tao-dai-hoc-chuong-trinh-tcta-3dbc51.md",
-      "fetched_at": "2026-11-09T00:21:52+07:00",
-      "sha256": "23803ff352b36b92181a2243f79dcd047a6a215d86c8e700bb3f787769bedace",
-      "chars": 2572
+      "fetched_at": "2026-12-03T08:56:56+07:00",
+      "sha256": "84bdbf3dbb93987a1f3d475a0b6fa968a886a834f52d00592aa03327ff0fe71c",
+      "chars": 2616
     },
     {
       "site": "math",
       "url": "https://www.math.hcmus.edu.vn/dao-tao-dai-hoc/chuong-trinh-tcta/nganh-khoa-hoc-du-lieu",
       "title": "Khoa Toán - Tin học - Ngành Khoa học dữ liệu",
       "file": "math/dao-tao-dai-hoc-chuong-trinh-tcta-nganh-khoa-hoc-du-lieu-e32e7d.md",
-      "fetched_at": "2026-11-09T00:18:48+07:00",
-      "sha256": "6735a81072d70c300ebda9951fabe281a4c9338d1a3d2ce8f2ff0e7ba945988d",
-      "chars": 4749
+      "fetched_at": "2026-12-03T08:56:15+07:00",
+      "sha256": "e69425990065160e1929c235297bf8c874adaff29ea7e9adf250957c009f72d5",
+      "chars": 4793
     },
     {
       "site": "math",
       "url": "https://www.math.hcmus.edu.vn/dao-tao-dai-hoc/chuong-trinh-tcta/nganh-toan-tin",
       "title": "Khoa Toán - Tin học - Ngành Toán tin",
       "file": "math/dao-tao-dai-hoc-chuong-trinh-tcta-nganh-toan-tin-a58f6c.md",
-      "fetched_at": "2026-11-09T00:18:44+07:00",
-      "sha256": "768023c811d1191fce35587a4b586f020266c8aa6bc8c544a89071a1f0ac531d",
-      "chars": 4446
+      "fetched_at": "2026-12-03T08:56:11+07:00",
+      "sha256": "ba76491aad5253b11672c6a6d55e3ff2ddeebe33036e0d487331ab74d6a25dff",
+      "chars": 4490
     },
     {
       "site": "math",
       "url": "https://www.math.hcmus.edu.vn/dao-tao-dai-hoc/chuong-trinh-tcta/nganh-toan-ung-dung",
       "title": "Khoa Toán - Tin học - Ngành Toán ứng dụng",
       "file": "math/dao-tao-dai-hoc-chuong-trinh-tcta-nganh-toan-ung-dung-8627ed.md",
-      "fetched_at": "2026-11-09T00:18:46+07:00",
-      "sha256": "e54aabf33e7f0ef7ffcc53493c21c3425f1da9b88388ac036a2f5856e20e6a70",
-      "chars": 4040
+      "fetched_at": "2026-12-03T08:56:13+07:00",
+      "sha256": "e579a12cd8706e9cd5c1beb20a928c07ead4ebabaa4c0ee383bd80628041a2f4",
+      "chars": 4084
     },
     {
       "site": "math",
       "url": "https://www.math.hcmus.edu.vn/en/dao-tao-dai-hoc/chuong-trinh-chuan/nganh-khoa-hoc-du-lieu",
       "title": "Faculty of Mathematics and Computer Science - Ngành Khoa học dữ liệu",
       "file": "math/en-dao-tao-dai-hoc-chuong-trinh-chuan-nganh-khoa-hoc-du-lieu-d2b79c.md",
-      "fetched_at": "2026-11-09T00:21:26+07:00",
-      "sha256": "b173d7019906ff806faaaa4d9006d0249f869f45be71e4341d111b7a13146f6d",
-      "chars": 4783
+      "fetched_at": "2026-12-03T08:56:30+07:00",
+      "sha256": "396183debba4d0c1c837842a795e2ddb290801d8ebc865cc384fca04570f7c61",
+      "chars": 4823
     },
     {
       "site": "math",
       "url": "https://www.math.hcmus.edu.vn/en/dao-tao-dai-hoc/chuong-trinh-chuan/nganh-thong-ke",
       "title": "Faculty of Mathematics and Computer Science - Ngành Thống kê",
       "file": "math/en-dao-tao-dai-hoc-chuong-trinh-chuan-nganh-thong-ke-6ea777.md",
-      "fetched_at": "2026-11-09T00:21:28+07:00",
-      "sha256": "f7ab05a147946030af2f51d8adad118d0a2d289a5c4ababb19cee9a9d0b0e63e",
-      "chars": 4423
+      "fetched_at": "2026-12-03T08:56:32+07:00",
+      "sha256": "2baa3eee8d897b5149f5387b2a4079204c96b45d4f922446999008e7eb5dbb44",
+      "chars": 4463
     },
     {
       "site": "math",
       "url": "https://www.math.hcmus.edu.vn/en/dao-tao-dai-hoc/chuong-trinh-chuan/nganh-toan-hoc",
       "title": "Faculty of Mathematics and Computer Science - Ngành Toán học",
       "file": "math/en-dao-tao-dai-hoc-chuong-trinh-chuan-nganh-toan-hoc-c1e543.md",
-      "fetched_at": "2026-11-09T00:21:20+07:00",
-      "sha256": "1ce1d865a04a9223730b39bf3c559308e7d61731a2e5b3198317e03bfca82298",
-      "chars": 4256
+      "fetched_at": "2026-12-03T08:56:24+07:00",
+      "sha256": "216b2d9de53d170454eec5a1d3f40613b9a866a247364924b9c6eb7d275d1f27",
+      "chars": 4296
     },
     {
       "site": "math",
       "url": "https://www.math.hcmus.edu.vn/en/dao-tao-dai-hoc/chuong-trinh-chuan/nganh-toan-tin",
       "title": "Faculty of Mathematics and Computer Science - Ngành Toán tin",
       "file": "math/en-dao-tao-dai-hoc-chuong-trinh-chuan-nganh-toan-tin-e82194.md",
-      "fetched_at": "2026-11-09T00:21:22+07:00",
-      "sha256": "a7f34db76e29843c3bcd2f65c69d819aa73afbf5759a0495857c4bbe1c44b7b2",
-      "chars": 4463
+      "fetched_at": "2026-12-03T08:56:26+07:00",
+      "sha256": "758b20e92716f898b41ec60f913660d8ff9dafaa51d6131cdacbb5a15840e211",
+      "chars": 4503
     },
     {
       "site": "math",
       "url": "https://www.math.hcmus.edu.vn/en/dao-tao-dai-hoc/chuong-trinh-chuan/nganh-toan-ung-dung",
       "title": "Faculty of Mathematics and Computer Science - Ngành Toán ứng dụng",
       "file": "math/en-dao-tao-dai-hoc-chuong-trinh-chuan-nganh-toan-ung-dung-e7d5ff.md",
-      "fetched_at": "2026-11-09T00:21:24+07:00",
-      "sha256": "f2b21cdb2bd9a181fed12c781896681fc67df6dbebb24ee41187ce3f60ea37c7",
-      "chars": 4595
+      "fetched_at": "2026-12-03T08:56:28+07:00",
+      "sha256": "5429667c12d78280f55e8ca548e592522138aafd18bc164d24d9a64088155391",
+      "chars": 4635
     },
     {
       "site": "math",
       "url": "https://www.math.hcmus.edu.vn/en/dao-tao-dai-hoc/chuong-trinh-tcta/nganh-khoa-hoc-du-lieu",
       "title": "Faculty of Mathematics and Computer Science - Ngành Khoa học dữ liệu",
       "file": "math/en-dao-tao-dai-hoc-chuong-trinh-tcta-nganh-khoa-hoc-du-lieu-5c2f59.md",
-      "fetched_at": "2026-11-09T00:21:34+07:00",
-      "sha256": "6735a81072d70c300ebda9951fabe281a4c9338d1a3d2ce8f2ff0e7ba945988d",
-      "chars": 4773
+      "fetched_at": "2026-12-03T08:56:38+07:00",
+      "sha256": "973b43f9967bf36300c0b1f7e2878ffd27b8aa64689afaa38fcbd7e027dfbe04",
+      "chars": 4813
     },
     {
       "site": "math",
       "url": "https://www.math.hcmus.edu.vn/en/dao-tao-dai-hoc/chuong-trinh-tcta/nganh-toan-tin",
       "title": "Faculty of Mathematics and Computer Science - Ngành Toán tin",
       "file": "math/en-dao-tao-dai-hoc-chuong-trinh-tcta-nganh-toan-tin-206680.md",
-      "fetched_at": "2026-11-09T00:21:30+07:00",
-      "sha256": "768023c811d1191fce35587a4b586f020266c8aa6bc8c544a89071a1f0ac531d",
-      "chars": 4470
+      "fetched_at": "2026-12-03T08:56:34+07:00",
+      "sha256": "d1185e7e0fe99556d580acf20d33951c0a229bef7739e76d269ed50531dfd999",
+      "chars": 4510
     },
     {
       "site": "math",
       "url": "https://www.math.hcmus.edu.vn/en/dao-tao-dai-hoc/chuong-trinh-tcta/nganh-toan-ung-dung",
       "title": "Faculty of Mathematics and Computer Science - Ngành Toán ứng dụng",
       "file": "math/en-dao-tao-dai-hoc-chuong-trinh-tcta-nganh-toan-ung-dung-243d3b.md",
-      "fetched_at": "2026-11-09T00:21:32+07:00",
-      "sha256": "e54aabf33e7f0ef7ffcc53493c21c3425f1da9b88388ac036a2f5856e20e6a70",
-      "chars": 4064
+      "fetched_at": "2026-12-03T08:56:36+07:00",
+      "sha256": "e75dd32380b5457110e647371408e57c789f620c70e94150bbf17ff1d47044de",
+      "chars": 4104
     },
     {
       "site": "math",
       "url": "https://www.math.hcmus.edu.vn/en/gioi-thieu/doi-ngu-chuyen-mon",
       "title": "Faculty of Mathematics and Computer Science - Đội ngũ chuyên môn",
       "file": "math/en-gioi-thieu-doi-ngu-chuyen-mon-3e8290.md",
-      "fetched_at": "2026-11-09T00:21:17+07:00",
-      "sha256": "8d63c6fa0c7161549f4daf58644fadc82b67dba0ec174e5aeffc891e5ecbc31b",
-      "chars": 4908
+      "fetched_at": "2026-12-03T08:56:20+07:00",
+      "sha256": "a224f78ad924f92cb4a992eea98daeee9cf932fd8ee32f80fabae9fb9684c61d",
+      "chars": 4947
     },
     {
       "site": "math",
       "url": "https://www.math.hcmus.edu.vn/gioi-thieu/bcn-khoa-bo-mon",
       "title": "Khoa Toán - Tin học - Ban chủ nhiệm Khoa và Bộ môn",
       "file": "math/gioi-thieu-bcn-khoa-bo-mon-cdcc75.md",
-      "fetched_at": "2026-11-09T00:18:22+07:00",
-      "sha256": "49d239bbaf2a9fb43766400e0fa6ca5edd11114943ab25d1fb2091343c32adc4",
-      "chars": 2701
+      "fetched_at": "2026-12-03T08:55:49+07:00",
+      "sha256": "efb1e1c4359e067fab01dcc702c0d09b6d14699bc590da207b97c91c14833587",
+      "chars": 2745
     },
     {
       "site": "math",
       "url": "https://www.math.hcmus.edu.vn/gioi-thieu/bo-phan-ho-tro",
       "title": "Khoa Toán - Tin học - Bộ phận hỗ trợ",
       "file": "math/gioi-thieu-bo-phan-ho-tro-812a46.md",
-      "fetched_at": "2026-11-09T00:21:38+07:00",
-      "sha256": "4e5adc8951b91de20ed07aebbc1afd31c8073ab7861903394c115803a6ef5d11",
-      "chars": 1612
+      "fetched_at": "2026-12-03T08:56:42+07:00",
+      "sha256": "f75ba75e8179850c3fa7606493b1af1f2802e869c9a1b39ab57e69d030230797",
+      "chars": 1657
     },
     {
       "site": "math",
       "url": "https://www.math.hcmus.edu.vn/gioi-thieu",
       "title": "Khoa Toán - Tin học - Giới thiệu",
       "file": "math/gioi-thieu-c4ae36.md",
-      "fetched_at": "2026-11-09T00:18:26+07:00",
-      "sha256": "3e99e3e839dd2b75e689c527feec2622bf3a2a982120491e942159f869b9ce14",
-      "chars": 3363
+      "fetched_at": "2026-12-03T08:55:53+07:00",
+      "sha256": "01af14953d506870a57af22ddd4b1c2efa24bb190b70cffb0e4272397434dca5",
+      "chars": 3407
     },
     {
       "site": "math",
       "url": "https://www.math.hcmus.edu.vn/gioi-thieu/doi-ngu-chuyen-mon",
       "title": "Khoa Toán - Tin học - Đội ngũ chuyên môn",
       "file": "math/gioi-thieu-doi-ngu-chuyen-mon-9b4abb.md",
-      "fetched_at": "2026-11-09T00:18:25+07:00",
-      "sha256": "8d63c6fa0c7161549f4daf58644fadc82b67dba0ec174e5aeffc891e5ecbc31b",
-      "chars": 4884
+      "fetched_at": "2026-12-03T08:55:52+07:00",
+      "sha256": "4d8dae0412f2a18683feec51b3935f3775b3992b5a13b20e93820bd01fbda7e3",
+      "chars": 4929
     },
     {
       "site": "math",
       "url": "https://www.math.hcmus.edu.vn/gioi-thieu/hoi-dong-khoa",
       "title": "Khoa Toán - Tin học - Hội đồng Khoa",
       "file": "math/gioi-thieu-hoi-dong-khoa-817230.md",
-      "fetched_at": "2026-11-09T00:21:36+07:00",
-      "sha256": "480571f283c4cd50713c66b8ef9e4699ef377589b0e2cf435de01d361c2fc0d6",
-      "chars": 1475
+      "fetched_at": "2026-12-03T08:56:40+07:00",
+      "sha256": "30d208b3a7642e6767df3a96021f6f7b832505784a4c06a9c6489b1e58733231",
+      "chars": 1519
     },
     {
       "site": "math",
       "url": "https://www.math.hcmus.edu.vn/gioi-thieu/lich-su-khoa",
       "title": "Khoa Toán - Tin học - Lịch sử hình thành và phát triển",
       "file": "math/gioi-thieu-lich-su-khoa-f46495.md",
-      "fetched_at": "2026-11-09T00:18:28+07:00",
-      "sha256": "ed96f999338002d46c4cc869feaf0c8a5a98240afac1d7b9871b5c9a3dbeb7cf",
-      "chars": 11717
+      "fetched_at": "2026-12-03T08:55:56+07:00",
+      "sha256": "2c13bfd92473252c4e88a9799d846993cc85d2623db096bbb9c524ad6951217a",
+      "chars": 11761
     },
     {
       "site": "math",
       "url": "https://www.math.hcmus.edu.vn/gioi-thieu/logo-khoa",
       "title": "Khoa Toán - Tin học - Biểu tượng Khoa",
       "file": "math/gioi-thieu-logo-khoa-8f0179.md",
-      "fetched_at": "2026-11-09T00:21:40+07:00",
-      "sha256": "f63bf469caf23c9b57c6f75e94911d21df2f16ad7862698f42fd207ff8e4a26d",
-      "chars": 2344
+      "fetched_at": "2026-12-03T08:56:44+07:00",
+      "sha256": "d2ae5a4c8b67f054ca33690053b4e34087a33356d7de95a100d949541a1e3a3b",
+      "chars": 2389
     },
     {
       "site": "math",
       "url": "https://www.math.hcmus.edu.vn/gioi-thieu/mot-so-tu-lieu-ve-khoa/2-t%C3%A0i-nguy%C3%AAn/470-quy%E1%BA%BFt-%C4%91%E1%BB%8Bnh-n%C4%83m-1995-%C4%91i%E1%BB%81u-%C4%91%E1%BB%99ng-c%C3%A1n-b%E1%BB%99-t%E1%BB%AB-khoa-to%C3%A1n-sang-th%C3%A0nh-l%E1%BA%ADp-khoa-c%C3%B4ng-ngh%E1%BB%87-th%C3%B4ng-tin",
       "title": "Khoa Toán - Tin học - Quyết định năm 1995 điều động cán bộ từ Khoa Toán sang thành lập Khoa Công nghệ thông tin",
       "file": "math/gioi-thieu-mot-so-tu-lieu-ve-khoa-2-t-c3-a0i-nguy-c3-aan-470-quy-e1-ba-bft-c4-91-d48a5a.md",
-      "fetched_at": "2026-11-09T00:21:44+07:00",
-      "sha256": "d53f8d04603693324daff372211cb618039f3d6510d52ae8dbdad1f087719b78",
-      "chars": 624
+      "fetched_at": "2026-12-03T08:56:48+07:00",
+      "sha256": "54374fce70e4ba15e1c79a09ce17741502c3c5908e5c3f75c45f5dbcc10e4eb2",
+      "chars": 669
     },
     {
       "site": "math",
       "url": "https://www.math.hcmus.edu.vn/gioi-thieu/mot-so-tu-lieu-ve-khoa/20-t%E1%BB%95-ch%E1%BB%A9c/51-b%C3%A0i-vi%E1%BA%BFt-v%E1%BB%81-gs-tskh-nguy%E1%BB%85n-cang",
       "title": "Khoa Toán - Tin học - Người cán bộ quân quản năm xưa",
       "file": "math/gioi-thieu-mot-so-tu-lieu-ve-khoa-20-t-e1-bb-95-ch-e1-bb-a9c-51-b-c3-a0i-vi-e1-b-94ab28.md",
-      "fetched_at": "2026-11-09T00:21:46+07:00",
-      "sha256": "89600443ed37a9c87a166d93e0eb9fa8096b54b975782a1f5739e7d6ff515813",
-      "chars": 13912
+      "fetched_at": "2026-12-03T08:56:50+07:00",
+      "sha256": "6be7b05e2e14d3e1bbbb0d5aca8c0de4e56ef2cbdfa9d41fb2e8a12ac2a82988",
+      "chars": 13956
     },
     {
       "site": "math",
       "url": "https://www.math.hcmus.edu.vn/gioi-thieu/mot-so-tu-lieu-ve-khoa",
       "title": "Khoa Toán - Tin học - Tư liệu về Khoa",
       "file": "math/gioi-thieu-mot-so-tu-lieu-ve-khoa-780f47.md",
-      "fetched_at": "2026-11-09T00:21:42+07:00",
-      "sha256": "e7564b6b9ebb3ca25f99a49c2f141c36fb3d1418ece0fc7a4199e810313483c7",
-      "chars": 787
+      "fetched_at": "2026-12-03T08:56:46+07:00",
+      "sha256": "6ba1eba4b7b02d2d94a0120b550567c10f480da21d0fc25877d4a6e688e07a69",
+      "chars": 831
     },
     {
       "site": "math",
       "url": "https://www.math.hcmus.edu.vn/",
       "title": "Khoa Toán - Tin học - Trang chủ",
       "file": "math/home-0c72ee.md",
-      "fetched_at": "2026-11-09T00:18:20+07:00",
-      "sha256": "064de5b53bc46041021e638d03b3a84799bc3a6e2e79a6aa6e6b7eed9bb4a9d3",
-      "chars": 5402
+      "fetched_at": "2026-12-03T08:55:47+07:00",
+      "sha256": "d0b70e1d12b4fe13fbcdc8ca36995b544516a286b34b2ebb4a79f8517b913501",
+      "chars": 6652
     },
     {
       "site": "math",
@@ -1257,27 +1410,27 @@
       "url": "https://www.math.hcmus.edu.vn/nghien-cuu",
       "title": "Khoa Toán - Tin học - Nghiên cứu",
       "file": "math/nghien-cuu-6b5aad.md",
-      "fetched_at": "2026-11-09T00:21:56+07:00",
-      "sha256": "6656bd3ed47135f9660b2f91190947ea24127a57d50b019f66f1a3ae5cb9a3b2",
-      "chars": 8295
+      "fetched_at": "2026-12-03T08:57:00+07:00",
+      "sha256": "2d7fcfdc43fbd2bb33c54e5813c891dcd3ddafc4fe55695ac74cbd8c9b527606",
+      "chars": 8339
     },
     {
       "site": "math",
       "url": "https://www.math.hcmus.edu.vn/nghien-cuu/cong-trinh-nghien-cuu",
       "title": "Khoa Toán - Tin học - Công trình nghiên cứu",
       "file": "math/nghien-cuu-cong-trinh-nghien-cuu-a5f79a.md",
-      "fetched_at": "2026-11-09T00:22:01+07:00",
-      "sha256": "4571614e64fd08fbcece296f259e96cd5feb42a15c28240636f437802a9d4871",
-      "chars": 2359
+      "fetched_at": "2026-12-03T08:57:04+07:00",
+      "sha256": "33321817c1cdec093fb7c69974e921e09f7d27ccf8508d9671448f87cdf03ebd",
+      "chars": 2403
     },
     {
       "site": "math",
       "url": "https://www.math.hcmus.edu.vn/nghien-cuu/huong-nghien-cuu",
       "title": "Khoa Toán - Tin học - Hướng/nhóm nghiên cứu",
       "file": "math/nghien-cuu-huong-nghien-cuu-c37dfc.md",
-      "fetched_at": "2026-11-09T00:21:58+07:00",
-      "sha256": "eee1cfda20156d8512fd46de9498c3ada4897a1fbccdd63321a1895cd1472b47",
-      "chars": 8317
+      "fetched_at": "2026-12-03T08:57:02+07:00",
+      "sha256": "05b8ac4ca08b58f916d2b9cffa963d6aba4e26500e8e7700fccca77c45e6b4c1",
+      "chars": 8361
     },
     {
       "site": "math",
@@ -1314,6 +1467,312 @@
       "fetched_at": "2026-11-09T00:22:04+07:00",
       "sha256": "1cb4439aff0b9ea62df60380e45035c46c2e3563796f6b2c3785726326db66ff",
       "chars": 2384
+    },
+    {
+      "site": "math",
+      "url": "https://www.math.hcmus.edu.vn/tin-tuc/tin-giao-vu/1455-th%C3%B4ng-b%C3%A1o-%C4%91%C4%83ng-k%C3%BD-thay-%C4%91%E1%BB%95i-chuy%C3%AAn-ng%C3%A0nh-%C4%91%E1%BB%91i-v%E1%BB%9Bi-sinh-vi%C3%AAn-kh%C3%B3a-2024",
+      "title": "Khoa Toán - Tin học - Thông báo đăng ký thay đổi chuyên ngành đối với sinh viên khóa 2024",
+      "file": "math/tin-tuc-tin-giao-vu-1455-th-c3-b4ng-b-c3-a1o-c4-91-c4-83ng-k-c3-bd-thay-c4-91-e1-e78a0b.md",
+      "fetched_at": "2026-12-03T08:57:06+07:00",
+      "sha256": "7a32d7df8a73b7abbc2e5c5641091a67178db3be39db723a22e1729f26f0af94",
+      "chars": 1204
+    },
+    {
+      "site": "math",
+      "url": "https://www.math.hcmus.edu.vn/tin-tuc/tin-nghien-cuu/1452-th%C3%B4ng-b%C3%A1o-t%E1%BB%95-ch%E1%BB%A9c-seminar-nh%C3%B3m-aben-t%E1%BB%B1-do,-nh%C3%B3m-t%E1%BB%B1-do-aben,-v%C3%A0-nh%C3%B3m-v%E1%BB%9Bi-c%C3%A1c-%C4%91i%E1%BB%81u-ki%E1%BB%87n-h%E1%BA%A1ng",
+      "title": "Khoa Toán - Tin học - Thông báo tổ chức Seminar \"Nhóm aben tự do, nhóm tự do aben, và nhóm với các điều kiện hạng\"",
+      "file": "math/tin-tuc-tin-nghien-cuu-1452-th-c3-b4ng-b-c3-a1o-t-e1-bb-95-ch-e1-bb-a9c-seminar--2cc9bb.md",
+      "fetched_at": "2026-12-03T08:57:12+07:00",
+      "sha256": "7309a5cc82b7a0c0dcb33bf1ef93aa863bd307a2269a4a2fc60fbcf197b733a3",
+      "chars": 2092
+    },
+    {
+      "site": "math",
+      "url": "https://www.math.hcmus.edu.vn/tin-tuc/tin-nghien-cuu/1453-mini-course-mixed-models-2026",
+      "title": "Khoa Toán - Tin học - Thống báo về Mini-course “Mixed Models: Theories and Applications”",
+      "file": "math/tin-tuc-tin-nghien-cuu-1453-mini-course-mixed-models-2026-cdefcd.md",
+      "fetched_at": "2026-12-03T08:57:10+07:00",
+      "sha256": "789894dcce30f01e0e266fb461477fe287d9fd59f3646155bfb45f2cf935d225",
+      "chars": 4046
+    },
+    {
+      "site": "math",
+      "url": "https://www.math.hcmus.edu.vn/tin-tuc/tin-nghien-cuu/1454-thong-bao-to-chuc-seminar-toan-hoc-tinh-toan-optimization-methods-and-applications-in-numerical-solvers-for-differential-equations",
+      "title": "Khoa Toán - Tin học - Thông báo tổ chức Seminar Toán học tính toán \"Optimization Methods And Applications In Numerical Solvers For Differential Equations\"",
+      "file": "math/tin-tuc-tin-nghien-cuu-1454-thong-bao-to-chuc-seminar-toan-hoc-tinh-toan-optimiz-0e8cba.md",
+      "fetched_at": "2026-12-03T08:57:08+07:00",
+      "sha256": "9dcc23fe6b759e55bcbb6a5046568caa9b13cff47a573b0549a7113a4ccc90ff",
+      "chars": 2795
+    },
+    {
+      "site": "stsv",
+      "url": "https://stsv.hcmus.edu.vn/chuan-dau-ra-ngoai-ngu",
+      "title": "Chuẩn đầu ra ngoại ngữ · Sổ tay Sinh viên",
+      "file": "stsv/chuan-dau-ra-ngoai-ngu-82ed4a.md",
+      "fetched_at": "2026-12-03T08:47:44+07:00",
+      "sha256": "8d011e80fe2be02b5535f462de16fa14c7bb62cf913c63c82930a7fe391cfa14",
+      "chars": 516
+    },
+    {
+      "site": "stsv",
+      "url": "https://stsv.hcmus.edu.vn/chuan-dau-ra-ngoai-ngu-theo-nganh-nhom-nganh",
+      "title": "Chuẩn đầu ra ngoại ngữ theo chương trình đào tạo (Khóa 2026) · Sổ tay Sinh viên",
+      "file": "stsv/chuan-dau-ra-ngoai-ngu-theo-nganh-nhom-nganh-401b70.md",
+      "fetched_at": "2026-12-03T08:49:44+07:00",
+      "sha256": "f46a6bf0df32a4e393728091c7cc2230024e229d5da5bd8f4cfb597aeb566222",
+      "chars": 483
+    },
+    {
+      "site": "stsv",
+      "url": "https://stsv.hcmus.edu.vn/chuong-trinh-dao-tao",
+      "title": "Chương trình đào tạo · Sổ tay Sinh viên",
+      "file": "stsv/chuong-trinh-dao-tao-43b161.md",
+      "fetched_at": "2026-12-03T08:49:04+07:00",
+      "sha256": "26b2329c60c3d593129dafb0373b82fa7e074cbf93feaa05959fd2316ee0540e",
+      "chars": 372
+    },
+    {
+      "site": "stsv",
+      "url": "https://stsv.hcmus.edu.vn/danh-muc-hoc-phan-mo-ta",
+      "title": "Danh mục học phần, mô tả · Sổ tay Sinh viên",
+      "file": "stsv/danh-muc-hoc-phan-mo-ta-0a6013.md",
+      "fetched_at": "2026-12-03T08:50:44+07:00",
+      "sha256": "0783fe4b4fff52bb25fc4952ba8e7216384ef8dd4265c62b8e057d2094916cf6",
+      "chars": 275
+    },
+    {
+      "site": "stsv",
+      "url": "https://stsv.hcmus.edu.vn/gioi-thieu-ve-dhqg-hcm",
+      "title": "Giới thiệu về ĐHQG-HCM · Sổ tay Sinh viên",
+      "file": "stsv/gioi-thieu-ve-dhqg-hcm-a822e3.md",
+      "fetched_at": "2026-12-03T08:49:54+07:00",
+      "sha256": "15d5d0f47da618532c6326ff05794f6d6cf8275b829fa22951cbfe83fe5c7660",
+      "chars": 1294
+    },
+    {
+      "site": "stsv",
+      "url": "https://stsv.hcmus.edu.vn/gioi-thieu-ve-khoa",
+      "title": "Giới thiệu về Khoa · Sổ tay Sinh viên",
+      "file": "stsv/gioi-thieu-ve-khoa-966521.md",
+      "fetched_at": "2026-12-03T08:50:14+07:00",
+      "sha256": "3b02b1573efde79ca71ef9df2d8dc734cc4afe0eceb9ebf7455cf38f3f570eb8",
+      "chars": 8653
+    },
+    {
+      "site": "stsv",
+      "url": "https://stsv.hcmus.edu.vn/gioi-thieu-ve-truong",
+      "title": "Giới thiệu về Trường · Sổ tay Sinh viên",
+      "file": "stsv/gioi-thieu-ve-truong-3e75c4.md",
+      "fetched_at": "2026-12-03T08:50:05+07:00",
+      "sha256": "f807d3dd46ce7ae99f7adc3e9bec1265ad90e0817cd589f6101b1c685b367be9",
+      "chars": 7035
+    },
+    {
+      "site": "stsv",
+      "url": "https://stsv.hcmus.edu.vn/he-thong-diem-ren-luyen",
+      "title": "Hệ thống điểm rèn luyện · Sổ tay Sinh viên",
+      "file": "stsv/he-thong-diem-ren-luyen-b9d701.md",
+      "fetched_at": "2026-12-03T08:48:24+07:00",
+      "sha256": "7f07dae4fa3d1a40918eac332e0c11deff9f4f5efc5e2263ffcfe9fd454b9d7e",
+      "chars": 2798
+    },
+    {
+      "site": "stsv",
+      "url": "https://stsv.hcmus.edu.vn/",
+      "title": "Sổ tay Sinh viên · Sổ tay Sinh viên",
+      "file": "stsv/home-60ae72.md",
+      "fetched_at": "2026-12-03T08:47:14+07:00",
+      "sha256": "7a54618c4e17fa4a07d57ad51fcf98dee9a4d11622a7dae52ab126f1bd9f9bbb",
+      "chars": 1852
+    },
+    {
+      "site": "stsv",
+      "url": "https://stsv.hcmus.edu.vn/ke-hoach-nam-hoc",
+      "title": "Kế hoạch năm học 2026 - 2027 · Sổ tay Sinh viên",
+      "file": "stsv/ke-hoach-nam-hoc-ae9727.md",
+      "fetched_at": "2026-12-03T08:49:14+07:00",
+      "sha256": "53974189a49e04c205756b23da8e0ea7e4272f2481d3f7ba385e1206dfb29552",
+      "chars": 319
+    },
+    {
+      "site": "stsv",
+      "url": "https://stsv.hcmus.edu.vn/khung-chuong-trinh",
+      "title": "Khung chương trình · Sổ tay Sinh viên",
+      "file": "stsv/khung-chuong-trinh-0ed643.md",
+      "fetched_at": "2026-12-03T08:50:34+07:00",
+      "sha256": "c09501fd88171fb21ed9e18ac288256c9e63ad8669223c3365f283acfec2e4de",
+      "chars": 339
+    },
+    {
+      "site": "stsv",
+      "url": "https://stsv.hcmus.edu.vn/nganh-chuyen-nganh-dao-tao",
+      "title": "Các ngành, các chuyên ngành đào tạo · Sổ tay Sinh viên",
+      "file": "stsv/nganh-chuyen-nganh-dao-tao-04378c.md",
+      "fetched_at": "2026-12-03T08:50:25+07:00",
+      "sha256": "0bc3e1cc023beb3c7a8e74c7aa1da3bd88101d69d4fb308df0039aa9c514ac99",
+      "chars": 425
+    },
+    {
+      "site": "stsv",
+      "url": "https://stsv.hcmus.edu.vn/quy-che-diem-ren-luyen",
+      "title": "Đánh giá kết quả rèn luyện sinh viên · Sổ tay Sinh viên",
+      "file": "stsv/quy-che-diem-ren-luyen-539893.md",
+      "fetched_at": "2026-12-03T08:48:14+07:00",
+      "sha256": "23620394ec9df002345f0a436edef00dc0c06558cf289b633822f93b489bb42d",
+      "chars": 6243
+    },
+    {
+      "site": "stsv",
+      "url": "https://stsv.hcmus.edu.vn/quy-che-khen-thuong-ky-luat",
+      "title": "Khen thưởng - Kỷ luật · Sổ tay Sinh viên",
+      "file": "stsv/quy-che-khen-thuong-ky-luat-4c1b0b.md",
+      "fetched_at": "2026-12-03T08:48:44+07:00",
+      "sha256": "05c43d32584ec61e46edd226460913028d537efd9876928c352148954b8231a6",
+      "chars": 9825
+    },
+    {
+      "site": "stsv",
+      "url": "https://stsv.hcmus.edu.vn/quy-che-sinh-vien",
+      "title": "Quy chế sinh viên · Sổ tay Sinh viên",
+      "file": "stsv/quy-che-sinh-vien-e22e1f.md",
+      "fetched_at": "2026-12-03T08:48:54+07:00",
+      "sha256": "f30b4db1af60ba7af80d74490638ce39763d0b9726a65417beb94c47eac88ddb",
+      "chars": 28773
+    },
+    {
+      "site": "stsv",
+      "url": "https://stsv.hcmus.edu.vn/quy-che-thi",
+      "title": "Quy chế thi · Sổ tay Sinh viên",
+      "file": "stsv/quy-che-thi-102361.md",
+      "fetched_at": "2026-12-03T08:48:34+07:00",
+      "sha256": "a7c7e5f090602ae76e297a4bb7c713f900b2a02c31b5a63ae5f263f3a64465a6",
+      "chars": 17959
+    },
+    {
+      "site": "stsv",
+      "url": "https://stsv.hcmus.edu.vn/quy-dinh-diem-so-xep-loai-2",
+      "title": "Quy định điểm số, xếp loại · Sổ tay Sinh viên",
+      "file": "stsv/quy-dinh-diem-so-xep-loai-2-da782b.md",
+      "fetched_at": "2026-12-03T08:47:34+07:00",
+      "sha256": "3e2fe788a178ad9fd28e73505b0fafc8d143d8329dc772716bc5436c971574bc",
+      "chars": 891
+    },
+    {
+      "site": "stsv",
+      "url": "https://stsv.hcmus.edu.vn/thu-tuc-hanh-chinh",
+      "title": "Thủ tục hành chính · Sổ tay Sinh viên",
+      "file": "stsv/thu-tuc-hanh-chinh-3406de.md",
+      "fetched_at": "2026-12-03T08:49:24+07:00",
+      "sha256": "5f7e2debd8c69a20debe57ee9057029cf15041005c3db28c6bba0978659c5d69",
+      "chars": 313
+    },
+    {
+      "site": "stsv",
+      "url": "https://stsv.hcmus.edu.vn/thuc-tap-ket-noi-doanh-nghiep",
+      "title": "Thực tập & Kết nối doanh nghiệp · Sổ tay Sinh viên",
+      "file": "stsv/thuc-tap-ket-noi-doanh-nghiep-343a46.md",
+      "fetched_at": "2026-12-03T08:49:34+07:00",
+      "sha256": "1dfac4971a5c4e932bc28c9f4fea68fc73c10396a20809b7ddc7f4f0f625fc38",
+      "chars": 404
+    },
+    {
+      "site": "stsv",
+      "url": "https://stsv.hcmus.edu.vn/tot-nghiep",
+      "title": "Tốt nghiệp · Sổ tay Sinh viên",
+      "file": "stsv/tot-nghiep-3e4cf3.md",
+      "fetched_at": "2026-12-03T08:47:54+07:00",
+      "sha256": "521aed923968f0345b2c2ccc2bdcaadf5ecc76cb336e404801148bfa6718f837",
+      "chars": 291
+    },
+    {
+      "site": "tuyensinh",
+      "url": "https://tuyensinh.hcmus.edu.vn/cong-khai-giao-duc/",
+      "title": "Công khai giáo dục - Cổng thông tin tuyển sinh Trường Đại học Khoa học tự nhiên - ĐHQG-HCM",
+      "file": "tuyensinh/cong-khai-giao-duc-f2081f.md",
+      "fetched_at": "2026-12-03T08:52:24+07:00",
+      "sha256": "0f9f528be887889f88d2fdbddb7f158777f3955d71499e62f486d93d2a85e705",
+      "chars": 1160
+    },
+    {
+      "site": "tuyensinh",
+      "url": "https://tuyensinh.hcmus.edu.vn/he-dao-tao-tu-xa/",
+      "title": "Hệ đào tạo từ xa - Cổng thông tin tuyển sinh Trường Đại học Khoa học tự nhiên - ĐHQG-HCM",
+      "file": "tuyensinh/he-dao-tao-tu-xa-c66ca1.md",
+      "fetched_at": "2026-12-03T08:52:04+07:00",
+      "sha256": "db43214a1cc7b0aa606f7857371be319612a429cfbf3034b83cdb4ddae74d66b",
+      "chars": 3290
+    },
+    {
+      "site": "tuyensinh",
+      "url": "https://tuyensinh.hcmus.edu.vn/hoc-phi/",
+      "title": "Học phí - Cổng thông tin tuyển sinh Trường Đại học Khoa học tự nhiên - ĐHQG-HCM",
+      "file": "tuyensinh/hoc-phi-35a2c1.md",
+      "fetched_at": "2026-12-03T08:50:54+07:00",
+      "sha256": "64b80449f6d742bf661f91c3683faf3fb0bb490fb44e10e83d7f30eb0994ddce",
+      "chars": 5701
+    },
+    {
+      "site": "tuyensinh",
+      "url": "https://tuyensinh.hcmus.edu.vn/",
+      "title": "Trang chủ - Cổng thông tin tuyển sinh Trường Đại học Khoa học tự nhiên - ĐHQG-HCM",
+      "file": "tuyensinh/home-eafbaf.md",
+      "fetched_at": "2026-12-03T08:52:14+07:00",
+      "sha256": "fb07cd4ba7aba78ac151eecf45000f071e103d00c183b79f3e2657410e157d67",
+      "chars": 6526
+    },
+    {
+      "site": "tuyensinh",
+      "url": "https://tuyensinh.hcmus.edu.vn/khoa-dao-tao/",
+      "title": "Khoa đào tạo - Cổng thông tin tuyển sinh Trường Đại học Khoa học tự nhiên - ĐHQG-HCM",
+      "file": "tuyensinh/khoa-dao-tao-67725d.md",
+      "fetched_at": "2026-12-03T08:51:44+07:00",
+      "sha256": "011e474720646b5fa64e7a0426b1bada5911a6701f0f005e0bdb68d6726380f8",
+      "chars": 7049
+    },
+    {
+      "site": "tuyensinh",
+      "url": "https://tuyensinh.hcmus.edu.vn/lich-su-hinh-thanh-va-phat-trien/",
+      "title": "Lịch sử hình thành và phát triển - Cổng thông tin tuyển sinh Trường Đại học Khoa học tự nhiên - ĐHQG-HCM",
+      "file": "tuyensinh/lich-su-hinh-thanh-va-phat-trien-ceaf72.md",
+      "fetched_at": "2026-12-03T08:51:15+07:00",
+      "sha256": "47afb51efc4ef349a627d3d6db8d1676e0290e8ed16631ad26eacbaef5393dcd",
+      "chars": 6154
+    },
+    {
+      "site": "tuyensinh",
+      "url": "https://tuyensinh.hcmus.edu.vn/nganh-dao-tao/",
+      "title": "Ngành đào tạo - Cổng thông tin tuyển sinh Trường Đại học Khoa học tự nhiên - ĐHQG-HCM",
+      "file": "tuyensinh/nganh-dao-tao-8afc8b.md",
+      "fetched_at": "2026-12-03T08:51:04+07:00",
+      "sha256": "f48632725f7c88949a4307b5ef6c91d67f29ffd517ff91c759b72fef53bad549",
+      "chars": 576
+    },
+    {
+      "site": "tuyensinh",
+      "url": "https://tuyensinh.hcmus.edu.vn/nganh-moi/",
+      "title": "Ngành mới - Cổng thông tin tuyển sinh Trường Đại học Khoa học tự nhiên - ĐHQG-HCM",
+      "file": "tuyensinh/nganh-moi-7e9ce3.md",
+      "fetched_at": "2026-12-03T08:51:55+07:00",
+      "sha256": "c92a9c4b16c70c24be3b8aca3c87723541b0bc08bc9633b10a2b7cef04e90260",
+      "chars": 2849
+    },
+    {
+      "site": "tuyensinh",
+      "url": "https://tuyensinh.hcmus.edu.vn/phuong-thuc-tuyen-sinh/",
+      "title": "Phương thức tuyển sinh - Cổng thông tin tuyển sinh Trường Đại học Khoa học tự nhiên - ĐHQG-HCM",
+      "file": "tuyensinh/phuong-thuc-tuyen-sinh-f529cd.md",
+      "fetched_at": "2026-12-03T08:51:34+07:00",
+      "sha256": "f43890ecc2b45cbfc511f4e69c6ab4110192b8ccbddca8dc8345f8fd929ff7fa",
+      "chars": 3190
+    },
+    {
+      "site": "tuyensinh",
+      "url": "https://tuyensinh.hcmus.edu.vn/thong-tin-tuyen-sinh-cac-nam/",
+      "title": "Thông tin tuyển sinh - Cổng thông tin tuyển sinh Trường Đại học Khoa học tự nhiên - ĐHQG-HCM",
+      "file": "tuyensinh/thong-tin-tuyen-sinh-cac-nam-c31fc5.md",
+      "fetched_at": "2026-12-03T08:51:24+07:00",
+      "sha256": "fb864eaf197f9b3cc16fcfc509b539fa69a93038e75f8caae4efb7562a2fefd4",
+      "chars": 434
     }
   ]
 }

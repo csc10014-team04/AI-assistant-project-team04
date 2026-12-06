@@ -3,8 +3,8 @@ source_url: https://fbb.hcmus.edu.vn/lich-bao-ve-khoa-luan-tot-nghiep-chuong-tri
 site: fbb
 site_name: Khoa Sinh học - Công nghệ Sinh học
 title: "LỊCH BẢO VỆ KHOÁ LUẬN TỐT NGHIỆP - CHƯƠNG TRÌNH ĐỀ ÁN - HỌC KỲ 2 NĂM HỌC 2025-2026"
-fetched_at: 2026-11-09T00:18:45+07:00
-sha256: cb180336366698773682382e44c48d82e02f04437cf238ce324ce83ff151ee3d
+fetched_at: 2026-12-03T08:54:30+07:00
+sha256: 29f267464972e47326623b6cf60fdea64f093408af425d2a803796bd1a26419d
 ---
 
 # LỊCH BẢO VỆ KHOÁ LUẬN TỐT NGHIỆP - CHƯƠNG TRÌNH ĐỀ ÁN - HỌC KỲ 2 NĂM HỌC 2025-2026
@@ -13,21 +13,23 @@ Tin từ khoa
 
 # LỊCH BẢO VỆ KHOÁ LUẬN TỐT NGHIỆP - CHƯƠNG TRÌNH ĐỀ ÁN - HỌC KỲ 2 NĂM HỌC 2025-2026
 Thứ 4, 06/05/2026, 16:03 GMT+7
-2653 Lượt xem
+2914 Lượt xem
 Thông tin về lịch bảo vệ Khoá luận tốt nghiệp - Chương trình đề án, học ký 2 năm học 2025-2026 xem tại đây .
 Tags:
 
 ## Các tin khác
-02/11/2026
+02/12/2026
 
-### Seminar "Bioinformatics with AI: what changes, what doesn’t – a metabolic-disease multi-omics story"
+### [CƠ HỘI GIAO LƯU HỌC THUẬT QUỐC TẾ] CHƯƠNG TRÌNH NGHIÊN CỨU MÙA HÈ LẦN THỨ 17 - SRP 2027 TẠI ĐẠI HỌC TSUKUBA (NHẬT BẢN)
+01/12/2026
 
-### Seminar học thuật "Growing wheat in vertical farms"
+### Đăng ký tham quan gian hàng Hội chợ khoa học - BioXplore năm 2026
+28/11/2026
 
-### BUỔI GIỚI THIỆU VÀ PHỎNG VẤN VỚI ĐẠI HỌC THANH HOA, ĐÀI LOAN
-30/10/2026
+### KẾT QUẢ SINH VIÊN NHẬN HỌC BỔNG QUỸ VƯỢT KHÓ NĂM 2026
+23/11/2026
 
-### BUỔI SEMINAR HỌC THUẬT VÀ GIỚI THIỆU ĐẠI HỌC QUỐC GIA CHONNAM, HÀN QUỐC
-27/10/2026
+### THƯ MỜI THAM DỰ LỄ KỶ NIỆM 20 NĂM THÀNH LẬP VÀ TRAO HỌC BỔNG QUỸ VƯỢT KHÓ
+19/11/2026
 
-### 20 NĂM CÙNG SINH VIÊN VƯỢT KHÓ
+### HỘI THI VĂN NGHỆ VIÊN CHỨC - NGƯỜI LAO ĐỘNG NĂM 2026 ĐỂ LẠI NHIỀU KỶ NIỆM KHÓ QUÊN

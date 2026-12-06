@@ -3,13 +3,15 @@ source_url: https://www.math.hcmus.edu.vn/gioi-thieu/lich-su-khoa
 site: math
 site_name: Khoa Toán - Tin học
 title: "Khoa Toán - Tin học - Lịch sử hình thành và phát triển"
-fetched_at: 2026-11-09T00:18:28+07:00
-sha256: ed96f999338002d46c4cc869feaf0c8a5a98240afac1d7b9871b5c9a3dbeb7cf
+fetched_at: 2026-12-03T08:55:56+07:00
+sha256: 2c13bfd92473252c4e88a9799d846993cc85d2623db096bbb9c524ad6951217a
 ---
 
 # Khoa Toán - Tin học - Lịch sử hình thành và phát triển
 
 # Lịch sử hình thành và phát triển
+Chi tiết
+Cập nhật lần cuối: 18 Tháng 9 2026
 Khoa Toán - Tin học
 Khoa Toán – Tin học, Trường Đại học Khoa học tự nhiên, Đại học Quốc gia Thành phố Hồ Chí Minh (ĐHQG-HCM), là đơn vị có bề dày truyền thống trong đào tạo và nghiên cứu Toán học tại khu vực phía Nam. Khoa hiện là đơn vị duy nhất trong hệ thống ĐHQG-HCM đào tạo các lĩnh vực thuộc Toán – Tin học từ bậc cử nhân đến tiến sĩ. Trải qua nhiều giai đoạn phát triển, Khoa không ngừng mở rộng quy mô, đa dạng hóa chương trình đào tạo và từng bước khẳng định vị thế trong các lĩnh vực Toán học, Toán ứng dụng, Toán tin, Khoa học dữ liệu và Thống kê.
 1941 Hình thành nền tảng đào tạo Toán học

@@ -3,8 +3,8 @@ source_url: https://www.math.hcmus.edu.vn/dao-tao-dai-hoc/chuong-trinh-tcta
 site: math
 site_name: Khoa Toán - Tin học
 title: "Khoa Toán - Tin học - Tăng cường tiếng Anh"
-fetched_at: 2026-11-09T00:21:52+07:00
-sha256: 23803ff352b36b92181a2243f79dcd047a6a215d86c8e700bb3f787769bedace
+fetched_at: 2026-12-03T08:56:56+07:00
+sha256: 84bdbf3dbb93987a1f3d475a0b6fa968a886a834f52d00592aa03327ff0fe71c
 ---
 
 # Khoa Toán - Tin học - Tăng cường tiếng Anh
@@ -12,6 +12,8 @@ sha256: 23803ff352b36b92181a2243f79dcd047a6a215d86c8e700bb3f787769bedace
 # Tăng cường tiếng Anh
 
 # Giới thiệu các chương trình tăng cường tiếng Anh
+Chi tiết
+Cập nhật lần cuối: 06 Tháng 7 2026
 Khoa Toán - Tin học
 
 # Chương trình tăng cường tiếng Anh

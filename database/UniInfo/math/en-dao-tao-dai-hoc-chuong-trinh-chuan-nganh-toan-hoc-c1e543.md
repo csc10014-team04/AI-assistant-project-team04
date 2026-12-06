@@ -3,8 +3,8 @@ source_url: https://www.math.hcmus.edu.vn/en/dao-tao-dai-hoc/chuong-trinh-chuan/
 site: math
 site_name: Khoa Toán - Tin học
 title: "Faculty of Mathematics and Computer Science - Ngành Toán học"
-fetched_at: 2026-11-09T00:21:20+07:00
-sha256: 1ce1d865a04a9223730b39bf3c559308e7d61731a2e5b3198317e03bfca82298
+fetched_at: 2026-12-03T08:56:24+07:00
+sha256: 216b2d9de53d170454eec5a1d3f40613b9a866a247364924b9c6eb7d275d1f27
 ---
 
 # Faculty of Mathematics and Computer Science - Ngành Toán học
@@ -12,6 +12,8 @@ sha256: 1ce1d865a04a9223730b39bf3c559308e7d61731a2e5b3198317e03bfca82298
 # Ngành Toán học
 
 # Giới thiệu ngành Toán học
+Details
+Last Updated: 28 September 2026
 Chương trình chuẩn
 Đào tạo cử nhân có nền tảng vững chắc về Toán học, tư duy logic, tư duy trừu tượng và năng lực nghiên cứu. Sinh viên có khả năng tiếp tục học tập ở trình độ cao hơn hoặc tham gia giảng dạy, nghiên cứu và ứng dụng Toán học trong nhiều lĩnh vực.
 Tra cứu chương trình Các chuyên ngành Cơ hội nghề nghiệp Tra cứu học phần

@@ -3,8 +3,8 @@ source_url: https://www.math.hcmus.edu.vn/en/dao-tao-dai-hoc/chuong-trinh-chuan/
 site: math
 site_name: Khoa Toán - Tin học
 title: "Faculty of Mathematics and Computer Science - Ngành Khoa học dữ liệu"
-fetched_at: 2026-11-09T00:21:26+07:00
-sha256: b173d7019906ff806faaaa4d9006d0249f869f45be71e4341d111b7a13146f6d
+fetched_at: 2026-12-03T08:56:30+07:00
+sha256: 396183debba4d0c1c837842a795e2ddb290801d8ebc865cc384fca04570f7c61
 ---
 
 # Faculty of Mathematics and Computer Science - Ngành Khoa học dữ liệu
@@ -12,6 +12,8 @@ sha256: b173d7019906ff806faaaa4d9006d0249f869f45be71e4341d111b7a13146f6d
 # Ngành Khoa học dữ liệu
 
 # Giới thiệu ngành Khoa học dữ liệu
+Details
+Last Updated: 28 September 2026
 Chương trình chuẩn
 Đào tạo cử nhân có nền tảng về Toán học, Xác suất, Thống kê, Máy học và Trí tuệ nhân tạo. Sinh viên được trang bị năng lực thu thập, xử lý, phân tích dữ liệu và xây dựng các mô hình, hệ thống thông minh.
 Tra cứu chương trình Các định hướng Cơ hội nghề nghiệp Tra cứu học phần

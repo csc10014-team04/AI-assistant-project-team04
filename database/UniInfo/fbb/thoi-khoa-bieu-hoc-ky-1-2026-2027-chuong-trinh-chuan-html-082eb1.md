@@ -3,8 +3,8 @@ source_url: https://fbb.hcmus.edu.vn/thoi-khoa-bieu-hoc-ky-1/2026-2027-chuong-tr
 site: fbb
 site_name: Khoa Sinh học - Công nghệ Sinh học
 title: "THỜI KHÓA BIỂU HỌC KỲ 1/2026-2027 CHƯƠNG TRÌNH CHUẨN"
-fetched_at: 2026-11-09T00:19:09+07:00
-sha256: ca28516bc3ec574f4c82c9bb00c4ac5c151bb7d04e304067e43a391b471dd44d
+fetched_at: 2026-12-03T08:54:57+07:00
+sha256: ad617af8d027799c12777d0633ca153f4144d6d2440a0d08a9ea5d1c207f58cf
 ---
 
 # THỜI KHÓA BIỂU HỌC KỲ 1/2026-2027 CHƯƠNG TRÌNH CHUẨN
@@ -13,22 +13,24 @@ Tin từ khoa
 
 # THỜI KHÓA BIỂU HỌC KỲ 1/2026-2027 CHƯƠNG TRÌNH CHUẨN
 Thứ 2, 17/08/2026, 13:42 GMT+7
-13093 Lượt xem
+13701 Lượt xem
 Thời khoá biểu dành cho sinh viên học kỳ 1/2026-2027 | Chương trình chuẩn
 Lưu ý: Sinh viên lưu ý đọc kỹ các ghi chú trong từng sheet tương ứng. Trước khi đăng ký học phần, sinh viên phải vào link xem lại cập nhật mới nhất.
 Tags:
 
 ## Các tin khác
-02/11/2026
+02/12/2026
 
-### Seminar "Bioinformatics with AI: what changes, what doesn’t – a metabolic-disease multi-omics story"
+### [CƠ HỘI GIAO LƯU HỌC THUẬT QUỐC TẾ] CHƯƠNG TRÌNH NGHIÊN CỨU MÙA HÈ LẦN THỨ 17 - SRP 2027 TẠI ĐẠI HỌC TSUKUBA (NHẬT BẢN)
+01/12/2026
 
-### Seminar học thuật "Growing wheat in vertical farms"
+### Đăng ký tham quan gian hàng Hội chợ khoa học - BioXplore năm 2026
+28/11/2026
 
-### BUỔI GIỚI THIỆU VÀ PHỎNG VẤN VỚI ĐẠI HỌC THANH HOA, ĐÀI LOAN
-30/10/2026
+### KẾT QUẢ SINH VIÊN NHẬN HỌC BỔNG QUỸ VƯỢT KHÓ NĂM 2026
+23/11/2026
 
-### BUỔI SEMINAR HỌC THUẬT VÀ GIỚI THIỆU ĐẠI HỌC QUỐC GIA CHONNAM, HÀN QUỐC
-27/10/2026
+### THƯ MỜI THAM DỰ LỄ KỶ NIỆM 20 NĂM THÀNH LẬP VÀ TRAO HỌC BỔNG QUỸ VƯỢT KHÓ
+19/11/2026
 
-### 20 NĂM CÙNG SINH VIÊN VƯỢT KHÓ
+### HỘI THI VĂN NGHỆ VIÊN CHỨC - NGƯỜI LAO ĐỘNG NĂM 2026 ĐỂ LẠI NHIỀU KỶ NIỆM KHÓ QUÊN

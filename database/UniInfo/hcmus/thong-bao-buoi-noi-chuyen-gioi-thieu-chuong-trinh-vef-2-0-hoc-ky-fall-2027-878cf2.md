@@ -3,8 +3,8 @@ source_url: https://hcmus.edu.vn/thong-bao-buoi-noi-chuyen-gioi-thieu-chuong-tri
 site: hcmus
 site_name: Trường Đại học Khoa học Tự nhiên, ĐHQG-HCM
 title: "[THÔNG BÁO] BUỔI NÓI CHUYỆN GIỚI THIỆU CHƯƠNG TRÌNH VEF 2.0 – HỌC KỲ FALL 2027 - Trường Đại học Khoa học tự nhiên, ĐHQG-HCM"
-fetched_at: 2026-11-09T01:14:01+07:00
-sha256: 65948ad3827ad0995682038156608c90a4689ec30139ce52b9ae60dd5b3ee192
+fetched_at: 2026-12-03T08:46:57+07:00
+sha256: 71942b7615623eb53d39f5f15e0c42e4bd5e51435f1857b9d80c8652ab41f305
 ---
 
 # [THÔNG BÁO] BUỔI NÓI CHUYỆN GIỚI THIỆU CHƯƠNG TRÌNH VEF 2.0 – HỌC KỲ FALL 2027 - Trường Đại học Khoa học tự nhiên, ĐHQG-HCM
@@ -22,4 +22,4 @@ Về Chương trình VEF 2.0: Chương trình được xây dựng dựa trên t
 Thông tin chi tiết mời các bạn vui lòng truy cập: https://www.vef2.org/ hoặc gửi tin nhắn đến Facebook page: https://www.facebook.com/VEF2.0/ . Email: [email removed]
 Form đăng ký online dành cho các bạn apply học kỳ Fall 2027 đã chính thức được mở, hạn chót: 31/5/2026. Các bạn có thể tham khảo thông tin chi tiết tại: https://vef2.org/page/announcement.aspx
 P.QHĐN
-Views: 265
+Views: 288

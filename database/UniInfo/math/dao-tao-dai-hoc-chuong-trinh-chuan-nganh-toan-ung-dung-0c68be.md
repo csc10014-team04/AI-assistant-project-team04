@@ -3,8 +3,8 @@ source_url: https://www.math.hcmus.edu.vn/dao-tao-dai-hoc/chuong-trinh-chuan/nga
 site: math
 site_name: Khoa Toán - Tin học
 title: "Khoa Toán - Tin học - Ngành Toán ứng dụng"
-fetched_at: 2026-11-09T00:18:38+07:00
-sha256: f2b21cdb2bd9a181fed12c781896681fc67df6dbebb24ee41187ce3f60ea37c7
+fetched_at: 2026-12-03T08:56:05+07:00
+sha256: e7a67d01786225e33c1d6a4996619e57fa30d49fea96e94e1f8c6191230aa4a2
 ---
 
 # Khoa Toán - Tin học - Ngành Toán ứng dụng
@@ -12,6 +12,8 @@ sha256: f2b21cdb2bd9a181fed12c781896681fc67df6dbebb24ee41187ce3f60ea37c7
 # Ngành Toán ứng dụng
 
 # Giới thiệu ngành Toán ứng dụng
+Chi tiết
+Cập nhật lần cuối: 28 Tháng 9 2026
 Chương trình chuẩn
 Đào tạo cử nhân có khả năng vận dụng Toán học và công cụ tính toán để mô hình hóa, mô phỏng, tối ưu hóa và giải quyết các vấn đề thực tiễn. Sinh viên có thể làm việc trong các lĩnh vực khoa học tính toán, tài chính định lượng, định phí bảo hiểm, tối ưu hóa, giáo dục toán học và các lĩnh vực ứng dụng Toán học.
 Tra cứu chương trình Các chuyên ngành Cơ hội nghề nghiệp Tra cứu học phần

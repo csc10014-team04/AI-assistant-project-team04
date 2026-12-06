@@ -3,8 +3,8 @@ source_url: https://hcmus.edu.vn/postech-call-for-2026-postech-summer-program-re
 site: hcmus
 site_name: Trường Đại học Khoa học Tự nhiên, ĐHQG-HCM
 title: "[POSTECH] Call for 2026 POSTECH Summer Program (Research Intensive) - Trường Đại học Khoa học tự nhiên, ĐHQG-HCM"
-fetched_at: 2026-11-09T01:14:11+07:00
-sha256: 97f7a4629b329dedcc6e8c280e1d0755d7e1e89f9aa7502cdcf9099a8e3fe36e
+fetched_at: 2026-12-03T08:47:03+07:00
+sha256: e133493c18af43e3405626c621cdbec346f9558cee69045c375a7793b4859e6e
 ---
 
 # [POSTECH] Call for 2026 POSTECH Summer Program (Research Intensive) - Trường Đại học Khoa học tự nhiên, ĐHQG-HCM
@@ -49,4 +49,4 @@ I Cover Letter
 l Please note that there is no separate nomination process required for exchange track. However, after submitting the documents, students should get confirmation from their home institution coordinator through our IR Portal system .
 l There is no limit on the number of applicants per institution. Admission is competitive, and selection will be based on a thorough review of all applications worldwide. Once the student is selected and accepted the admission offer under exchange track, 2 PSP students will be counted as 1 semester academic exchange student .
 If you have further inquiries, feel free to contact us at [email removed] .
-Views: 339
+Views: 373

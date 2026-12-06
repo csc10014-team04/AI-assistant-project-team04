@@ -3,8 +3,8 @@ source_url: https://www.fit.hcmus.edu.vn/nghien-cuu/nhom-nghien-cuu
 site: fit
 site_name: Khoa Công nghệ Thông tin
 title: "Nhóm nghiên cứu - Khoa Công Nghệ Thông Tin - Trường ĐH KHTN, ĐHQG-HCM"
-fetched_at: 2026-11-09T01:04:59+07:00
-sha256: d81d8d4b24bfc99f6bd5a14d751c591a1744d2b1dbd5cb49be40f4f5e44db57f
+fetched_at: 2026-12-03T08:53:25+07:00
+sha256: f7fd202bbb5314c78ca122b39ba19a98d08c39c0f20b0abe49178db717e802c8
 ---
 
 # Nhóm nghiên cứu - Khoa Công Nghệ Thông Tin - Trường ĐH KHTN, ĐHQG-HCM
@@ -42,3 +42,5 @@ sha256: d81d8d4b24bfc99f6bd5a14d751c591a1744d2b1dbd5cb49be40f4f5e44db57f
 ###### Học máy Đa phương thức
 
 ###### Tương tác người-máy và Thiết kế trải nghiệm người dùng
+
+###### PTN Trí tuệ nhân tạo đa tác tử và Tin cậy

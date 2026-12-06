@@ -3,8 +3,8 @@ source_url: https://www.math.hcmus.edu.vn/nghien-cuu/huong-nghien-cuu
 site: math
 site_name: Khoa Toán - Tin học
 title: "Khoa Toán - Tin học - Hướng/nhóm nghiên cứu"
-fetched_at: 2026-11-09T00:21:58+07:00
-sha256: eee1cfda20156d8512fd46de9498c3ada4897a1fbccdd63321a1895cd1472b47
+fetched_at: 2026-12-03T08:57:02+07:00
+sha256: 05b8ac4ca08b58f916d2b9cffa963d6aba4e26500e8e7700fccca77c45e6b4c1
 ---
 
 # Khoa Toán - Tin học - Hướng/nhóm nghiên cứu
@@ -12,6 +12,8 @@ sha256: eee1cfda20156d8512fd46de9498c3ada4897a1fbccdd63321a1895cd1472b47
 # Hướng/nhóm nghiên cứu
 
 # Các lĩnh vực nghiên cứu
+Chi tiết
+Cập nhật lần cuối: 05 Tháng 7 2026
 Khoa Toán - Tin học
 
 # Các hướng nghiên cứu

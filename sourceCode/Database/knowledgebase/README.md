@@ -2,7 +2,7 @@
 
 This folder holds the **public information about the university** that the assistant uses to answer questions such as
 *"Thầy này dạy môn gì, là ai, có thành tích gì?"* or *"Khoa này gồm những môn nào?"*.
-It is filled by a polite web collector (`crawler/`) from the five official websites below. It contains **no student data**
+It is filled by a polite web collector (`crawler/`) from the official websites below. It contains **no student data**
 (that is in [`../user_data`](../user_data/README.md)).
 
 ```
@@ -15,6 +15,9 @@ It is filled by a polite web collector (`crawler/`) from the five official websi
 | Site id | Website | What it is | Pages collected (2026-11-09) | robots.txt (checked 2026-11-09) |
 |---|---|---|---|---|
 | `hcmus` | https://hcmus.edu.vn/ | University (Trường ĐH Khoa học Tự nhiên, ĐHQG-HCM): home page, the two training-information categories, organisation, councils, faculties | **19** (limit 14) | `Crawl-delay: 10`, nothing disallowed. The crawler waits 10 s per request, so a run takes about 4 minutes. |
+| `stsv` | https://stsv.hcmus.edu.vn/ | Student handbook: academic policies, grades, graduation, fees, student rules and procedures | not yet run | not checked |
+| `tuyensinh` | https://tuyensinh.hcmus.edu.vn/ | Admissions site: tuition page (PDF resources are skipped) | not yet run | not checked |
+| `ctda` | https://www.ctda.hcmus.edu.vn/vi/ | Project-program portal and internship / graduation-project notice | not yet run | not checked |
 | `fit` | https://www.fit.hcmus.edu.vn/ | **Focus site.** Faculty of Information Technology: leadership, staff, facilities, partners, programmes, admissions, student activities, research groups, publications | **47** (13 focus pages + linked pages) | none published (the server answers an HTML error page) |
 | `fbb` | https://fbb.hcmus.edu.vn/ | Faculty of Biology - Biotechnology | **40** | disallows `/admin/`, `/cache/`, `/includes/`... and query URLs |
 | `chemistry` | https://chemistry.hcmus.edu.vn/ | Faculty of Chemistry | **0** (its home page is only an error screen) | disallows `/api/account`, `/api/users/`, `/management/`. The site is built by scripts in the browser, so a simple downloader receives an error screen instead of content; the crawler recognises and discards such pages (see section 5). |
@@ -24,13 +27,15 @@ Total: **146 pages  about 1 102 462 characters**, which the loader turns into ab
 
 ### 1.1 Focus list (what the crawler is pointed at)
 
-The team asked to concentrate on the IT faculty and the university's training pages. These addresses are the **seeds** in
-[`sources.json`](sources.json) (`seed_urls`); they are fetched first, in this order, and only pages below the seeds' own paths are followed (`follow: seed_paths`, one hop):
+The configured addresses are **seeds** in [`sources.json`](sources.json) (`seed_urls`); they are fetched first. The crawler then follows same-host links according to each site's `follow` and `max_depth` settings:
 
 | Site | Seed pages | Collected |
 |---|---|---|
 | `fit` | `/`, `/gioi-thieu-chung`, `/gioi-thieu/bcn-khoa`, `/gioi-thieu/thong-tin-doi-ngu`, `/gioi-thieu/co-so-vat-chat`, `/gioi-thieu/hop-tac-doanh-nghiep`, `/gioi-thieu/bo-phan-ho-tro`, `/dai-hoc`, `/tuyen-sinh/dai-hoc`, `/sinh-vien/hoat-dong`, `/nghien-cuu/nhom-nghien-cuu`, `/nghien-cuu/cong-trinh-khoa-hoc`, `/nghien-cuu/cong-bo-khoa-hoc` | all 13 |
-| `hcmus` | `/`, `/category/dao-tao/dai-hoc/chuong-trinh-dao-tao-dai-hoc/`, `/category/dao-tao/dai-hoc/thong-tin-danh-cho-sinh-vien/` (then the best-matching linked posts) | all 3 |
+| `hcmus` | `/`, the two training-information categories, the 2026 and previous training regulations, two tuition notices, and the 2024 curriculum page | 8 seeds |
+| `stsv` | 15 student-handbook pages: home, academic policies, grades, English standard, graduation, fees, student rules, training programme, calendar, procedures and internship | 15 seeds |
+| `tuyensinh` | `/hoc-phi/` (PDF links are excluded) | 1 seed |
+| `ctda` | `/vi/`, plus the 2025 internship and graduation-project notice | 2 seeds |
 | `itsm-fit` | https://itsm-fit.hcmus.edu.vn/ | **not collected**: it is the faculty's IT helpdesk web application. Its pages say `robots: noindex`, the route `#trang-chu` is built in the browser, and the server returns a "page could not be found" screen to a plain request. It holds a service desk, not public information. |
 
 Other settings in `sources.json` that matter for a focused crawl: `content_selector` (the element that holds a page's content, so menus are skipped: `div.content-wrapper` for `fit`, `#middle` for `hcmus`), `max_depth` (link hops from a seed), and `max_fetches` (an upper bound on requests per run, so a site full of short pages cannot keep the crawler busy). The `fbb` and `math` entries keep the broad crawl from the first run.

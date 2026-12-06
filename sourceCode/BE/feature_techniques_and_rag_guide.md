@@ -65,21 +65,66 @@ Trong hệ thống này ([services/nlu.py](services/nlu.py), [services/normalize
 
 * Hàm [`resolve_date_hint`](services/temporal.py#L37-L209) biến các chuỗi tự nhiên tiếng Việt và tiếng Anh (*"hôm nay"*, *"ngày mai"*, *"thứ sáu"*, *"tuần sau"*, *"Friday"*, *"2026-12-18"*) thành khoảng ngày `[start, end]` cố định dựa duy nhất vào đồng hồ `reference_now` theo múi giờ `+07:00`.
 * Nếu câu vừa có phạm vi tìm lịch (`date_hint = "tuần này"`) vừa có hạn chót (`deadline_hint = "thứ sáu"`), hệ thống áp dụng phép chặn cận trên `window_end = min(window_end, deadline)` để thuật toán tìm slot không bao giờ gợi ý khung giờ trễ hạn.
-* Nếu người dùng nhập cụm mơ hồ (*"lúc nào rảnh"*, *"sắp tới"*), hàm gắn `clarification_question` để hỏi lại.
+* Xử lý khi thiếu ngày hoặc chứa cụm thời gian mơ hồ (toàn bộ bằng code tất định, không dùng AI):
+  * Trường hợp có cụm mơ hồ (*"lúc nào rảnh"*, *"sắp tới"*, *"vài hôm nữa"*...): Regex `_DATE_HINT_RE` trong [`services/nlu.py`](services/nlu.py#L153-L155) bắt cụm từ (hoặc `LLM` trích nguyên văn từ câu gốc rồi qua chốt chặn `_finalize`), sau đó hàm [`resolve_date_hint`](services/temporal.py#L103-L106) đối chiếu với danh sách hằng `_VAGUE` ([services/temporal.py#L21](services/temporal.py#L21)) để kết luận là mơ hồ và gắn `clarification_question` hỏi lại người dùng chốt ngày. <br>
+  Vậy là một cụm có mơ hồ hay không là code deterministic quyết định, nên dù AI tìm ra một cụm và cho rằng là mơ hồ nhưng không nằm trong ds _VAGUE thì vẫn không tính, nếu AI tìm ra mà có trong ds hằng, mà hàm _finalize kiểm lại đúng là có tồn tại cụm đó trong prompt gốc thì okay, có cụm mơ hồ và tiến hành hỏi lại.
+   * Lý do không để AI tự đánh giá cụm mơ hồ: Danh sách `_VAGUE` đã phủ các cách nói phổ biến; việc khóa bằng code tất định giúp không phải mở rộng schema JSON hay prompt `FEW_SHOT`, tránh rủi ro mô hình 8B hỏi vặn sai trên các mốc ngày rõ ràng, giữ độ trễ xử lý bằng `0` và chỉ cần bổ sung vào `_VAGUE` nếu muốn mở rộng thêm từ khóa.
+  * Trường hợp câu hoàn toàn không nhắc tới ngày (`hint is None`): theo `resolve_date_hint` ([services/temporal.py#L53-L56](services/temporal.py#L53-L56)) là **không hỏi lại**, mà đặt `assumed = True` với cửa sổ mặc định `7` ngày tới (`[today, today + 6 days]`) để hệ thống gợi ý luôn khung giờ trống sớm nhất trong 7 ngày tới, không phải tốn lượt hỏi lại ngày cụ thể, cứ đưa ra khung rảnh sớm nhất, nếu user không thích thì user tự reschedule và thêm ngày cụ thể vào.
+
 
 ### 2.4. Thuật toán Tìm Khung giờ Trống Sort-and-Sweep ($O(N \log N)$)
 
 * Thay vì kiểm tra từng ô thời gian (lãng phí khi khoảng tìm kiếm dài nhiều tuần), hàm [`find_free_slots`](services/search_engine.py#L1711-L1785) dùng kỹ thuật quét đoạn (Sort-and-Sweep / Merge Intervals):
-  1. Thu thập mọi sự kiện chiếm thời gian (`blocks_availability = True`, bỏ qua `DEADLINE` vì deadline là điểm thời gian có độ dài 0), mở rộng hai đầu thêm khoảng nghỉ đệm `min_break_minutes`, và sinh các đoạn giờ ngủ hằng đêm (`_build_sleep_intervals`).
+  1. Thu thập mọi sự kiện chiếm thời gian (tức bỏ qua deadline vì deadline là thời điểm, không phải khoảng thời gian), mở rộng hai đầu thêm khoảng nghỉ đệm `min_break_minutes`, và sinh các đoạn giờ ngủ hằng đêm (`_build_sleep_intervals`).
   2. Sắp xếp toàn bộ khoảng bận tăng dần theo thời điểm bắt đầu ($O(N \log N)$) rồi gộp các đoạn giao nhau hoặc liền kề thành danh sách khoảng bận không chồng lấn.
   3. Quét tuyến tính phần bù giữa `[window_start, window_end]` và danh sách đã gộp, làm tròn đầu khoảng trống lên và cuối khoảng trống xuống theo lưới bước `15` phút (`slot_step_minutes = 15`). Chỉ giữ lại các khoảng trống có độ dài lớn hơn hoặc bằng `duration_minutes`.
 
+Minh họa:
+```text
+TRỤC GIỜ : 08:00   08:45  09:00  09:30  09:45  10:00  10:15  10:45  11:00         13:00
+
+             |-------|------|------|------|------|------|------|------|-------------|
+             |                                                                      |
+1. Lịch gốc  |              [======|======|======]          (Gốc: 09:00 - 10:00)    |
+   + Đệm 15p |       [=============|=============]          (Đệm: 08:45 - 10:15)    |
+
+             |                                                                      |
+             |                     |      [======|======|======]  (Gốc: 09:45-10:45)|
+             |                     [=============|=============]  (Đệm: 09:30-11:00)|
+             |                      \___________/                                   |
+             |                       (Chồng lấn)                                    |
+             |                            |                                         |
+2. Gộp bận   |                            v                                         |
+   (Merge)   |       [================================================]             |
+
+             |       08:45                                        11:00             |
+             |                                                                      |
+3. Quét trống| \___/                                                    \_________/ |
+   (Sweep)   | 08:00-08:45                                              11:00-13:00 |
+
+             |  (45 phút)                                               (120 phút)  |
+             |     |                                                         |      |
+             |     v                                                         v      |
+4. Kết quả   |  [NHẬN]                                                    [NHẬN]    |
+  (>= 45p)   | (Đủ 45p)                                                  (Đủ 120p)  |
+```
+
+
 ### 2.5. Chấm điểm Slot, Bộ nhớ Từ chối (`excluded_slots`), Chia nhỏ Việc và Hàng đợi FIFO
 
-* **Chọn khung giờ tối ưu & Khung giờ rộng ([services/proposals.py](services/proposals.py#L96-L166)):** Hàm `_pick_slot` trượt bước `15` phút trong các khoảng trống khả dụng, chọn khung giờ theo thứ tự ưu tiên: khớp buổi mong muốn (`preferred_time_of_day`), tránh buổi không muốn (`avoid_time_of_day`), ưu tiên giờ sinh hoạt bình thường và chọn thời điểm sớm nhất. Khi người dùng chỉ định khung giờ cụ thể (kể cả khoảng rộng như *"từ 2pm đến 5pm trong 1 tiếng"*), `_pick_slot` tìm khối phù hợp nằm gọn trong `[want_start, want_end]` thay vì ép độ dài phải bằng đúng cả khoảng.
-* **Bộ nhớ Từ chối (`excluded_slots`) & Chỉnh sửa Đề xuất:** Khi người dùng bấm `Reschedule` để nhờ AI tìm giờ khác, hệ thống truy ngược chuỗi `parent_id` của đề xuất để thu thập mọi khung giờ đã từng gợi ý trước đó và cắt bỏ ra khỏi các khoảng trống, tránh đề xuất lặp lại đúng giờ người dùng vừa từ chối; nếu người dùng chỉ đổi tên công việc mà không yêu cầu đổi giờ, hệ thống cập nhật tiêu đề và giữ nguyên khung giờ đang gợi ý thay vì đẩy sang slot kế tiếp. Song song đó, cửa sổ chỉnh sửa trên thẻ đề xuất dùng bộ chọn ngày/giờ đóng (`DatePickerModal`, `Time30mPickerModal`) khóa ngày quá khứ và làm mờ các mốc giờ kết thúc nhỏ hơn hoặc bằng giờ bắt đầu: khi chỉ sửa tiêu đề, FE gọi `PATCH /api/v1/proposals/{id}` để lưu trực tiếp; khi sửa ngày/giờ cụ thể, FE gọi `POST /api/v1/proposals/{id}/request-slot` để kiểm tra xung đột lịch và giờ ngủ rồi sinh thẻ `Proposal` mới kèm lý do (`rationale`).
+* **Chọn khung giờ tối ưu theo thang 35 điểm & Khung giờ rộng ([services/proposals.py](services/proposals.py#L77-L235)):** Hàm `_pick_slot` trượt bước `15` phút trong các khoảng trống khả dụng và dùng trực tiếp hàm `score_candidate_35` (kết hợp `_score` và `_compute_daily_busy_minutes`) để chấm đồng thời 4 yếu tố: 
+   - tuân thủ buổi mong muốn (`preferred_time_of_day`) / né toàn khoảng với buổi cần tránh (`avoid_time_of_day`)
+   - cân bằng tải ngày (`S1_balance`)
+   - khoảng đệm trước `deadline` (không để sát deadline, `S2_margin`)
+   - chống phân mảnh khoảng trống (`S4_packing`, ưu tiên đặt sát mép đầu/cuối của `gap` thay vì băm vụn giữa khoảng) <br>
+kèm hệ số suy giảm nhẹ theo số ngày trễ (`-0.5 * day_offset`) để tránh dồn việc ngày nhẹ sang cuối tuần. Khi người dùng chỉ định khung giờ cụ thể (kể cả khoảng rộng như *"từ 2pm đến 5pm trong 1 tiếng"*), `_pick_slot` tìm khối phù hợp nằm gọn trong `[want_start, want_end]` thay vì ép độ dài phải bằng đúng cả khoảng.
+
+* **Bộ nhớ Từ chối (`excluded_slots`) & Chỉnh sửa Đề xuất:** Khi người dùng bấm `Reschedule` để nhờ AI tìm giờ khác, hệ thống truy ngược chuỗi `parent_id` của đề xuất để thu thập mọi khung giờ đã từng gợi ý trước đó và cắt bỏ ra khỏi các khoảng trống, tránh đề xuất lặp lại đúng giờ người dùng vừa từ chối. Khi người dùng đổi ý và nêu rõ giờ cụ thể bằng ngôn ngữ tự nhiên (`requested_start` và `requested_end`), hàm `_filter_ancestor_excluded` bỏ lọc các khung giờ tiền nhiệm trùng với khoảng giờ tường minh đó để người dùng có thể lấy lại khung giờ cũ. Với thẻ đề xuất bị chia nhỏ nhiều khối (`extra_slots`), cửa sổ chỉnh sửa `Edit Proposal` hiển thị danh sách tick chọn (`All slots`, `Slot 1`, `Slot 2`, ...) để giữ nguyên các khối không chọn (khóa kèm đệm nghỉ `min_break_minutes`) và chỉ xếp lại phần được chọn thông qua `target_slot_indices` trên cả `POST /api/v1/assistant/understand` lẫn `POST /api/v1/proposals/{id}/request-slot`. Song song đó, cửa sổ chỉnh sửa trên thẻ đề xuất dùng bộ chọn ngày/giờ đóng (`DatePickerModal`, `Time30mPickerModal`) khóa ngày quá khứ và làm mờ các mốc giờ kết thúc nhỏ hơn hoặc bằng giờ bắt đầu: khi chỉ sửa tiêu đề, FE gọi `PATCH /api/v1/proposals/{id}` để lưu trực tiếp; khi sửa ngày/giờ cụ thể, FE gọi `POST /api/v1/proposals/{id}/request-slot` để kiểm tra xung đột lịch và giờ ngủ rồi sinh thẻ `Proposal` mới kèm lý do (`rationale`).
+
 * **Chia nhỏ Việc dài (`split_task`):** Nếu thời lượng vượt quá giới hạn làm việc liên tục (`max_block_minutes`, mặc định `180` phút) hoặc không có một khoảng trống đơn lẻ đủ dài, hàm đệ quy `split_task` chia công việc thành nhiều khối (mỗi khối tối thiểu `30` phút, tối đa `6` mảnh), chừa khoảng nghỉ `min_break_minutes` giữa các khối và lưu phần phụ vào `extra_slots_json`.
+
 * **Hàng đợi FIFO `InferenceBroker` ([services/inference_queue.py](services/inference_queue.py)):** Dùng hàng đợi vé `deque` kết hợp biến điều kiện `threading.Condition` để bảo đảm mỗi thời điểm chỉ có 1 yêu cầu suy luận chạy tới mô hình cục bộ, tránh quá tải GPU/VRAM; nếu đợi hàng quá `1.0s` sẽ ngắt ngay để không treo trải nghiệm người dùng.
+
 * **Human-in-the-Loop (`Proposal` -> `Event`):** Đề xuất nháp chỉ lưu vào bảng `proposals` (`PROPOSED`). Chỉ khi người dùng bấm `Confirm`, hệ thống mới chạy kiểm tra trùng lịch cứng lần cuối (`check_hard_conflict`) rồi mới đổi trạng thái sang `CONFIRMED` và ghi vào bảng `events`.
 
 ---

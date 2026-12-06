@@ -136,6 +136,15 @@
   },
   {
     "site_id": "fit",
+    "lecturer": null,
+    "kind": "RESEARCH",
+    "year": null,
+    "title": "Nhóm nghiên cứu: PTN Trí tuệ nhân tạo đa tác tử và Tin cậy",
+    "details": "",
+    "source_url": "https://www.fit.hcmus.edu.vn/nghien-cuu/nhom-nghien-cuu"
+  },
+  {
+    "site_id": "fit",
     "lecturer": "Lê Hoài Bắc",
     "kind": "PUBLICATION",
     "year": 2025,

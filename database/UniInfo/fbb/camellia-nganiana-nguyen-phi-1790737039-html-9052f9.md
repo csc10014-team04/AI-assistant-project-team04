@@ -3,15 +3,15 @@ source_url: https://fbb.hcmus.edu.vn/camellia-nganiana-nguyen-phi-1790737039.htm
 site: fbb
 site_name: Khoa Sinh học - Công nghệ Sinh học
 title: "Camellia nganiana Nguyen-Phi & Luu, loài Hồng trà mới được công bố từ Việt Nam"
-fetched_at: 2026-11-09T00:18:41+07:00
-sha256: e2cabce976fee99207dd52458792b1c8b208ca1bfa4f3413273d4edcb9beba0f
+fetched_at: 2026-12-03T08:54:26+07:00
+sha256: ef10c38f9ee767389d30fd109952e3726d703edf3d90770db6ce78d3769f479b
 ---
 
 # Camellia nganiana Nguyen-Phi & Luu, loài Hồng trà mới được công bố từ Việt Nam
 
 # Camellia nganiana Nguyen-Phi & Luu, loài Hồng trà mới được công bố từ Việt Nam
 Thứ 4, 30/09/2026, 09:56 GMT+7
-455 Lượt xem
+680 Lượt xem
 Camellia nganiana (Theaceae), called Ngan’s Camellia, was described as a new species of Camellia sect. Piquetia from Lam Dong Province, Vietnam, featuring dark-red flowers. Camellia sect. Piquetia represents a morphologically distinctive lineage within Camellia , comprising species endemic to the Central Highlands of southern Vietnam, with 19 species currently recognized. Morphologically, Camellia nganiana closely resembles C. phuongchiana but differs in having entire leaf margins, shorter petioles, larger bracteoles, 6-9 larger petals, and shorter, glabrous filaments. The new species is fully described and illustrated based on living collections and compared with closely related taxa, including C. piquetiana , C. phuongchiana , and C. hoangbacii .
 Camellia nganiana is a small tree up to 6 m tall with large and dark red flowers, flowering from December to January and fruiting from February to April. It is currently known only from a single small population in Da Teh 3 Commune, Lam Dong Province, where it grows in the understory of evergreen humid broad-leaved forest on exposed rocks at elevations of 450-550 m.
 The new species is named in honor of Professor Dr. Phung Trung Ngan, former Dean of the Faculty of Sciences, University of Saigon (1973-1975), who founded and fostered the development of the Department of Ecology (now the Department of Ecology and Evolutionary Biology) at the University of Science, Vietnam National University, Ho Chi Minh City.
