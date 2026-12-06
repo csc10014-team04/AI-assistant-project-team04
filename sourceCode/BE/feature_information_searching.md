@@ -1,6 +1,10 @@
 # Đặc tả Kỹ thuật Tính năng: Tìm kiếm Thông tin (Information Searching)
 
-## 0. Kịch bản Trình bày Luồng Xử lý (Từ Input đến Output - Dành cho Thuyết trình)
+> **Bảng dẫn đọc nhanh theo PIC (dựa trên [`BE_team_task_description.md`](BE_team_task_description.md)):**
+> * **`[PIC: Khôi]`:** Toàn bộ nghiệp vụ Tìm kiếm lịch cá nhân (SQL + Vector 2 tầng, không LLM) và Hỏi đáp Tri thức Học vụ (Academic KB 6-step RAG) tại [routers/search.py](routers/search.py) (Mục 1), [services/search_engine.py](services/search_engine.py) (Mục 1-2), [services/rag.py](services/rag.py), [services/kb_models.py](services/kb_models.py).
+> * **`[PIC: Lâm]`:** Chỉ phần tìm khoảng trống `POST /api/v1/search/free-slots` và hàm `find_free_slots` / `find_user_free_slots` tại [routers/search.py](routers/search.py) (Mục 2) và [services/search_engine.py](services/search_engine.py) (Mục 3).
+
+## 0. Kịch bản Trình bày Luồng Xử lý (Từ Input đến Output - Dành cho Thuyết trình) `[PIC: Khôi]` *(riêng `/free-slots` là `[PIC: Lâm]`)*
 
 Phần này trình bày liền mạch từng kịch bản tiêu biểu của tính năng Tìm kiếm Thông tin từ đầu vào của người dùng tới kết quả cuối cùng, tập trung vào cách hệ thống lựa chọn kỹ thuật xử lý phù hợp cho từng nhu cầu.
 
@@ -22,7 +26,7 @@ Tính năng Tìm kiếm được bảo vệ bởi bốn cơ chế an toàn xuyê
 
 ---
 
-## 1. Tóm tắt Kiến trúc Luồng Chạy (Dành cho Nhóm Phát triển)
+## 1. Tóm tắt Kiến trúc Luồng Chạy (Dành cho Nhóm Phát triển) `[PIC: Khôi]` *(riêng `/free-slots` là `[PIC: Lâm]`)*
 
 Tính năng Tìm kiếm Thông tin hoạt động hoàn toàn ở chế độ **chỉ đọc (Read-only)**, tách rời khỏi khung hội thoại xếp lịch. Ngay tại giao diện tìm kiếm (Bước 0), người dùng chủ động chọn 1 trong 2 chế độ để định tuyến thẳng đến quy trình xử lý chuyên biệt, không tốn chi phí gọi AI phân loại ý định:
 
@@ -68,7 +72,7 @@ Sinh viên chọn chế độ trên thanh Search (Step 0) + Nhập câu truy v�
 
 ---
 
-## 2. Sơ đồ Kiến trúc Luồng Xử lý (Pipeline Flow Diagram) & Kịch bản Luồng chạy
+## 2. Sơ đồ Kiến trúc Luồng Xử lý (Pipeline Flow Diagram) & Kịch bản Luồng chạy `[PIC: Khôi]`
 
 ![Information Searching Pipeline Flow Diagram](./assets/schedule_query.svg)
 
@@ -98,7 +102,7 @@ Sinh viên chọn chế độ trên thanh Search (Step 0) + Nhập câu truy v�
 
 ---
 
-## 3. Hướng 1: Tra cứu Lịch trình Cá nhân (Hybrid SQL + Cascaded 2-Tier Vector Search)
+## 3. Hướng 1: Tra cứu Lịch trình Cá nhân (Hybrid SQL + Cascaded 2-Tier Vector Search) `[PIC: Khôi]` *(phần `/free-slots` & `find_user_free_slots` là `[PIC: Lâm]`)*
 
 ### 3.1. Công nghệ & Module áp dụng
 * **Bộ tối ưu hóa truy vấn tất định (`Query Optimizer`):** Khử dữ liệu nhạy cảm [`sanitize_prompt`](services/privacy.py), chuẩn hóa tiếng Việt không dấu/teencode [`normalize_text`](services/normalizer.py#L102-L131), từ điển viết tắt môn học `COURSE_ABBREVIATIONS` ([`services/search_engine.py`](services/search_engine.py#L71-L107)) và bộ quy đổi ngày tương đối [`resolve_date_hint`](services/temporal.py#L37-L209).
@@ -133,7 +137,7 @@ Sinh viên chọn chế độ trên thanh Search (Step 0) + Nhập câu truy v�
 
 ---
 
-## 4. Hướng 2: Hỏi đáp Tri thức Học vụ - Academic Knowledge Base (Quy trình Hybrid RAG 6 bước)
+## 4. Hướng 2: Hỏi đáp Tri thức Học vụ - Academic Knowledge Base (Quy trình Hybrid RAG 6 bước) `[PIC: Khôi]`
 
 ### 4.1. Công nghệ, Module áp dụng & Cơ chế Quản trị Tài liệu Học vụ
 * **Quản trị nguồn tài liệu chuẩn & Dữ liệu có cấu trúc (`kb_*` + Kho Vector):**
@@ -163,7 +167,7 @@ Sinh viên chọn chế độ trên thanh Search (Step 0) + Nhập câu truy v�
 
 ---
 
-## 5. Hệ thống Thang đánh giá Chất lượng (Evaluation Rubrics & Ví dụ Minh họa)
+## 5. Hệ thống Thang đánh giá Chất lượng (Evaluation Rubrics & Ví dụ Minh họa) `[PIC: Khôi]`
 
 Nguyên lý đánh giá: Chấm điểm **Kết quả Đầu ra Cuối cùng của Hệ thống** đối chiếu trực tiếp với **Nhãn Chuẩn từ Câu Truy vấn Gốc của Người dùng (Ground-Truth Benchmark)**. Bất kỳ sai sót nào ở tầng chuẩn hóa ngôn ngữ, ánh xạ vector ngữ nghĩa hoặc tổng hợp LLM đều làm giảm điểm trực tiếp trên đầu ra cuối cùng.
 

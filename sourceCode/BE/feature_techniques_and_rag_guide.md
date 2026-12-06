@@ -1,10 +1,15 @@
 # Cẩm nang Kỹ thuật Xử lý Cốt lõi và Chẩn đoán RAG trong Hệ thống Backend
 
+> **Bảng dẫn đọc nhanh theo PIC (dựa trên [`BE_team_task_description.md`](BE_team_task_description.md)):**
+> * **`[PIC: Khôi]`:** Phần `1` (trừ ghi chú `parser.py`), Mục `2.1`, `2.2`, Phần `3`, Phần `4`, và mảng bảo mật/kiểm tra xung đột ở Phần `5`.
+> * **`[PIC: Lâm]`:** Mục `2.3` (`temporal.py`), `2.4` (`Sort-and-Sweep`), `2.5` (`score_candidate_35`, `excluded_slots`, `split_task`, `InferenceBroker`, vòng đời `Proposal`), và phần khóa giao dịch/hàng đợi ở Phần `5`.
+> * **`[PIC: Khôi & Lâm]`:** Phần `5` (tổng hợp toàn vẹn DB) và Phần `6` (nguồn tham chiếu chung).
+
 Tài liệu này hệ thống hóa toàn bộ các kỹ thuật xử lý, thuật toán và công nghệ được áp dụng **trực tiếp trong mã nguồn Backend** của đồ án. Mục tiêu của tài liệu là giải thích bản chất vấn đề, lý do chọn kỹ thuật và cơ chế vận hành tới đúng mức cần thiết để người đọc hiểu rõ cách hệ thống xử lý trước khi đi sâu vào từng dòng code.
 
 ---
 
-## Phần 1: Biểu thức Chính quy (Regex) và Tiền xử lý Văn bản
+## Phần 1: Biểu thức Chính quy (Regex) và Tiền xử lý Văn bản `[PIC: Khôi]` *(phần parse file là `[PIC: Lâm]`)*
 
 ### 1.1. Biểu thức Chính quy (Regular Expressions) vừa đủ dùng để đọc hiểu mã nguồn
 
@@ -43,9 +48,9 @@ Trong hệ thống này ([services/nlu.py](services/nlu.py), [services/normalize
 
 ---
 
-## Phần 2: Kỹ thuật Xử lý trong Tính năng Xếp lịch cùng AI (`Scheduling with AI`)
+## Phần 2: Kỹ thuật Xử lý trong Tính năng Xếp lịch cùng AI (`Scheduling with AI`) `[PIC: Khôi & Lâm]`
 
-### 2.1. Giới hạn vai trò AI, Few-Shot Prompting và Structured Output
+### 2.1. Giới hạn vai trò AI, Few-Shot Prompting và Structured Output `[PIC: Khôi]`
 
 * **Bản chất LLM:** Mô hình ngôn ngữ lớn (`Meta-Llama-3.1-8B-Instruct-AWQ-INT4` chạy trên `vLLM`) là mô hình dự đoán token tiếp theo. Nó rất mạnh ở khả năng hiểu ngữ nghĩa linh hoạt nhiều cách diễn đạt nhưng có nhược điểm cố hữu là tính toán số học/lịch dương không chính xác và có thể **ảo giác (hallucination)**, tức tự bịa ra dữ liệu nghe hợp lý nhưng sai sự thật.
 * **Cách hệ thống kiểm soát ([services/nlu.py](services/nlu.py#L42-L125)):**
@@ -53,7 +58,7 @@ Trong hệ thống này ([services/nlu.py](services/nlu.py), [services/normalize
   2. **Few-Shot Prompting + `temperature = 0.0`:** Gắn kèm các cặp câu hỏi - JSON mẫu trong `FEW_SHOT` để định hướng phân biệt giữa xếp lịch (`schedule_task`), hỏi lịch (`query_schedule`), đổi lịch (`reschedule`), xóa (`delete_event`) và câu xã giao (`unknown`), cùng `temperature = 0.0` nghĩa là yêu cầu LLM luôn ưu tiên chọn từ hoặc token có xác suất cao nhất thay vì lấy mẫu ngẫu nhiên (temp cao hơn là tăng tính sáng tạo/đa dạng).
   3. **Structured Output & Retry:** Yêu cầu `response_format = {"type": "json_object"}` và kiểm tra bằng `Pydantic` (`NluResult`). Nếu JSON vỡ cấu trúc hoặc lệch kiểu dữ liệu, hệ thống từ chối kết quả và tự động thử lại tối đa 1 lần trước khi rơi về bộ quy tắc dự phòng.
 
-### 2.2. Chốt chặn Chống Ảo giác bằng Đối chiếu Chữ gốc (Literal-Text Guards)
+### 2.2. Chốt chặn Chống Ảo giác bằng Đối chiếu Chữ gốc (Literal-Text Guards) `[PIC: Khôi]`
 
 * AI không được phép điền bừa những trường người dùng chưa nói. Trong [`_finalize`](services/nlu.py#L709-L829) cùng các bộ parser phụ trợ trong [`services/nlu.py`](services/nlu.py):
   * **Thời lượng (`duration_minutes`):** Hỗ trợ cả cụm tự nhiên tiếng Anh/Việt qua `_extract_casual_duration` ([services/nlu.py#L205-L305](services/nlu.py#L205-L305), ví dụ `"one and a half hr"`, `"half an hour"`, `"hai tiếng rưỡi"`, `"nửa tiếng"`). Chỉ nhận khi nằm trong `15..720` phút và câu gốc thực sự chứa cụm chỉ thời lượng; nếu người dùng không nêu thời lượng, hệ thống đặt lại thành `None` để hỏi làm rõ.
@@ -61,7 +66,7 @@ Trong hệ thống này ([services/nlu.py](services/nlu.py), [services/normalize
   * **Tiêu đề, Mức ưu tiên & Buổi trong ngày:** `_title_grounded_in_prompt` ([services/nlu.py#L699-L706](services/nlu.py#L699-L706)) loại bỏ tiêu đề do LLM tự bịa không có token nào trong prompt; `_PRIORITY_CUE_WORDS_FOLDED` xóa `priority` nếu thiếu từ khóa ưu tiên/gấp; `_prompt_supports_tod` cùng `_NEGATION_FOLDED` ([services/nlu.py#L686-L696, L794-L821](services/nlu.py#L686-L696)) loại bỏ `preferred_time_of_day` / `avoid_time_of_day` không có căn cứ chữ gốc.
   * **Ràng buộc giờ một phía (`parse_clock_constraint`):** Bên cạnh khoảng hai phía (`"9am - 11am"`), bộ parser ([services/nlu.py#L367-L394](services/nlu.py#L367-L394)) còn quy đổi được `"after 3pm"` / `"sau 3h"`, `"before 5pm"`, `"at 4pm"`.
 
-### 2.3. Quy đổi Ngày Tương đối Tất định & Chặn Cận trên Hạn chót
+### 2.3. Quy đổi Ngày Tương đối Tất định & Chặn Cận trên Hạn chót `[PIC: Lâm]` *(phối hợp `_DATE_HINT_RE` & `_finalize` của `[PIC: Khôi]`)*
 
 * Hàm [`resolve_date_hint`](services/temporal.py#L37-L209) biến các chuỗi tự nhiên tiếng Việt và tiếng Anh (*"hôm nay"*, *"ngày mai"*, *"thứ sáu"*, *"tuần sau"*, *"Friday"*, *"2026-12-18"*) thành khoảng ngày `[start, end]` cố định dựa duy nhất vào đồng hồ `reference_now` theo múi giờ `+07:00`.
 * Nếu câu vừa có phạm vi tìm lịch (`date_hint = "tuần này"`) vừa có hạn chót (`deadline_hint = "thứ sáu"`), hệ thống áp dụng phép chặn cận trên `window_end = min(window_end, deadline)` để thuật toán tìm slot không bao giờ gợi ý khung giờ trễ hạn.
@@ -72,7 +77,7 @@ Trong hệ thống này ([services/nlu.py](services/nlu.py), [services/normalize
   * Trường hợp câu hoàn toàn không nhắc tới ngày (`hint is None`): theo `resolve_date_hint` ([services/temporal.py#L53-L56](services/temporal.py#L53-L56)) là **không hỏi lại**, mà đặt `assumed = True` với cửa sổ mặc định `7` ngày tới (`[today, today + 6 days]`) để hệ thống gợi ý luôn khung giờ trống sớm nhất trong 7 ngày tới, không phải tốn lượt hỏi lại ngày cụ thể, cứ đưa ra khung rảnh sớm nhất, nếu user không thích thì user tự reschedule và thêm ngày cụ thể vào.
 
 
-### 2.4. Thuật toán Tìm Khung giờ Trống Sort-and-Sweep ($O(N \log N)$)
+### 2.4. Thuật toán Tìm Khung giờ Trống Sort-and-Sweep ($O(N \log N)$) `[PIC: Lâm]`
 
 * Thay vì kiểm tra từng ô thời gian (lãng phí khi khoảng tìm kiếm dài nhiều tuần), hàm [`find_free_slots`](services/search_engine.py#L1711-L1785) dùng kỹ thuật quét đoạn (Sort-and-Sweep / Merge Intervals):
   1. Thu thập mọi sự kiện chiếm thời gian (tức bỏ qua deadline vì deadline là thời điểm, không phải khoảng thời gian), mở rộng hai đầu thêm khoảng nghỉ đệm `min_break_minutes`, và sinh các đoạn giờ ngủ hằng đêm (`_build_sleep_intervals`).
@@ -110,7 +115,7 @@ TRỤC GIỜ : 08:00   08:45  09:00  09:30  09:45  10:00  10:15  10:45  11:00   
 ```
 
 
-### 2.5. Chấm điểm Slot, Bộ nhớ Từ chối (`excluded_slots`), Chia nhỏ Việc và Hàng đợi FIFO
+### 2.5. Chấm điểm Slot, Bộ nhớ Từ chối (`excluded_slots`), Chia nhỏ Việc và Hàng đợi FIFO `[PIC: Lâm]`
 
 * **Chọn khung giờ tối ưu theo thang 35 điểm & Khung giờ rộng ([services/proposals.py](services/proposals.py#L77-L235)):** Hàm `_pick_slot` trượt bước `15` phút trong các khoảng trống khả dụng và dùng trực tiếp hàm `score_candidate_35` (kết hợp `_score` và `_compute_daily_busy_minutes`) để chấm đồng thời 4 yếu tố: 
    - tuân thủ buổi mong muốn (`preferred_time_of_day`) / né toàn khoảng với buổi cần tránh (`avoid_time_of_day`)
@@ -129,7 +134,7 @@ kèm hệ số suy giảm nhẹ theo số ngày trễ (`-0.5 * day_offset`) đ�
 
 ---
 
-## Phần 3: Kỹ thuật Xử lý trong Tính năng Tìm kiếm Thông tin (`Information Searching`)
+## Phần 3: Kỹ thuật Xử lý trong Tính năng Tìm kiếm Thông tin (`Information Searching`) `[PIC: Khôi]`
 
 ### 3.1. Tìm kiếm Lai (Hybrid SQL + Vector Search) và Tư duy Không dùng LLM
 
@@ -156,7 +161,7 @@ kèm hệ số suy giảm nhẹ theo số ngày trễ (`-0.5 * day_offset`) đ�
 
 ---
 
-## Phần 4: Chuyên sâu về RAG - Tham chiếu Học liệu và Sổ tay Chẩn đoán
+## Phần 4: Chuyên sâu về RAG - Tham chiếu Học liệu và Sổ tay Chẩn đoán `[PIC: Khôi]`
 
 ### 4.1. Bản chất của RAG ("Bài thi mở sách" - Lab 6 CSC10014)
 
@@ -215,7 +220,7 @@ Nếu Bước 1 đã xác nhận Top-2 chứa đúng đoạn tài liệu trả l
 
 ---
 
-## Phần 5: Kỹ thuật Bảo mật, Cô lập Dữ liệu và Toàn vẹn Giao dịch trong BE
+## Phần 5: Kỹ thuật Bảo mật, Cô lập Dữ liệu và Toàn vẹn Giao dịch trong BE `[PIC: Khôi & Lâm]`
 
 1. **Xác thực, Thu hồi Token Bền vững & Chống truy cập chéo (Anti-IDOR):**
    * Mật khẩu băm bằng `bcrypt`; phiên làm việc dùng `JWT` (`HS256`, thời hạn cấu hình qua `ACCESS_TOKEN_EXPIRE_MINUTES` mặc định `30` phút và `REFRESH_TOKEN_EXPIRE_MINUTES` mặc định `10080` phút = 7 ngày).
@@ -233,7 +238,7 @@ Nếu Bước 1 đã xác nhận Top-2 chứa đúng đoạn tài liệu trả l
 
 ---
 
-## Phần 6: Nguồn Tham chiếu Có thể Kiểm chứng (Verifiable Sources)
+## Phần 6: Nguồn Tham chiếu Có thể Kiểm chứng (Verifiable Sources) `[PIC: Khôi & Lâm]`
 
 1. **Học liệu môn học CSC10014 - Thực hành Tuần 6:** Dr. Lê Thanh Tùng, *Lab 6: Adding AI to the Assistant, Safely (LLM, Inverted Index, BM25, Open-book RAG, Structured Output & Grounding Check)*, Khoa Công nghệ Thông tin, Trường Đại học Khoa học Tự nhiên, ĐHQG-HCM (FIT-HCMUS, 2026).
 2. **Retrieval-Augmented Generation (RAG):** Patrick Lewis et al., *Retrieval-Augmented Generation for Knowledge-Intensive NLP Tasks*, Advances in Neural Information Processing Systems (NeurIPS 2020), arXiv:2005.11401.
