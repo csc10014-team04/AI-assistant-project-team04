@@ -179,7 +179,6 @@ def test_FE14_backend_address_can_be_saved_on_the_device():
     assert "def set_base_url" in src and 'os.getenv("ASSISTANT_API_URL") or saved' in src
 
 
-<<<<<<< HEAD
 def test_FE15_android_default_backend_url_and_search_filter_vn_tz(monkeypatch):
     import sys
     import kivy.utils
@@ -226,7 +225,8 @@ def test_FE17_security_idempotency_alarm_manager_attach_and_requirements():
     assert "natural_language_preference" in sidebar_src
 
     assert (FE_DIR / "requirements-frontend.txt").is_file()
-=======
+
+
 def test_FE_calendar_label_top_aligned_and_search_upcoming_first():
     import ast
 
@@ -253,4 +253,3 @@ def test_FE_calendar_label_top_aligned_and_search_upcoming_first():
     ]
     ordered = sorter(events, "2026-12-03")
     assert [e["title"] for e in ordered] == ["Today Dec", "Future Dec", "Old Mid Nov", "Old Nov"]
->>>>>>> cdbf7a20954fcac9af42f5b8a226614620fa5d22
