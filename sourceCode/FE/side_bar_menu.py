@@ -12,6 +12,7 @@ from kivy.metrics import dp
 from kivy.animation import Animation
 from kivy.graphics import Color, RoundedRectangle, Line
 from kivy.uix.scrollview import ScrollView
+from kivy.uix.floatlayout import FloatLayout
 from kivy.uix.behaviors import ButtonBehavior
 from kivy.clock import Clock
 from kivy.uix.gridlayout import GridLayout
@@ -223,7 +224,7 @@ class AccountSettingsModal(ModalView):
                 refresh_token=api.refresh_token,
             )
             if self.sidebar and hasattr(self.sidebar, "user_widget"):
-                self.sidebar.user_widget.lbl_username.text = f"@{uname}"
+                self.sidebar.user_widget.lbl_username.text = _format_user_subtitle(uname, api.user_id)
             self.tf_user_pw.text = ""
             self._set_status("Username updated!", is_error=False)
 
@@ -281,10 +282,29 @@ class AccountSettingsModal(ModalView):
         )
 
 
+def _format_user_subtitle(username, user_id) -> str:
+    """
+    Định dạng dòng phụ hiển thị dưới Display Name trong SideBarMenu:
+    - Có username và có user_id: '@username • ID: <id>'
+    - Có username nhưng không có user_id: '@username'
+    - Không có username (giữ nguyên như cũ): 'ID: <id>' nếu có user_id, ngược lại '@username'
+    """
+    uname = (username or "").strip() if isinstance(username, str) else username
+    if uname:
+        return f"@{uname} • ID: {user_id}" if user_id else f"@{uname}"
+    return f"ID: {user_id}" if user_id else "@username"
+
+
 # ==============================================================================
 # WIDGET THÔNG TIN TÀI KHOẢN (CỐ ĐỊNH DƯỚI CÙNG)
 # ==============================================================================
-class UserAccountWidget(ButtonBehavior, MDBoxLayout):
+class UserAccountWidget(MDBoxLayout):
+    """
+    Khối thông tin tài khoản cố định ở đáy SideBarMenu:
+    - Khung mở rộng phía trên (mặc định ẩn) chứa 2 nút: Account Settings và Log out.
+    - Hàng hiển thị bên dưới gồm: tên hiển thị + @username ở bên trái (không còn bấm được)
+      và nút bánh răng (MDIconButton icon='cog') ở bên phải để bật/tắt khung tùy chọn tài khoản.
+    """
     def __init__(self, sidebar=None, **kwargs):
         super().__init__(**kwargs)
         self.sidebar = sidebar
@@ -312,18 +332,32 @@ class UserAccountWidget(ButtonBehavior, MDBoxLayout):
         self.logout_container.add_widget(self.account_btn)
         self.logout_container.add_widget(self.logout_btn)
         
-        # Thông tin user
-        self.info_box = MDBoxLayout(orientation='vertical')
+        # Hàng ngang chứa thông tin user (bên trái) và nút bánh răng Account Settings (bên phải)
+        self.user_row = MDBoxLayout(orientation='horizontal', spacing=dp(6))
+
+        # Nhãn tên hiển thị và username (chỉ hiển thị, không còn chức năng bấm)
+        self.info_box = MDBoxLayout(orientation='vertical', size_hint_x=1)
         disp = api.display_name or getattr(api, "username", None) or "User"
-        uname = getattr(api, "username", None) or (f"ID: {api.user_id}" if api.user_id else "username")
-        uname_display = f"@{uname}" if not uname.startswith("ID:") else uname
+        uname_display = _format_user_subtitle(getattr(api, "username", None), api.user_id)
         self.lbl_display = MDLabel(text=disp, bold=True, font_style="Body", role="medium")
         self.lbl_username = MDLabel(text=uname_display, theme_text_color="Hint", font_style="Label", role="small")
         self.info_box.add_widget(self.lbl_display)
         self.info_box.add_widget(self.lbl_username)
-        
+
+        # Nút bánh răng dùng icon Material 'cog' của KivyMD đặt bên phải nhãn tên
+        self.btn_account_gear = MDIconButton(
+            icon="cog",
+            theme_icon_color="Custom",
+            icon_color=BLUE_COLOR,
+            pos_hint={"center_y": 0.5},
+            on_release=self.toggle_account_menu,
+        )
+
+        self.user_row.add_widget(self.info_box)
+        self.user_row.add_widget(self.btn_account_gear)
+
         self.add_widget(self.logout_container)
-        self.add_widget(self.info_box)
+        self.add_widget(self.user_row)
 
     def _set_expanded(self, expanded):
         self.logout_container.height = dp(88) if expanded else 0
@@ -333,8 +367,8 @@ class UserAccountWidget(ButtonBehavior, MDBoxLayout):
             btn.opacity = 1 if expanded else 0
         self.height = dp(148) if expanded else dp(60)
 
-    def on_release(self):
-        # Toggle hiển thị nút Tài khoản & Đăng xuất
+    def toggle_account_menu(self, *args):
+        """Bật/tắt khung chứa nút Account Settings và Log out khi bấm vào nút bánh răng."""
         self._set_expanded(self.logout_container.height == 0)
 
     def open_account_settings(self, instance):
@@ -484,32 +518,30 @@ class DownwardSpinnerOption(SpinnerOption):
 
 class DurationSpinnerModal(ModalView):
     """
-    Modal chọn thời lượng (phút) dạng Spin thời gian:
-    - Thay thế dạng bảng Grid cũ theo yêu cầu người dùng.
-    - Giữ nguyên toàn bộ các giá trị lựa chọn:
-        + Break: 0 đến 120 phút, bước 15 phút (0, 15, 30, ..., 120 mins).
-        + Max continuous: 30 đến 720 phút, bước 15 phút (30, 45, ..., 720 mins).
-    - Cung cấp Spinner dropdown chọn nhanh xổ xuống bên dưới và 2 nút [-] / [+] để xoay/spin giá trị.
-    - Nút giữa nền màu trắng chữ đen viền mảnh.
+    Modal chọn thời lượng (phút) đồng bộ giao diện Wheel Picker giống Time30mPickerModal
+    (Bedtime / Wake-up Time):
+    - Dùng _WheelColumn + _attach_wheel_highlight để cuộn chọn giá trị mượt mà.
+    - Giữ nguyên dải giá trị (start_min..max_min theo bước step_min, mặc định 15 phút).
+    - Nút Confirm / Cancel dùng MDButton đồng bộ với Time30mPickerModal.
     """
     def __init__(self, title="Select Duration", current_val=30, start_min=0, max_min=120, step_min=15, on_select=None, **kwargs):
         super().__init__(**kwargs)
+        from event_modals import _WheelColumn, _attach_wheel_highlight
+
         is_mobile = (platform in ['android', 'ios']) or (Window.width < dp(600))
         if is_mobile:
-            self.size_hint = (0.88, None)
-            self.height = dp(240)
+            self.size_hint = (0.90, None)
         else:
             self.size_hint = (None, None)
-            self.width = min(dp(420), Window.width * 0.8)
-            self.height = dp(240)
-            
+            self.width = min(dp(420), Window.width * 0.85)
+        self.height = dp(350)
+
         self.auto_dismiss = True
         self.on_select = on_select
         self.start_min = start_min
         self.max_min = max_min
         self.step_min = step_min
 
-        # Danh sách các mốc thời gian giữ nguyên không đổi
         self.valid_values = list(range(start_min, max_min + 1, step_min))
         try:
             curr_int = int(current_val)
@@ -518,127 +550,73 @@ class DurationSpinnerModal(ModalView):
         if curr_int not in self.valid_values:
             curr_int = self.valid_values[0]
         self.selected_val = curr_int
+        init_idx = self.valid_values.index(self.selected_val)
 
         layout = MDBoxLayout(
-            orientation='vertical',
+            orientation="vertical",
             padding=dp(16),
-            spacing=dp(14),
+            spacing=dp(10),
             md_bg_color=WHITE_COLOR,
-            radius=[dp(14)]
+            radius=[dp(14)],
         )
-
-        # Tiêu đề
         layout.add_widget(MDLabel(
             text=title,
-            bold=True,
-            font_style="Title",
-            role="medium",
+            font_style="Label",
+            role="large",
+            theme_text_color="Secondary",
             adaptive_height=True,
-            halign="center"
         ))
-
-        # Khung Spin thời gian (Nút [-], Spinner dropdown xổ xuống dưới, Nút [+])
-        spin_box = MDBoxLayout(
-            orientation='horizontal',
-            size_hint_y=None,
-            height=dp(48),
-            spacing=dp(10),
-            padding=[dp(10), 0, dp(10), 0]
-        )
-
-        btn_minus = Button(
-            text="-",
-            font_size=dp(20),
-            bold=True,
-            background_normal='',
-            background_color=[0.9, 0.92, 0.96, 1],
-            color=BLUE_COLOR,
-            size_hint=(None, 1),
-            width=dp(48),
-            on_release=self._decrement
-        )
-
-        # Nút giữa: Đổi thành màu trắng chữ đen, danh sách xổ xuống bên dưới
-        self.spinner = Spinner(
+        self.lbl_summary = MDLabel(
             text=f"{self.selected_val} mins",
-            values=[f"{v} mins" for v in self.valid_values],
-            dropdown_cls=DownwardDropDown,
-            option_cls=DownwardSpinnerOption,
-            font_size=dp(15),
             bold=True,
-            background_normal='',
-            background_color=WHITE_COLOR,
-            color=BLACK_COLOR,
-            size_hint=(1, 1)
+            font_style="Headline",
+            role="small",
+            adaptive_height=True,
         )
-        with self.spinner.canvas.before:
-            Color(0.7, 0.7, 0.75, 1)
-            self.spinner_border = Line(rounded_rectangle=[0, 0, 0, 0, dp(6)], width=1.1)
-        self.spinner.bind(pos=self._update_spinner_border, size=self._update_spinner_border)
-        self.spinner.bind(text=self._on_spinner_text)
+        layout.add_widget(self.lbl_summary)
 
-        btn_plus = Button(
-            text="+",
-            font_size=dp(20),
-            bold=True,
-            background_normal='',
-            background_color=[0.9, 0.92, 0.96, 1],
-            color=BLUE_COLOR,
-            size_hint=(None, 1),
-            width=dp(48),
-            on_release=self._increment
+        wheel_box = MDBoxLayout(
+            orientation="horizontal",
+            spacing=dp(6),
+            size_hint_y=None,
+            height=_WheelColumn.ROW_H * _WheelColumn.VISIBLE_ROWS,
         )
+        _attach_wheel_highlight(wheel_box)
 
-        spin_box.add_widget(btn_minus)
-        spin_box.add_widget(self.spinner)
-        spin_box.add_widget(btn_plus)
-        layout.add_widget(spin_box)
+        items = [(v, f"{v} mins") for v in self.valid_values]
+        self.col_dur = _WheelColumn(
+            items,
+            initial_index=init_idx,
+            on_index_change=self._on_wheel_change,
+        )
+        wheel_box.add_widget(self.col_dur)
+        layout.add_widget(wheel_box)
 
-        # 2 nút hành động: Xác nhận & Hủy
-        btn_box = MDBoxLayout(orientation='horizontal', spacing=dp(10), size_hint_y=None, height=dp(42))
-        btn_confirm = MDButton(
-            MDButtonText(text="CONFIRM", text_color=WHITE_COLOR, bold=True),
+        btn_row = MDBoxLayout(orientation="horizontal", spacing=dp(10), size_hint_y=None, height=dp(42))
+        btn_ok = MDButton(
+            MDButtonText(text="Confirm", theme_text_color="Custom", text_color=WHITE_COLOR),
             style="filled",
+            theme_bg_color="Custom",
             md_bg_color=BLUE_COLOR,
-            size_hint_x=0.5,
-            on_release=self._confirm
+            theme_width="Custom",
+            size_hint_x=1,
+            on_release=lambda *_: self._confirm(),
         )
         btn_cancel = MDButton(
-            MDButtonText(text="CANCEL"),
+            MDButtonText(text="Cancel", theme_text_color="Custom", text_color=BLUE_COLOR),
             style="outlined",
-            size_hint_x=0.5,
-            on_release=self.dismiss
+            theme_width="Custom",
+            size_hint_x=1,
+            on_release=self.dismiss,
         )
-        btn_box.add_widget(btn_confirm)
-        btn_box.add_widget(btn_cancel)
-        layout.add_widget(btn_box)
-
+        btn_row.add_widget(btn_ok)
+        btn_row.add_widget(btn_cancel)
+        layout.add_widget(btn_row)
         self.add_widget(layout)
 
-    def _update_spinner_border(self, *args):
-        self.spinner_border.rounded_rectangle = [
-            self.spinner.x, self.spinner.y, self.spinner.width, self.spinner.height, dp(6)
-        ]
-
-    def _decrement(self, *args):
-        idx = self.valid_values.index(self.selected_val) if self.selected_val in self.valid_values else 0
-        if idx > 0:
-            self.selected_val = self.valid_values[idx - 1]
-            self.spinner.text = f"{self.selected_val} mins"
-
-    def _increment(self, *args):
-        idx = self.valid_values.index(self.selected_val) if self.selected_val in self.valid_values else 0
-        if idx < len(self.valid_values) - 1:
-            self.selected_val = self.valid_values[idx + 1]
-            self.spinner.text = f"{self.selected_val} mins"
-
-    def _on_spinner_text(self, instance, text):
-        try:
-            val_int = int(text.replace("mins", "").strip())
-            if val_int in self.valid_values:
-                self.selected_val = val_int
-        except Exception:
-            pass
+    def _on_wheel_change(self, _idx, item):
+        self.selected_val = int(item[0])
+        self.lbl_summary.text = f"{self.selected_val} mins"
 
     def _confirm(self, *args):
         if self.on_select:
@@ -839,12 +817,13 @@ class SideBarMenu(ModalView):
         is_mobile_mode = (platform in ['android', 'ios']) or (Window.width < dp(800))
         self.menu_width = Window.width * 0.8 if is_mobile_mode else Window.width * 0.25
 
-        # Khung nội dung chính
+        # Khung nội dung chính (đặt trong FloatLayout để ModalView/AnchorLayout không căn giữa 1 frame khi mở)
         self.main_container = MDBoxLayout(
             orientation='vertical',
             md_bg_color=WHITE_COLOR,
             size_hint=(None, 1),
-            width=self.menu_width
+            width=self.menu_width,
+            x=-self.menu_width,
         )
         
         with self.main_container.canvas.before:
@@ -948,16 +927,22 @@ class SideBarMenu(ModalView):
         self.menu_list.add_widget(pref_title)
 
         # 0. Chương trình học (CLC / đại trà); cũng là nơi tài khoản Google/GitHub chọn chương trình
+        # Đặt theme_width="Custom" để giữ size_hint_x=1 cố định toàn chiều ngang, tránh nút bị co giãn giật khi đổi text CLC <-> Regular
         self.study_program = "CLC"
-        self.lbl_program = MDButtonText(text=PROGRAM_LABELS[self.study_program])
-        self.menu_list.add_widget(MDButton(
+        self.lbl_program = MDButtonText(
+            text=PROGRAM_LABELS[self.study_program],
+            pos_hint={"center_x": 0.5, "center_y": 0.5},
+        )
+        self.btn_program = MDButton(
             self.lbl_program,
             style="outlined",
+            theme_width="Custom",
             size_hint_x=1,
             size_hint_y=None,
             height=dp(42),
             on_release=self.toggle_program,
-        ))
+        )
+        self.menu_list.add_widget(self.btn_program)
 
         # 1. Giờ đi ngủ & thức dậy
         self.menu_list.add_widget(MDLabel(
@@ -1027,13 +1012,6 @@ class SideBarMenu(ModalView):
         )
         self.menu_list.add_widget(self.btn_max_duration)
 
-        # 4. Tùy chọn bằng ngôn ngữ tự nhiên (B4)
-        self.tf_nl_pref = MDTextField(
-            MDTextFieldHintText(text="Rule (e.g. no classes after 22:00)"),
-            mode="outlined",
-        )
-        self.menu_list.add_widget(self.tf_nl_pref)
-
         # Trạng thái lưu
         self.lbl_pref_status = MDLabel(
             text="",
@@ -1066,7 +1044,9 @@ class SideBarMenu(ModalView):
         self.main_container.add_widget(self.scroll)
         self.main_container.add_widget(self.user_widget)
 
-        self.add_widget(self.main_container)
+        self._drawer_host = FloatLayout(size_hint=(1, 1))
+        self._drawer_host.add_widget(self.main_container)
+        self.add_widget(self._drawer_host)
 
     def _update_header_canvas(self, *args):
         if hasattr(self, 'header_bg') and hasattr(self, 'header'):
@@ -1217,9 +1197,6 @@ class SideBarMenu(ModalView):
             "max_block_minutes": int(self.max_continuous_minutes),
             "study_program": getattr(self, "study_program", "CLC"),
         }
-        nl_rule = (self.tf_nl_pref.text or "").strip() if hasattr(self, "tf_nl_pref") else ""
-        if nl_rule:
-            payload["natural_language_preference"] = nl_rule
         local_record = dict(payload)
         local_record["sleep_schedule"] = f"{start_txt} - {end_txt}"
         pref_key = f"user_preferences_{api.user_id or 'guest'}"
@@ -1340,8 +1317,7 @@ class SideBarMenu(ModalView):
             except Exception:
                 pass
         disp = api.display_name or getattr(api, "username", None) or "User"
-        uname = getattr(api, "username", None) or (f"ID: {api.user_id}" if api.user_id else "username")
-        uname_display = f"@{uname}" if not uname.startswith("ID:") else uname
+        uname_display = _format_user_subtitle(getattr(api, "username", None), api.user_id)
         self.user_widget.lbl_display.text = disp
         self.user_widget.lbl_username.text = uname_display
         self.user_widget._set_expanded(False)
