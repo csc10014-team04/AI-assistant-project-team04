@@ -20,10 +20,8 @@ BLUE_COLOR  = [0, 51/255, 204/255, 1]
 class HistoryItem(MDBoxLayout):
     """
     Widget hiển thị 1 mục trò chuyện trong danh sách lịch sử:
-    - Bấm nhanh (tap): Mở lại nội dung cuộc trò chuyện đó.
-    - Nhấn giữ lâu (long press >= 0.5s): Hiển thị nút xóa (icon thùng rác đỏ) và đổi màu nền cảnh báo.
-    - Bấm nút xóa: Xóa cuộc trò chuyện khỏi danh sách và xóa trong database cục bộ.
-    - Bấm ra ngoài khi đang ở chế độ xóa: Tự động hủy chế độ xóa và trở về trạng thái bình thường.
+    - Bấm vào mục (trừ nút xóa): Mở lại nội dung cuộc trò chuyện đó.
+    - Nút xóa (icon thùng rác đỏ) luôn hiển thị cố định ở bên phải để xóa nhanh cuộc trò chuyện.
     """
     def __init__(self, text, index, callback, delete_callback=None, **kwargs):
         super().__init__(**kwargs)
@@ -36,13 +34,10 @@ class HistoryItem(MDBoxLayout):
         self.index = index
         self.callback = callback
         self.delete_callback = delete_callback
-        
-        # Quản lý sự kiện chạm và nhấn giữ
-        self.is_delete_mode = False
-        self._long_press_event = None
         self._touch_down_pos = None
+        self._touch_moved = False
 
-        # Nền bo góc: Mặc định xám nhạt, khi kích hoạt xóa sẽ chuyển sang hồng nhạt
+        # Nền bo góc xám nhạt
         with self.canvas.before:
             self.canvas_color = Color(0.95, 0.95, 0.95, 1)
             self.bg_rect = RoundedRectangle(radius=[dp(8)])
@@ -62,7 +57,7 @@ class HistoryItem(MDBoxLayout):
         )
         self.add_widget(self.lbl_title)
         
-        # Nút xóa (mặc định ẩn đi, chỉ hiện khi người dùng nhấn giữ)
+        # Nút xóa luôn hiển thị ở bên phải mỗi mục lịch sử
         self.btn_delete = MDIconButton(
             icon="trash-can-outline",
             theme_icon_color="Custom",
@@ -70,8 +65,6 @@ class HistoryItem(MDBoxLayout):
             pos_hint={"center_y": 0.5},
             size_hint=(None, None),
             size=(dp(36), dp(36)),
-            opacity=0,
-            disabled=True
         )
         self.btn_delete.bind(on_release=self._on_delete_press)
         self.add_widget(self.btn_delete)
@@ -81,82 +74,41 @@ class HistoryItem(MDBoxLayout):
         self.bg_rect.pos = self.pos
         self.bg_rect.size = self.size
 
-    def _trigger_long_press(self, dt):
-        """Kích hoạt khi người dùng nhấn giữ đủ thời gian (0.5 giây)"""
-        self._long_press_event = None
-        self.enable_delete_mode()
-
-    def enable_delete_mode(self):
-        """Bật chế độ xóa: Hiện icon thùng rác và chuyển màu nền sang hồng nhạt"""
-        self.is_delete_mode = True
-        self.canvas_color.rgba = [1.0, 0.92, 0.92, 1]
-        self.btn_delete.opacity = 1
-        self.btn_delete.disabled = False
-
-    def disable_delete_mode(self):
-        """Tắt chế độ xóa: Ẩn icon thùng rác và trả lại màu nền xám mặc định"""
-        self.is_delete_mode = False
-        self.canvas_color.rgba = [0.95, 0.95, 0.95, 1]
-        self.btn_delete.opacity = 0
-        self.btn_delete.disabled = True
-
     def _on_delete_press(self, *args):
         """Xử lý khi người dùng nhấn nút xóa"""
         if self.delete_callback:
             self.delete_callback(self.index)
 
     def on_touch_down(self, touch):
-        # Nếu chạm ngoài vùng widget này
         if not self.collide_point(*touch.pos):
-            if self.is_delete_mode:
-                self.disable_delete_mode()
             return super().on_touch_down(touch)
 
-        # Nếu chạm vào chính nút xóa khi đang ở chế độ xóa
-        if self.is_delete_mode and self.btn_delete.collide_point(*touch.pos):
+        # Nếu chạm vào nút xóa bên phải -> nhường sự kiện cho btn_delete xử lý
+        if self.btn_delete.collide_point(*touch.pos):
             return super().on_touch_down(touch)
 
-        # Bắt đầu theo dõi nhấn giữ
         self._touch_down_pos = touch.pos
-        self._cancel_long_press()
-        self._long_press_event = Clock.schedule_once(self._trigger_long_press, 0.5)
+        self._touch_moved = False
         touch.grab(self)
         return True
 
     def on_touch_move(self, touch):
         if touch.grab_current is self:
-            # Nếu người dùng di chuyển ngón tay (cuộn màn hình), hủy bỏ hẹn giờ nhấn giữ
             if self._touch_down_pos:
                 dx = abs(touch.x - self._touch_down_pos[0])
                 dy = abs(touch.y - self._touch_down_pos[1])
                 if dx > dp(10) or dy > dp(10):
-                    self._cancel_long_press()
+                    self._touch_moved = True
             return True
         return super().on_touch_move(touch)
 
     def on_touch_up(self, touch):
         if touch.grab_current is self:
             touch.ungrab(self)
-            had_timer = self._long_press_event is not None
-            self._cancel_long_press()
-
-            # Nếu timer vẫn còn (người dùng nhả tay trước 0.5s => Chạm ngắn)
-            if had_timer:
-                if self.is_delete_mode:
-                    # Nếu đang hiện nút xóa mà chạm vào thân mục => Ẩn nút xóa
-                    self.disable_delete_mode()
-                else:
-                    # Chạm mở cuộc trò chuyện
-                    if self.collide_point(*touch.pos) and self.callback:
-                        self.callback(self.index)
+            if not self._touch_moved and self.collide_point(*touch.pos) and self.callback:
+                self.callback(self.index)
             return True
         return super().on_touch_up(touch)
-
-    def _cancel_long_press(self):
-        """Hủy bỏ bộ đếm thời gian nhấn giữ nếu chưa hết giờ"""
-        if self._long_press_event:
-            Clock.unschedule(self._long_press_event)
-            self._long_press_event = None
 
 
 class ChatHistorySideBar(ModalView):

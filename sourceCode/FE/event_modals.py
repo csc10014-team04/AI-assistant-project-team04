@@ -341,7 +341,12 @@ class Time30mPickerModal(ModalView):
 
     def __init__(self, title="Select Time", current_time="08:00", on_select=None, min_time=None, min_exclusive=True, **kwargs):
         super().__init__(**kwargs)
-        self.size_hint = (0.88, None)
+        is_mobile = (platform in ["android", "ios"]) or (Window.width < dp(600))
+        if is_mobile:
+            self.size_hint = (0.90, None)
+        else:
+            self.size_hint = (None, None)
+            self.width = min(dp(420), Window.width * 0.85)
         self.height = dp(350)
         self.auto_dismiss = True
         self.on_select = on_select
@@ -397,16 +402,28 @@ class Time30mPickerModal(ModalView):
 
         btn_row = MDBoxLayout(orientation="horizontal", spacing=dp(10), size_hint_y=None, height=dp(42))
         btn_ok = MDButton(
-            MDButtonText(text="Confirm", theme_text_color="Custom", text_color=[1, 1, 1, 1]),
+            MDButtonText(
+                text="Confirm",
+                theme_text_color="Custom",
+                text_color=[1, 1, 1, 1],
+                pos_hint={"center_x": 0.5, "center_y": 0.5},
+            ),
             style="filled",
             theme_bg_color="Custom",
             md_bg_color=[0, 51/255, 204/255, 1],
+            theme_width="Custom",
             size_hint_x=1,
             on_release=lambda *_: self._choose(),
         )
         btn_cancel = MDButton(
-            MDButtonText(text="Cancel", theme_text_color="Custom", text_color=[0, 51/255, 204/255, 1]),
+            MDButtonText(
+                text="Cancel",
+                theme_text_color="Custom",
+                text_color=[0, 51/255, 204/255, 1],
+                pos_hint={"center_x": 0.5, "center_y": 0.5},
+            ),
             style="outlined",
+            theme_width="Custom",
             size_hint_x=1,
             on_release=self.dismiss,
         )
@@ -537,16 +554,28 @@ class DatePickerModal(ModalView):
 
         btn_row = MDBoxLayout(orientation="horizontal", spacing=dp(10), size_hint_y=None, height=dp(42))
         btn_ok = MDButton(
-            MDButtonText(text="Confirm", theme_text_color="Custom", text_color=[1, 1, 1, 1]),
+            MDButtonText(
+                text="Confirm",
+                theme_text_color="Custom",
+                text_color=[1, 1, 1, 1],
+                pos_hint={"center_x": 0.5, "center_y": 0.5},
+            ),
             style="filled",
             theme_bg_color="Custom",
             md_bg_color=[0, 51/255, 204/255, 1],
+            theme_width="Custom",
             size_hint_x=1,
             on_release=lambda *_: self._choose(),
         )
         btn_cancel = MDButton(
-            MDButtonText(text="Cancel", theme_text_color="Custom", text_color=[0, 51/255, 204/255, 1]),
+            MDButtonText(
+                text="Cancel",
+                theme_text_color="Custom",
+                text_color=[0, 51/255, 204/255, 1],
+                pos_hint={"center_x": 0.5, "center_y": 0.5},
+            ),
             style="outlined",
+            theme_width="Custom",
             size_hint_x=1,
             on_release=self.dismiss,
         )
@@ -645,6 +674,7 @@ class PriorityPickerModal(ModalView):
                     text_color=[1, 1, 1, 1] if is_curr else [0.1, 0.1, 0.1, 1],
                 ),
                 style="filled" if is_curr else "outlined",
+                theme_bg_color="Custom",
                 md_bg_color=[0, 51 / 255, 204 / 255, 1] if is_curr else [0.96, 0.96, 0.98, 1],
                 size_hint_x=1,
                 size_hint_y=None,
@@ -676,34 +706,23 @@ class PriorityPickerModal(ModalView):
 # ==============================================================================
 class OffsetPickerModal(ModalView):
     """
-    Popup chọn thời gian báo trước sự kiện khi đến start_time:
-    - Scale 15m (00:00, 00:15..24:00) cùng các mốc nhiều ngày (2d, 3d, 7d) khớp 0..10080 phút của BE.
+    Popup chọn thời gian báo trước sự kiện (Reminder Offset):
+    - Đồng bộ giao diện Wheel Picker (_WheelColumn + _attach_wheel_highlight) giống bộ chọn
+      Break / Max Continuous Session trong SideBarMenu.
+    - Giữ nguyên dải giá trị 0..10080 phút (00:00..23:45 bước 15m + 24h, 48h, 72h, 168h).
     """
+
     def __init__(self, current_offset="00:30", on_select=None, **kwargs):
         super().__init__(**kwargs)
-        self.size_hint = (0.92, 0.8)
+        is_mobile = (platform in ["android", "ios"]) or (Window.width < dp(600))
+        if is_mobile:
+            self.size_hint = (0.90, None)
+        else:
+            self.size_hint = (None, None)
+            self.width = min(dp(420), Window.width * 0.85)
+        self.height = dp(350)
         self.auto_dismiss = True
         self.on_select = on_select
-
-        layout = MDBoxLayout(
-            orientation='vertical',
-            padding=dp(14),
-            spacing=dp(8),
-            md_bg_color=[1, 1, 1, 1],
-            radius=[dp(12)]
-        )
-        layout.add_widget(MDLabel(
-            text="Select Reminder Offset",
-            bold=True,
-            font_style="Title",
-            role="medium",
-            adaptive_height=True,
-            halign="center"
-        ))
-
-        scroll = ScrollView(size_hint=(1, 1))
-        grid = GridLayout(cols=4, spacing=dp(6), size_hint_y=None)
-        grid.bind(minimum_height=grid.setter('height'))
 
         # Danh sách các mốc khớp backend (0..10080 phút)
         slots = [("00:00 (0m)", 0), ("00:15", 15), ("00:30", 30), ("00:45", 45)]
@@ -717,36 +736,87 @@ class OffsetPickerModal(ModalView):
             ("168:00 (7d)", 7 * 24 * 60),
         ])
 
-        for time_str, mins in slots:
-            is_curr = (time_str.split(" ")[0] == current_offset)
-            btn = Button(
-                text=time_str,
-                font_size=dp(13),
-                bold=is_curr,
-                background_normal='',
-                background_color=[0, 51/255, 204/255, 1] if is_curr else [0.93, 0.94, 0.97, 1],
-                color=[1, 1, 1, 1] if is_curr else [0.1, 0.1, 0.1, 1],
-                size_hint_y=None,
-                height=dp(36),
-                on_release=lambda _, ts=time_str.split(" ")[0], m=mins: self._choose(ts, m)
-            )
-            grid.add_widget(btn)
+        wheel_items = [((ts.split(" ")[0], mins), ts) for ts, mins in slots]
+        cur_clean = str(current_offset or "00:30").split(" ")[0]
+        init_idx = next((i for i, (val, _lbl) in enumerate(wheel_items) if val[0] == cur_clean), 2)
+        self.sel_time_str, self.sel_minutes = wheel_items[init_idx][0]
+        self.sel_label = wheel_items[init_idx][1]
 
-        scroll.add_widget(grid)
-        layout.add_widget(scroll)
-
-        btn_cancel = Button(
-            text="CANCEL",
-            font_size=dp(13),
-            background_normal='',
-            background_color=[0.9, 0.9, 0.9, 1],
-            color=[0.3, 0.3, 0.3, 1],
-            size_hint_y=None,
-            height=dp(38),
-            on_release=self.dismiss
+        layout = MDBoxLayout(
+            orientation="vertical",
+            padding=dp(16),
+            spacing=dp(10),
+            md_bg_color=[1, 1, 1, 1],
+            radius=[dp(14)],
         )
-        layout.add_widget(btn_cancel)
+        layout.add_widget(MDLabel(
+            text="Select Reminder Offset",
+            font_style="Label",
+            role="large",
+            theme_text_color="Secondary",
+            adaptive_height=True,
+        ))
+        self.lbl_summary = MDLabel(
+            text=self.sel_label,
+            bold=True,
+            font_style="Headline",
+            role="small",
+            adaptive_height=True,
+        )
+        layout.add_widget(self.lbl_summary)
+
+        wheel_box = MDBoxLayout(
+            orientation="horizontal",
+            spacing=dp(6),
+            size_hint_y=None,
+            height=_WheelColumn.ROW_H * _WheelColumn.VISIBLE_ROWS,
+        )
+        _attach_wheel_highlight(wheel_box)
+
+        self.col_offset = _WheelColumn(
+            wheel_items,
+            initial_index=init_idx,
+            on_index_change=self._on_wheel_change,
+        )
+        wheel_box.add_widget(self.col_offset)
+        layout.add_widget(wheel_box)
+
+        btn_row = MDBoxLayout(orientation="horizontal", spacing=dp(10), size_hint_y=None, height=dp(42))
+        btn_ok = MDButton(
+            MDButtonText(
+                text="Confirm",
+                theme_text_color="Custom",
+                text_color=[1, 1, 1, 1],
+                pos_hint={"center_x": 0.5, "center_y": 0.5},
+            ),
+            style="filled",
+            theme_bg_color="Custom",
+            md_bg_color=[0, 51 / 255, 204 / 255, 1],
+            theme_width="Custom",
+            size_hint_x=1,
+            on_release=lambda *_: self._choose(self.sel_time_str, self.sel_minutes),
+        )
+        btn_cancel = MDButton(
+            MDButtonText(
+                text="Cancel",
+                theme_text_color="Custom",
+                text_color=[0, 51 / 255, 204 / 255, 1],
+                pos_hint={"center_x": 0.5, "center_y": 0.5},
+            ),
+            style="outlined",
+            theme_width="Custom",
+            size_hint_x=1,
+            on_release=self.dismiss,
+        )
+        btn_row.add_widget(btn_ok)
+        btn_row.add_widget(btn_cancel)
+        layout.add_widget(btn_row)
         self.add_widget(layout)
+
+    def _on_wheel_change(self, _idx, item):
+        self.sel_time_str, self.sel_minutes = item[0]
+        self.sel_label = item[1]
+        self.lbl_summary.text = self.sel_label
 
     def _choose(self, time_str, minutes):
         if self.on_select:
@@ -930,6 +1000,7 @@ class EditEventTimeModal(ModalView):
         btn_save = MDButton(
             MDButtonText(text="SAVE", text_color=[1, 1, 1, 1]),
             style="filled",
+            theme_bg_color="Custom",
             md_bg_color=[0, 51/255, 204/255, 1],
             size_hint_x=1,
             on_release=self.confirm_save
@@ -1197,7 +1268,13 @@ class EditEventTimeModal(ModalView):
 class AddEventModal(ModalView):
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
-        self.size_hint = (0.92, 0.9)
+        is_mobile = (platform in ["android", "ios"]) or (Window.width < dp(600))
+        if is_mobile:
+            self.size_hint = (0.92, None)
+        else:
+            self.size_hint = (None, None)
+            self.width = min(dp(460), Window.width * 0.9)
+        self.height = min(dp(640), Window.height * 0.9)
         self.auto_dismiss = False
 
         # Container chính
@@ -1283,13 +1360,15 @@ class AddEventModal(ModalView):
             pos_hint={'center_y': 0.5},
             color_active=[0, 51/255, 204/255, 1],
         )
-        lbl_hard = MDLabel(
+        lbl_hard = Label(
             text="Fixed schedule block (is_hard)",
-            font_style="Body",
-            role="medium",
+            font_size=dp(14),
             bold=True,
-            pos_hint={'center_y': 0.5},
+            color=(0.12, 0.14, 0.18, 1),
+            halign="left",
+            valign="middle",
         )
+        lbl_hard.bind(size=lambda w, s: setattr(w, "text_size", (s[0], None)))
         hard_row.add_widget(self.chk_hard)
         hard_row.add_widget(lbl_hard)
 
@@ -1306,13 +1385,15 @@ class AddEventModal(ModalView):
             pos_hint={'center_y': 0.5},
             color_active=[0, 51/255, 204/255, 1],
         )
-        lbl_chk = MDLabel(
+        lbl_chk = Label(
             text="Mark as Important (!)",
-            font_style="Body",
-            role="medium",
+            font_size=dp(14),
             bold=True,
-            pos_hint={'center_y': 0.5},
+            color=(0.12, 0.14, 0.18, 1),
+            halign="left",
+            valign="middle",
         )
+        lbl_chk.bind(size=lambda w, s: setattr(w, "text_size", (s[0], None)))
         imp_row.add_widget(self.chk_important)
         imp_row.add_widget(lbl_chk)
 
@@ -1346,15 +1427,28 @@ class AddEventModal(ModalView):
 
         btn_box = MDBoxLayout(orientation='horizontal', spacing=dp(10), size_hint_y=None, height=dp(45))
         btn_save = MDButton(
-            MDButtonText(text="SAVE", text_color=[1, 1, 1, 1]),
+            MDButtonText(
+                text="SAVE",
+                theme_text_color="Custom",
+                text_color=[1, 1, 1, 1],
+                pos_hint={"center_x": 0.5, "center_y": 0.5},
+            ),
             style="filled",
+            theme_bg_color="Custom",
             md_bg_color=[0, 51/255, 204/255, 1],
+            theme_width="Custom",
             size_hint_x=1,
             on_release=self.save_event,
         )
         btn_cancel = MDButton(
-            MDButtonText(text="CANCEL"),
+            MDButtonText(
+                text="CANCEL",
+                theme_text_color="Custom",
+                text_color=[0, 51/255, 204/255, 1],
+                pos_hint={"center_x": 0.5, "center_y": 0.5},
+            ),
             style="outlined",
+            theme_width="Custom",
             size_hint_x=1,
             on_release=self.dismiss,
         )
@@ -1742,6 +1836,7 @@ class ImportStep1Modal(ModalView):
         self.btn_analyze = MDButton(
             self.btn_analyze_text,
             style="filled",
+            theme_bg_color="Custom",
             md_bg_color=[0, 51/255, 204/255, 1],
             size_hint_x=0.5,
             on_release=self.analyze_data,
@@ -2165,6 +2260,7 @@ class EditImportRowModal(ModalView):
             MDButton(
                 MDButtonText(text="SAVE ROW", text_color=[1, 1, 1, 1]),
                 style="filled",
+                theme_bg_color="Custom",
                 md_bg_color=[0, 51 / 255, 204 / 255, 1],
                 size_hint_x=0.65,
                 on_release=self._save,
@@ -2497,6 +2593,7 @@ class ImportStep2Modal(ModalView):
         self.btn_next = MDButton(
             MDButtonText(text="CHECK CONFLICTS", text_color=[1, 1, 1, 1]),
             style="filled",
+            theme_bg_color="Custom",
             md_bg_color=[0, 51/255, 204/255, 1],
             size_hint_x=0.65,
             on_release=self.check_conflicts,
@@ -2870,6 +2967,7 @@ class ImportStep3Modal(ModalView):
         btn_safe = MDButton(
             MDButtonText(text="SAVE NON-CONFLICTING", text_color=[1, 1, 1, 1]),
             style="filled",
+            theme_bg_color="Custom",
             md_bg_color=[0, 153/255, 76/255, 1],
             size_hint_x=0.45,
             on_release=self.commit_safe,
@@ -2877,6 +2975,7 @@ class ImportStep3Modal(ModalView):
         btn_all = MDButton(
             MDButtonText(text="SAVE ALL", text_color=[1, 1, 1, 1]),
             style="filled",
+            theme_bg_color="Custom",
             md_bg_color=[0, 51/255, 204/255, 1],
             size_hint_x=0.35,
             on_release=self.commit_all,
@@ -3110,6 +3209,7 @@ class EventDetailModal(ModalView):
         self.btn_edit_time = MDButton(
             self.btn_edit_time_text,
             style="filled",
+            theme_bg_color="Custom",
             md_bg_color=[0, 51/255, 204/255, 1],
             size_hint_x=1,
             size_hint_y=None,
@@ -3129,6 +3229,7 @@ class EventDetailModal(ModalView):
         self.btn_toggle_important = MDButton(
             self.btn_toggle_important_text,
             style="filled",
+            theme_bg_color="Custom",
             md_bg_color=[0.9, 0.45, 0, 1] if self.is_important else [0.65, 0.65, 0.65, 1],
             size_hint_x=0.48,
             on_release=self.toggle_important,
@@ -3594,6 +3695,7 @@ class TasksQueueModal(ModalView):
         btn_add = MDButton(
             MDButtonText(text="ADD TO QUEUE", text_color=[1, 1, 1, 1]),
             style="filled",
+            theme_bg_color="Custom",
             md_bg_color=[0, 51 / 255, 204 / 255, 1],
             size_hint_x=1,
             size_hint_y=None,
@@ -3653,6 +3755,7 @@ class TasksQueueModal(ModalView):
         self.btn_sched = MDButton(
             MDButtonText(text="AUTO-SCHEDULE ALL", text_color=[1, 1, 1, 1]),
             style="filled",
+            theme_bg_color="Custom",
             md_bg_color=[0, 153 / 255, 76 / 255, 1],
             size_hint_x=0.68,
             on_release=self.schedule_all,
