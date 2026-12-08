@@ -13,7 +13,7 @@ Tài liệu này hệ thống hóa toàn bộ các kỹ thuật xử lý, thuậ
 
 ### 1.1. Biểu thức Chính quy (Regular Expressions) vừa đủ dùng để đọc hiểu mã nguồn
 
-Trong hệ thống này ([services/nlu.py](services/nlu.py), [services/normalizer.py](services/normalizer.py), [services/search_engine.py](services/search_engine.py), [services/temporal.py](services/temporal.py)), Regex được dùng ở 3 việc chính: lọc thông tin nhạy cảm, bóc tách thời lượng/ngày/giờ từ câu tự nhiên và chuẩn hóa teencode. Cần nắm 5 thành phần sau:
+Trong hệ thống này ([services/nlu.py](services/nlu.py), [services/normalizer.py](services/normalizer.py), [services/search_engine.py](services/search_engine.py), [services/temporal.py](services/temporal.py)), Regex được dùng ở 2 việc chính: bóc tách thời lượng/ngày/giờ từ câu tự nhiên và chuẩn hóa teencode/viết tắt. Cần nắm 5 thành phần sau:
 
 1. **Lớp ký tự cơ bản:**
    * `\d`: khớp một chữ số (`0` đến `9`). Ví dụ `\d{1,2}` khớp `8` hoặc `14`.
@@ -41,9 +41,9 @@ Trong hệ thống này ([services/nlu.py](services/nlu.py), [services/normalize
   * Tiền xử lý chuẩn hóa đầu vào về `NFC` ([services/normalizer.py](services/normalizer.py#L111)).
   * Khi lập chỉ mục vector và so khớp từ khóa không phân biệt dấu ([services/rag.py](services/rag.py#L95-L98)), hàm `fold()` chuyển chữ thường, đổi `đ` thành `d`, phân rã sang `NFD` rồi lọc bỏ mọi ký tự dấu phụ (`unicodedata.category(c) != "Mn"`). Nhờ vậy `"đồ án"` và `"do an"` sinh ra vector hoàn toàn giống nhau.
 
-### 1.3. Khử thông tin nhạy cảm (PII Redaction) & Bảo vệ Ngữ cảnh Tiếng Anh
+### 1.3. Làm sạch Chuỗi Đầu vào & Bảo vệ Ngữ cảnh Tiếng Anh
 
-* **Khử PII (`sanitize_prompt` trong [services/privacy.py](services/privacy.py)):** Trước khi văn bản đi vào LLM hay ghi vào log lỗi, Regex tự động thay địa chỉ email bằng `[email]`, mã bí mật (`Bearer`/`sk-`) bằng `[secret]`, URL web bằng `[url]`, số thẻ bằng `[card]`, số điện thoại Việt Nam bằng `[phone]` và số CCCD 12 chữ số bằng `[id]`, đồng thời giới hạn độ dài tối đa `500` ký tự để vừa cửa sổ ngữ cảnh mô hình.
+* **Làm sạch chuỗi đầu vào (`sanitize_prompt` trong [services/privacy.py](services/privacy.py)):** Trước khi văn bản đi vào LLM cục bộ hay ghi log, hệ thống chuẩn hóa Unicode `NFC`, loại bỏ ký tự điều khiển ẩn, gộp khoảng trắng thừa và giới hạn độ dài tối đa `500` ký tự để vừa cửa sổ ngữ cảnh mô hình và tránh làm treo tiến trình AI.
 * **Bảo vệ từ tiếng Anh đa nghĩa & đơn vị tiền (`_has_vietnamese_context` trong [services/normalizer.py](services/normalizer.py#L51-L93)):** Một số từ viết tắt teencode tiếng Việt trùng mặt chữ với từ tiếng Anh thông dụng (`gap` - gấp, `vs` - với, `hop` - họp, `lam` - làm, `bai` - bài, `hoc` - học). Hệ thống kiểm tra xem câu có dấu tiếng Việt hoặc từ khóa bối cảnh tiếng Việt hay không; nếu là câu tiếng Anh thuần như *"Mind the gap vs other"*, hệ thống bỏ qua không đổi chữ `"gap"` thành `"gấp"`. Ngoài ra, token `"k"` đứng liền sau chữ số (như `"50k"`) cũng được giữ nguyên để không biến thành `"không"`.
 
 ---
@@ -163,7 +163,7 @@ kèm hệ số suy giảm nhẹ theo số ngày trễ (`-0.5 * day_offset`) đ�
     4. Điểm cuối tầng 1 kết hợp độ khớp từ vựng (`_compute_lexical_score`) và điểm vector (`VECTOR_SIMILARITY_THRESHOLD = 0.25`).
 * **Tầng 2 - Neural Embedding Fallback (Tùy chọn qua CPU):**
   * Chỉ kích hoạt khi Tầng 1 trả về ít hơn `MIN_TIER1_RESULTS` (`1`) kết quả và biến môi trường `ENABLE_NEURAL_SEARCH_FALLBACK=1` được bật.
-  * Mô hình nhẹ đa ngữ `paraphrase-multilingual-MiniLM-L12-v2` được nạp lười (lazy-load) trên CPU để mã hóa ngữ nghĩa sâu cho các từ đồng nghĩa hoàn toàn mới chưa có trong từ điển, với ngưỡng lọc `NEURAL_FALLBACK_THRESHOLD = 0.42`.
+  * Mô hình nhẹ đa ngữ `paraphrase-multilingual-MiniLM-L12-v2` được nạp lười (lazy-load) trên CPU để biểu diễn vector ngữ nghĩa cho các từ đồng nghĩa hoàn toàn mới chưa có trong từ điển, với ngưỡng lọc `NEURAL_FALLBACK_THRESHOLD = 0.42`.
 
 ---
 
@@ -181,12 +181,12 @@ Theo tài liệu thực hành *Lab 6 - Adding AI to the Assistant, Safely* của
 * **Chiến lược `chunk_text` hiện tại ([services/rag.py](services/rag.py#L132-L197)):**
   * Đọc văn bản theo từng dòng không rỗng để **không bao giờ cắt ngang một dòng thời khóa biểu hoặc một dòng quy định ngắn**. Với các dòng dài vượt quá `CHUNK_CHARS = 400`, hàm `_split_long_line` chia theo ranh giới câu trước rồi mới chia theo khoảng trắng.
   * Gom các đơn vị vào từng đoạn dài tối đa `CHUNK_CHARS = 400` ký tự; phần gối đầu `CHUNK_OVERLAP = 80` ký tự chỉ giữ lại trọn vẹn các đơn vị cuối cùng nằm gọn trong `80` ký tự để tránh cắt ngang giữa từ hoặc giữa câu.
-  * Mỗi chunk được lưu kèm tên nguồn (`source`) và vector 512 chiều trong tệp chỉ mục mã hóa đối xứng Fernet (`VectorIndex`, tệp `owner_0.idx` hoặc thư mục `data/rag/academic_kb`).
+  * Mỗi chunk được lưu kèm tên nguồn (`source`) và vector 512 chiều trong tệp chỉ mục vector cục bộ (`VectorIndex`, tệp `owner_0.idx` hoặc thư mục `data/rag/academic_kb`).
 * **So sánh với chiến lược gắn siêu dữ liệu theo mục (`H26#5.3` trong Lab 6):** Trong Lab 6, tài liệu Markdown học vụ được chia **mỗi mục là một chunk** kèm metadata (`doc_id`, `title`, `version`, `owner`) để khi truy xuất có thể chỉ đích danh số hiệu văn bản, phiên bản và điều khoản gốc.
 * **Cách Hệ thống thực thi Hybrid RAG 6 bước ([services/search_engine.py](services/search_engine.py)):**
   1. **Chốt chặn đầu vào:** Loại trừ lệnh xếp lịch (`is_scheduling_command` điều hướng sang `AI Assistant`) và câu hỏi lịch cá nhân gõ nhầm tab (`_is_personal_schedule_query` nhắc chuyển sang `My Schedule`, 0 gọi LLM).
-  2. **Bước 1 (Chuẩn hóa & Mở rộng câu hỏi):** Khử PII, chuẩn hóa teencode, ghép mã môn tách chữ-số (`csc 10008 -> CSC10008`), bung viết tắt môn học và thuật ngữ học vụ/song ngữ (`_expand_kb_abbreviations`, bao gồm `dkhp`, `ctda`, `tcta`, `clc`, `kltn`, `drl`, `graduation`, `credits`, `cntt`...). Nếu câu hỏi là tiếng Anh thuần (`_is_english_academic_query`), gọi LLM dịch từ khóa ngắn với timeout `<= 4.0s`, kết nối TCP `<= 2.5s`, `max_tokens = 64` (ghi log tác vụ `academic_rag_translate`), hoặc rơi an toàn về từ điển tĩnh nếu lỗi/quá hạn.
-  3. **Bước 2-3 (Truy xuất Lai có cấu trúc + Vector & Lọc nhiễu có điều kiện):** Kho tri thức học vụ được tự nạp khi khởi động qua `_academic_seed_dirs()` trong [`main.py`](main.py) (hỗ trợ `ACADEMIC_KB_DATA_DIR` / `ACADEMIC_KB_CRAWLER_DIR` trong Docker cùng volume bền vững `backend_rag` / `backend_logs`). Hệ thống quét đồng thời 7 trong 8 bảng SQL `kb_*` (`KbSource`, `KbFaculty`, `KbDepartment`, `KbLecturer`, `KbProgram`, `KbCourse`, `KbAchievement`; trừ bảng nối `KbCourseLecturer`, các bảng nội dung lọc `APPROVED` và `KbLecturer` kiểm tra thêm `is_active`, còn `KbFaculty`/`KbSource` không có cột `review_status`) qua `_retrieve_structured_kb_hits` (khớp từ nguyên vẹn `_token_set`, ranh giới cụm từ `_contains_whole_phrase`, hỗ trợ tên một phần/đảo thứ tự và ưu tiên chức vụ theo bộ môn/khoa ở mức `0.96`) và kho vector mã hóa (`rag.retrieve(..., log_misses=True)` với `MIN_SCORE = 0.22`). Riêng với tra cứu thực thể trực tiếp ngắn (`_is_direct_entity_lookup`), hệ thống thu hẹp ngữ cảnh quanh `direct_entity_hits` (`>= 0.90`, tiền tố `"Giảng viên:"`/`"Học phần:"`) và giữ đoạn vector `>= 0.70` hoặc khớp đủ `sig_tokens`; kết quả hai nguồn được đan xen để lấy tối đa `top_k` trích dẫn, và dừng trước LLM nếu rỗng.
+  2. **Bước 1 (Chuẩn hóa & Mở rộng câu hỏi):** Làm sạch chuỗi (`NFC`, bỏ ký tự điều khiển, cắt `500` ký tự), chuẩn hóa teencode, ghép mã môn tách chữ-số (`csc 10008 -> CSC10008`), bung viết tắt môn học và thuật ngữ học vụ/song ngữ (`_expand_kb_abbreviations`, bao gồm `dkhp`, `ctda`, `tcta`, `clc`, `kltn`, `drl`, `graduation`, `credits`, `cntt`...). Nếu câu hỏi là tiếng Anh thuần (`_is_english_academic_query`), gọi LLM dịch từ khóa ngắn với timeout `<= 4.0s`, kết nối TCP `<= 2.5s`, `max_tokens = 64` (ghi log tác vụ `academic_rag_translate`), hoặc rơi an toàn về từ điển tĩnh nếu lỗi/quá hạn.
+  3. **Bước 2-3 (Truy xuất Lai có cấu trúc + Vector & Lọc nhiễu có điều kiện):** Kho tri thức học vụ được tự nạp khi khởi động qua `_academic_seed_dirs()` trong [`main.py`](main.py) (hỗ trợ `ACADEMIC_KB_DATA_DIR` / `ACADEMIC_KB_CRAWLER_DIR` trong Docker cùng volume bền vững `backend_rag` / `backend_logs`). Hệ thống quét đồng thời 7 trong 8 bảng SQL `kb_*` (`KbSource`, `KbFaculty`, `KbDepartment`, `KbLecturer`, `KbProgram`, `KbCourse`, `KbAchievement`; trừ bảng nối `KbCourseLecturer`, các bảng nội dung lọc `APPROVED` và `KbLecturer` kiểm tra thêm `is_active`, còn `KbFaculty`/`KbSource` không có cột `review_status`) qua `_retrieve_structured_kb_hits` (khớp từ nguyên vẹn `_token_set`, ranh giới cụm từ `_contains_whole_phrase`, hỗ trợ tên một phần/đảo thứ tự và ưu tiên chức vụ theo bộ môn/khoa ở mức `0.96`) và kho vector học vụ cục bộ (`rag.retrieve(..., log_misses=True)` với `MIN_SCORE = 0.22`). Riêng với tra cứu thực thể trực tiếp ngắn (`_is_direct_entity_lookup`), hệ thống thu hẹp ngữ cảnh quanh `direct_entity_hits` (`>= 0.90`, tiền tố `"Giảng viên:"`/`"Học phần:"`) và giữ đoạn vector `>= 0.70` hoặc khớp đủ `sig_tokens`; kết quả hai nguồn được đan xen để lấy tối đa `top_k` trích dẫn, và dừng trước LLM nếu rỗng.
   4. **Bước 4 (Đóng gói Ngữ cảnh giới hạn & Khóa phạm vi HCMUS):** Hàm `_pack_rag_context` ([services/search_engine.py#L992-L1007](services/search_engine.py#L992-L1007)) đánh số `[1], [2]...` trong giới hạn `MAX_RAG_CONTEXT_CHARS = 2400` ký tự ([services/search_engine.py#L812](services/search_engine.py#L812)); `ACADEMIC_RAG_SYSTEM_PROMPT` khóa phạm vi HCMUS, cấm nêu tên trường khác và yêu cầu gắn rõ khoa/chương trình khi trích dẫn con số.
   5. **Bước 5-6 (Sinh câu trả lời qua vLLM & Hậu kiểm Từ chối/Fallback):** Gửi qua hàng đợi FIFO với `temperature = 0.1`. Bộ phát hiện `_is_academic_rag_refusal` phân biệt từ chối toàn phần (xóa `citations` để tránh lộ nguồn nhiễu) với trả lời bán phần có nội dung thực chất; nếu LLM từ chối sai trên tra cứu thực thể trực tiếp (`is_direct_lookup`), hệ thống trả thẳng dữ liệu `direct_entity_hits` đã xác thực. Nếu `vLLM` quá hạn hoặc sập, hệ thống bật `fallback_mode = True` với `answer` chỉ chứa thông báo trạng thái ngắn gọn (+ `ENGLISH_QUERY_VN_OUTPUT_NOTE` nếu hỏi tiếng Anh), còn trích đoạn gốc chỉ nằm một lần trong danh sách `citations` bên dưới.
 
@@ -226,20 +226,25 @@ Nếu Bước 1 đã xác nhận Top-2 chứa đúng đoạn tài liệu trả l
 
 ---
 
-## Phần 5: Kỹ thuật Bảo mật, Cô lập Dữ liệu và Toàn vẹn Giao dịch trong BE `[PIC: Khôi & Lâm]`
+## Phần 5: 5 Trụ cột Bảo mật Cốt lõi và Toàn vẹn Giao dịch trong BE `[PIC: Khôi & Lâm]`
 
-1. **Xác thực, Thu hồi Token Bền vững & Chống truy cập chéo (Anti-IDOR):**
-   * Mật khẩu băm bằng `bcrypt`; phiên làm việc dùng `JWT` (`HS256`, thời hạn cấu hình qua `ACCESS_TOKEN_EXPIRE_MINUTES` mặc định `30` phút và `REFRESH_TOKEN_EXPIRE_MINUTES` mặc định `10080` phút = 7 ngày).
-   * Trạng thái thu hồi token được lưu bền vững trong MySQL ([`services/security.py`](services/security.py), [`models.py`](models.py)) qua hai bảng `revoked_tokens` (`RevokedToken` theo `jti` khi đăng xuất hoặc xoay refresh token) và `user_token_state` (`UserTokenState` tăng `generation` khi đổi mật khẩu hoặc xóa tài khoản), giúp vô hiệu hóa token ngay cả sau khi máy chủ khởi động lại.
-   * Mọi câu truy vấn dữ liệu cá nhân đều đi qua `active_events_stmt(owner_id)` / `active_courses_stmt(owner_id)` / `get_proposal(db, owner_id, id)` để chắc chắn một sinh viên không bao giờ đọc hoặc sửa được lịch, tác vụ, đề xuất hay nhắc hẹn của người khác. (Chi tiết đầy đủ về đăng nhập, rate limit, OAuth2, mã hóa và kiểm tra xung đột nhập lịch xem thêm tại [feature_core_foundation_khoi.md](feature_core_foundation_khoi.md).)
-2. **Cô lập Quyền riêng tư & Mã hóa Kho Vector Cục bộ (`services/privacy.py`):**
-   * Chặn gửi prompt chứa lịch cá nhân ra ngoài mạng riêng (`assert_private_endpoint` chỉ cho phép loopback, mạng nội bộ Docker/RFC1918/Tailscale hoặc IP trong `LLM_ALLOWED_HOSTS`).
-   * Dữ liệu kho vector (`owner_*.idx`) được mã hóa đối xứng bằng **Fernet** (kết hợp **AES-128-CBC** mã hóa nội dung và **HMAC-SHA256** xác thực toàn vẹn chống sửa đổi trái phép), khóa dẫn xuất từ `DATA_ENCRYPTION_KEY` qua **PBKDF2-HMAC-SHA256** (`310,000` vòng lặp). Khi ghi, `VectorIndex` tải lại trạng thái đĩa dưới khóa luồng + khóa file liên tiến trình rồi ghi nguyên tử qua file tạm (`os.replace`); nếu giải mã thất bại, hệ thống ném `IndexDecryptionError`. Khi xóa tài khoản (`DELETE /api/v1/auth/me`), hệ thống cũng dọn toàn bộ bản ghi của người dùng trong `ai_errors.jsonl`, `ai_calls.jsonl` và `reminder_audit.jsonl`.
-3. **Toàn vẹn Giao dịch, Khóa Ghi Lịch & Chống Race Condition (`Savepoint`):**
+1. **Xác thực & Quản lý phiên (`bcrypt` + JWT bền vững):**
+   * Mật khẩu băm bằng `bcrypt` (salt ngẫu nhiên, giới hạn 72 byte); phiên làm việc dùng `JWT` (`HS256`, `ACCESS_TOKEN_EXPIRE_MINUTES = 30`, `REFRESH_TOKEN_EXPIRE_MINUTES = 10080` = 7 ngày). Mọi endpoint bảo mật đều kiểm tra chữ ký, `type == "access"`, hạn dùng và trạng thái thu hồi qua dependency `get_current_user`.
+   * Trạng thái thu hồi token lưu trong MySQL ([`services/security.py`](services/security.py), [`models.py`](models.py)) qua `RevokedToken` (`jti` khi đăng xuất/xoay refresh token) và `UserTokenState` (tăng `generation` khi đổi mật khẩu hoặc xóa tài khoản), giữ hiệu lực thu hồi ngay cả sau khi khởi động lại server.
+2. **Phân quyền & Chống truy cập chéo (`Anti-IDOR`):**
+   * BE luôn lấy `current_user.id` từ JWT đã giải mã, không nhận `user_id` từ body hoặc query param của client. Mọi truy vấn tài nguyên cá nhân (`active_events_stmt`, `active_courses_stmt`, `get_proposal`, `_get_event`) luôn đối chiếu `owner_id == current_user.id` và trả `HTTP 404` nếu không khớp để tránh lộ ID.
+3. **Kiểm tra & Làm sạch Đầu vào (`Input Validation`):**
+   * Mọi request JSON được kiểm tra kiểu, độ dài và miền giá trị bằng **Pydantic** ngay tại tầng Router (ví dụ `duration_minutes` trong `15..720`, `priority` trong `1..3`).
+   * Trước khi gửi prompt tới LLM cục bộ hoặc ghi log, `sanitize_prompt` ([`services/privacy.py`](services/privacy.py)) chuẩn hóa Unicode `NFC`, thay ký tự điều khiển ẩn bằng khoảng trắng và cắt ngắn tối đa `500` ký tự để tránh treo/tràn ngữ cảnh mô hình.
+4. **Chống tiêm mã SQL (`SQL Injection`):**
+   * Toàn bộ truy vấn MySQL đi qua **SQLAlchemy 2.0 ORM** (`select`, `update`, `delete` với tham số ràng buộc), tuyệt đối không nối chuỗi SQL thô từ biến đầu vào của người dùng.
+5. **Quản lý Bí mật, CORS, Rate Limit & Kiểm soát Tải AI:**
+   * Các thông tin cấu hình bí mật (`DATABASE_URL`, `JWT_SECRET_KEY`, `VLLM_ENDPOINT`, OAuth credentials) được tách ra `.env`; `validate_security_config()` từ chối khởi động ở `production`/`staging` nếu thiếu hoặc dùng khóa yếu. `assert_private_endpoint()` khóa `VLLM_ENDPOINT` chỉ được phép trỏ tới mạng nội bộ/riêng tư.
+   * **CORS & Giới hạn tần suất:** Ứng dụng native (Kivy) không dùng CORS từ trình duyệt, `CORS_ORIGINS` mặc định rỗng `[]` (không mở `*` kèm credentials). Rate limiter sliding-window (`5` lần sai/`300s` -> khóa `300s` trả `HTTP 429`) bảo vệ endpoint `/auth/login`; riêng các endpoint gọi LLM chống quá tải bằng hàng đợi FIFO 1-slot (`InferenceBroker`, chờ tối đa `1.0s`) để kịp chuyển sang chế độ dự phòng. (Chi tiết đầy đủ xem thêm tại [feature_core_foundation_khoi.md](feature_core_foundation_khoi.md).)
+6. **Toàn vẹn Giao dịch, Khóa Ghi Lịch & Chống Race Condition (`Savepoint`):**
    * Khi xác nhận đề xuất (`POST /proposals/{id}/confirm`, `POST /proposals/manual`) hoặc ghi/sửa sự kiện (`POST /events`, `PATCH /events/{id}`), BE gọi `lock_user_calendar(db, owner_id)` ([`services/validator.py`](services/validator.py)) để đóng giao dịch chỉ đọc cũ và khóa hàng người dùng (`FOR UPDATE`), tránh hai luồng đồng thời vượt qua kiểm tra trùng lịch dưới mức cô lập `REPEATABLE READ` của MySQL.
-   * Khi cập nhật thời gian sự kiện ([routers/events.py](routers/events.py)), kiểm tra ràng buộc hợp lệ trên cặp biến tạm trước khi gán vào đối tượng ORM để lỗi nghiệp vụ không làm bẩn trạng thái session; mọi tạo/sửa/xóa `Event` trả kèm trạng thái `ReminderChange` (hoặc header hủy nhắc hẹn khi `DELETE`) để đồng bộ báo thức trên thiết bị.
-   * Khi tạo hoặc cập nhật bản ghi `Reminder` đồng thời từ nhiều luồng API, hệ thống dùng savepoint lồng nhau (`with db.begin_nested():`) để bắt `IntegrityError` an toàn mà không làm hỏng giao dịch chính.
-4. **Tương thích Schema Khi Khởi động (`main.py::lifespan` & `database.py`):**
+   * Khi cập nhật thời gian sự kiện ([routers/events.py](routers/events.py)), kiểm tra ràng buộc hợp lệ trên cặp biến tạm trước khi gán vào đối tượng ORM; khi tạo/cập nhật `Reminder` đồng thời, dùng savepoint lồng nhau (`with db.begin_nested():`) để bắt `IntegrityError` an toàn mà không làm hỏng giao dịch chính.
+7. **Tương thích Schema Khi Khởi động (`main.py::lifespan` & `database.py`):**
    * Trên các volume Docker MySQL đã tồn tại sẵn, container không tự chạy lại `init.sql`. Vì vậy hàm `lifespan` trong [`main.py`](main.py) luôn gọi `Base.metadata.create_all(bind=engine, checkfirst=True)` để tự tạo các bảng ORM mới và gọi `ensure_schema_compatibility(engine)` trong [`database.py`](database.py) để bổ sung idempotent các cột mới thiếu trước khi nhận request.
 
 ---
@@ -250,6 +255,5 @@ Nếu Bước 1 đã xác nhận Top-2 chứa đúng đoạn tài liệu trả l
 2. **Retrieval-Augmented Generation (RAG):** Patrick Lewis et al., *Retrieval-Augmented Generation for Knowledge-Intensive NLP Tasks*, Advances in Neural Information Processing Systems (NeurIPS 2020), arXiv:2005.11401.
 3. **Feature Hashing (Signed Vector Projection dùng trong `rag.embed`):** Kilian Q. Weinberger, Anirban Dasgupta, John Langford, Alex Smola, Josh Attenberg, *Feature Hashing for Large Scale Multitask Learning*, ICML 2009.
 4. **BM25 Ranking Function (đối chiếu tìm kiếm văn bản học liệu Lab 6):** Stephen Robertson và Hugo Zaragoza, *The Probabilistic Relevance Framework: BM25 and Beyond*, Foundations and Trends in Information Retrieval, 2009.
-5. **JSON Web Token (JWT) & Dẫn xuất khóa PBKDF2:**
+5. **JSON Web Token (JWT):**
    * M. Jones, J. Bradley, N. Sakimura, *JSON Web Token (JWT)*, IETF RFC 7519 (2015).
-   * M. S. Turan et al., *Recommendation for Password-Based Key Derivation (PBKDF2)*, NIST Special Publication 800-132 (2010).

@@ -173,7 +173,7 @@ def test_feature2_tc01_to_tc11_and_edge_cases_invoke_llm_and_write_audit_log(cli
                 "intent": "schedule_task", "title": "làm đồ án Trí tuệ nhân tạo",
                 "duration_minutes": 300, "date_hint": "thứ bảy tuần này",
             })
-        if "[email]" in low and "[phone]" in low:
+        if "bài tập ctdl" in low:
             return _openai_reply({
                 "intent": "schedule_task", "title": "làm bài tập ctdl", "duration_minutes": 90,
                 "preferred_time_of_day": "morning", "date_hint": "ngày mai",
@@ -252,18 +252,17 @@ def test_feature2_tc01_to_tc11_and_edge_cases_invoke_llm_and_write_audit_log(cli
     if r5["proposal"] is not None:
         assert r5["proposal"]["extra_slots"]
 
-    # tc-06: teencode + PII redaction preserved through normalizer -> [email] & [phone]
+    # tc-06: teencode + NFC/control-char cleanup preserved through sanitize_prompt + normalizer
     r6 = client.post(
         "/api/v1/assistant/understand",
         headers=u["h"],
-        json={"prompt": "xep giup m 1h30p lam bt ctdl vao sang mai, gui qua mail sv24120001@student.hcmus.edu.vn sdt 0912345678"},
+        json={"prompt": "xep giup m 1h30p lam bt ctdl vao sang\x00 mai"},
     ).json()
     assert r6["nlu"]["source"] == "llm" and not r6["nlu"]["fallback_mode"]
     assert r6["nlu"]["duration_minutes"] == 90 and r6["nlu"]["preferred_time_of_day"] == "morning"
     assert r6["nlu"]["date_hint"] == "ngày mai"
-    assert "sv24120001@student.hcmus.edu.vn" not in seen[-1]["body"]["messages"][-1]["content"]
-    assert "0912345678" not in seen[-1]["body"]["messages"][-1]["content"]
-    assert "[email]" in seen[-1]["body"]["messages"][-1]["content"] and "[phone]" in seen[-1]["body"]["messages"][-1]["content"]
+    assert "\x00" not in seen[-1]["body"]["messages"][-1]["content"]
+    assert "bài tập ctdl" in seen[-1]["body"]["messages"][-1]["content"]
 
     # tc-07: missing duration asks clarification
     r7 = client.post("/api/v1/assistant/understand", headers=u["h"], json={"prompt": "Chiều thứ năm tuần này xếp lịch cho mình đi tập thể thao nhé"}).json()

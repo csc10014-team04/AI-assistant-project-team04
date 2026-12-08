@@ -50,7 +50,6 @@ _WEAK_PASSWORDS = {
     "qwertyui", "qwerty123", "admin123", "00000000", "11111111", "aaaaaaaa",
     "iloveyou", "letmein1", "welcome1", "abcdef12", "passw0rd", "abc12345", "student123",
 }
-_DUMMY_PASSWORD_HASH = hash_password("DummyTimingEqualizer#2026")
 
 _LOGIN_LOCK = threading.Lock()
 _LOGIN_FAILURES: dict[str, list[float]] = {}
@@ -263,10 +262,7 @@ def login_user(
             AuthIdentity.provider_user_id == payload.username,
         )
     )
-    # run constant-time bcrypt work even for missing usernames to prevent user-enumeration timing leaks
-    candidate_hash = identity.hashed_password if (identity is not None and identity.hashed_password) else _DUMMY_PASSWORD_HASH
-    password_ok = verify_password(payload.password, candidate_hash)
-    if identity is None or identity.hashed_password is None or not password_ok:
+    if identity is None or identity.hashed_password is None or not verify_password(payload.password, identity.hashed_password):
         with _LOGIN_LOCK:
             recent = [ts for ts in _LOGIN_FAILURES.get(bucket_key, []) if now_mono - ts <= window_sec]
             recent.append(now_mono)
@@ -304,7 +300,7 @@ def refresh_session_token(
     payload: RefreshTokenRequest,
     db: Session = Depends(get_db),
 ) -> TokenResponse:
-    """exchange a valid, unrevoked refresh token for a rotated access + refresh token pair."""
+    """exchange a valid, unrevoked refresh token for a fresh access + refresh token pair."""
     user_id, old_jti, old_exp = decode_refresh_token(payload.refresh_token, db)
     user = db.scalar(select(User).where(User.id == user_id))
     if user is None:
@@ -313,7 +309,7 @@ def refresh_session_token(
             detail="user account not found",
             headers={"WWW-Authenticate": "Bearer"},
         )
-    revoke_token(old_jti, old_exp, db)  # rotate refresh token so replaying the old one fails
+    revoke_token(old_jti, old_exp, db)  # revoke old refresh token jti
     identity = db.scalar(
         select(AuthIdentity).where(
             AuthIdentity.user_id == user.id,

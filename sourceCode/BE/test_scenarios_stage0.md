@@ -267,7 +267,7 @@ http://<Dia_chi_IP_may_Host>:8080/api/v1/debug/logs
 Trang web sẽ trả về JSON liệt kê 30 lỗi mới nhất theo thứ tự mới nhất ở trên cùng:
 
 * `recent_http_errors`: Danh sách các lần gọi API bị lỗi (`request_id`, `method`, `path`, `status_code`, `error_source`, `origin`, `detail`, `traceback`).
-* `recent_ai_errors`: Danh sách các lỗi bên trong mô hình AI (timeout, sai JSON, ảo giác ngày giờ, prompt gốc đã che thông tin cá nhân, và kết quả thô `raw_output` của AI).
+* `recent_ai_errors`: Danh sách các lỗi bên trong mô hình AI (timeout, sai JSON, ảo giác ngày giờ, prompt gốc đã làm sạch ký tự điều khiển/cắt gọn độ dài, và kết quả thô `raw_output` của AI).
 
 Tester có thể đối chiếu mã **`Request ID`** in ở Cách 1 với trường **`request_id`** ở Cách 2 để lấy đầy đủ `origin` (tên file và số dòng gây lỗi của BE) và `traceback`.
 

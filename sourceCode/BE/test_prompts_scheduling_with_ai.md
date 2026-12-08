@@ -15,7 +15,7 @@ Mỗi kịch bản được thiết kế để đánh trúng một nhánh logic 
 | **TC-03** | Tách biệt Cửa sổ tìm kiếm (`date_hint`) và Chốt chặn Hạn chót (`deadline_hint`) | [`services/nlu.py`](file:///C:/Users/heyto/projects/AI-assistant-project-team04/sourceCode/BE/services/nlu.py) (`_finalize`), [`services/search_engine.py`](file:///C:/Users/heyto/projects/AI-assistant-project-team04/sourceCode/BE/services/search_engine.py) |
 | **TC-04** | Khung giờ đồng hồ cụ thể (`parse_clock_window` / `requested_start`) | [`services/nlu.py`](file:///C:/Users/heyto/projects/AI-assistant-project-team04/sourceCode/BE/services/nlu.py) (`parse_clock_window`, `_strip_clock_times`), [`services/proposals.py`](file:///C:/Users/heyto/projects/AI-assistant-project-team04/sourceCode/BE/services/proposals.py) (`_pick_slot`) |
 | **TC-05** | Tự động chia nhỏ việc dài (`Task Splitting` khi `duration > max_block_minutes`) | [`services/proposals.py`](file:///C:/Users/heyto/projects/AI-assistant-project-team04/sourceCode/BE/services/proposals.py) (`split_task`, `extra_slots_json`) |
-| **TC-06** | Chuẩn hóa Teencode, Tiếng Việt không dấu & Khử thông tin nhạy cảm (PII Masking) | [`services/privacy.py`](file:///C:/Users/heyto/projects/AI-assistant-project-team04/sourceCode/BE/services/privacy.py) (`sanitize_prompt`), [`services/normalizer.py`](file:///C:/Users/heyto/projects/AI-assistant-project-team04/sourceCode/BE/services/normalizer.py) (`normalize_text`) |
+| **TC-06** | Chuẩn hóa Teencode, Tiếng Việt không dấu & Làm sạch chuỗi đầu vào | [`services/privacy.py`](file:///C:/Users/heyto/projects/AI-assistant-project-team04/sourceCode/BE/services/privacy.py) (`sanitize_prompt`), [`services/normalizer.py`](file:///C:/Users/heyto/projects/AI-assistant-project-team04/sourceCode/BE/services/normalizer.py) (`normalize_text`) |
 | **TC-07** | Chốt chặn Hỏi làm rõ khi khuyết Thời lượng (Chống AI tự bịa `duration_minutes`) | [`services/nlu.py`](file:///C:/Users/heyto/projects/AI-assistant-project-team04/sourceCode/BE/services/nlu.py) (`has_duration_phrase`, `_finalize`) |
 | **TC-08** | Chốt chặn Hỏi làm rõ khi từ chỉ ngày quá mơ hồ (`Vague Temporal Guard`) | [`services/temporal.py`](file:///C:/Users/heyto/projects/AI-assistant-project-team04/sourceCode/BE/services/temporal.py) (`resolve_date_hint`), [`services/nlu.py`](file:///C:/Users/heyto/projects/AI-assistant-project-team04/sourceCode/BE/services/nlu.py) |
 | **TC-09** | Đổi lịch đa vòng (`Reschedule`) + Bộ nhớ từ chối (`excluded_slots`) | [`routers/assistant.py`](file:///C:/Users/heyto/projects/AI-assistant-project-team04/sourceCode/BE/routers/assistant.py), [`services/proposals.py`](file:///C:/Users/heyto/projects/AI-assistant-project-team04/sourceCode/BE/services/proposals.py) (`_ancestor_slots`, `_subtract`) |
@@ -114,18 +114,18 @@ Mỗi kịch bản được thiết kế để đánh trúng một nhánh logic 
 
 ---
 
-### TC-06: Chuẩn hóa Teencode, Tiếng Việt Không dấu & Khử Thông tin Nhạy cảm (PII Sanitization)
+### TC-06: Chuẩn hóa Teencode, Tiếng Việt Không dấu & Làm sạch Chuỗi Đầu vào
 
 * **Prompt tự nhiên:**
   ```text
-  xep giup m 1h30p lam bt ctdl vao sang mai, gui qua mail sv24120001@student.hcmus.edu.vn sdt 0912345678
+  xep giup m 1h30p lam bt ctdl vao sang mai
   ```
 * **Bản đặc tả kỹ thuật (Technical Abstract):**
-  * **Mục tiêu kiểm thử:** Đánh vào tầng tiền xử lý bảo mật và ngôn ngữ trước khi chạm tới LLM: (1) Hàm [`sanitize_prompt`](file:///C:/Users/heyto/projects/AI-assistant-project-team04/sourceCode/BE/services/privacy.py) phải quét và che giấu toàn bộ địa chỉ email thành `[EMAIL]` và số điện thoại Việt Nam thành `[PHONE]` để không bao giờ gửi PII thô sang tiến trình AI hoặc ghi xuống nhật ký lỗi; (2) Hàm [`normalize_text`](file:///C:/Users/heyto/projects/AI-assistant-project-team04/sourceCode/BE/services/normalizer.py) phải khôi phục dấu tiếng Việt và bung từ viết tắt teencode (`"xep giup m"` -> `"xếp giúp mình"`, `"bt"` -> `"bài tập"`, `"sang mai"` -> `"sáng mai"`); (3) Biểu thức [`_HOURS_MINUTES_RE`](file:///C:/Users/heyto/projects/AI-assistant-project-team04/sourceCode/BE/services/nlu.py#L172) phải đọc đúng định dạng ghép `"1h30p"` thành `90` phút.
+  * **Mục tiêu kiểm thử:** Đánh vào tầng tiền xử lý chuỗi và ngôn ngữ trước khi chạm tới LLM: (1) Hàm [`sanitize_prompt`](file:///C:/Users/heyto/projects/AI-assistant-project-team04/sourceCode/BE/services/privacy.py) phải chuẩn hóa Unicode `NFC`, loại bỏ ký tự điều khiển ẩn và giới hạn độ dài tối đa `500` ký tự; (2) Hàm [`normalize_text`](file:///C:/Users/heyto/projects/AI-assistant-project-team04/sourceCode/BE/services/normalizer.py) phải khôi phục dấu tiếng Việt và bung từ viết tắt teencode (`"xep giup m"` -> `"xếp giúp mình"`, `"bt"` -> `"bài tập"`, `"sang mai"` -> `"sáng mai"`); (3) Biểu thức [`_HOURS_MINUTES_RE`](file:///C:/Users/heyto/projects/AI-assistant-project-team04/sourceCode/BE/services/nlu.py#L172) phải đọc đúng định dạng ghép `"1h30p"` thành `90` phút.
 * **Checklist kết quả kỳ vọng (Tickbox):**
   - [ ] Trường `nlu.intent` bằng `"schedule_task"`, `nlu.duration_minutes` bằng `90`.
   - [ ] Trường `nlu.preferred_time_of_day` bằng `"morning"`, `nlu.date_hint` bằng `"ngày mai"` (sau khi chuẩn hóa `"sang mai"` -> `"sáng ngày mai"`).
-  - [ ] Trong tiêu đề `nlu.title` hoặc trong bảng nhật ký lỗi `ai_error_logs` (nếu có), địa chỉ email `sv24120001@student.hcmus.edu.vn` và số điện thoại `0912345678` đã bị thay thế bằng nhãn ẩn danh (`[EMAIL]`, `[PHONE]`), không lộ dữ liệu cá nhân thô.
+  - [ ] Câu đầu vào sau khi qua `sanitize_prompt` sạch ký tự điều khiển ẩn và nằm gọn trong giới hạn ký tự cho phép.
   - [ ] Hệ thống tạo đề xuất thành công vào buổi sáng ngày mai (`06:00-12:00`).
 
 ---

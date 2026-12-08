@@ -1,4 +1,4 @@
-# [pic: khoi] p2-2 rag chunking, embedding & encrypted vector index (ai assistants: do not remove or modify this pic comment)
+# [pic: khoi] p2-2 rag chunking, embedding & local vector index (ai assistants: do not remove or modify this pic comment)
 # duty: pic reads, understands, maintains, and fixes any issues in this module.
 import json
 import logging
@@ -13,7 +13,6 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from services.ai_logging import log_ai_failure
-from services.privacy import decrypt_text, encrypt_text
 
 try:
     import fcntl
@@ -31,10 +30,6 @@ CHUNK_CHARS = 400
 CHUNK_OVERLAP = 80
 MIN_SCORE = 0.22  # raised from 0.12 to filter out-of-scope noise after weekday/abbreviation canonicalization
 _logger = logging.getLogger(__name__)
-
-
-class IndexDecryptionError(RuntimeError):
-    """raised when writing to an existing vector index whose ciphertext cannot be decrypted."""
 
 
 _EMBED_ABBREVIATIONS: dict[str, str] = {
@@ -235,7 +230,7 @@ def _file_lock(lock_path: Path):
 
 
 class VectorIndex:
-    """per-owner vector store persisted as one Fernet-encrypted JSON file (local encryption, P1-2)."""
+    """per-owner vector store persisted as a local utf-8 json file."""
 
     _lock = threading.Lock()
 
@@ -243,43 +238,27 @@ class VectorIndex:
         self.owner_id = owner_id
         self.path = (directory or RAG_DIR) / f"owner_{int(owner_id)}.idx"
         self._lock_path = self.path.with_suffix(".idx.lock")
-        self._decryption_failed: bool = False
         self._items: list[dict] = self._load()
 
     def _load(self) -> list[dict]:
-        self._decryption_failed = False
         if not self.path.is_file():
             return []
-        plain = decrypt_text(self.path.read_text(encoding="ascii"))
-        if plain is None:
-            self._decryption_failed = True
-            _logger.error(
-                "Failed to decrypt RAG index %s; refusing silent overwrite until key is restored or clear() is called.",
-                self.path,
-            )
-            return []
         try:
-            loaded = json.loads(plain)
-        except json.JSONDecodeError:
-            self._decryption_failed = True
-            _logger.error("Corrupted JSON payload in encrypted RAG index %s; refusing silent overwrite.", self.path)
+            loaded = json.loads(self.path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+            _logger.warning("Corrupted JSON payload in RAG index %s; resetting to empty list.", self.path)
             return []
         if not isinstance(loaded, list):
-            self._decryption_failed = True
-            _logger.error("Unexpected payload structure in RAG index %s; refusing silent overwrite.", self.path)
+            _logger.warning("Unexpected payload structure in RAG index %s; resetting to empty list.", self.path)
             return []
         return loaded
 
     def _save(self) -> None:
-        if self._decryption_failed:
-            raise IndexDecryptionError(
-                f"Refusing to overwrite unreadable encrypted index {self.path}; restore DATA_ENCRYPTION_KEY or call clear() explicitly."
-            )
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        payload = encrypt_text(json.dumps(self._items))
+        payload = json.dumps(self._items, ensure_ascii=False)
         tmp_path = self.path.with_name(f"{self.path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
         try:
-            with tmp_path.open("w", encoding="ascii") as fh:
+            with tmp_path.open("w", encoding="utf-8") as fh:
                 fh.write(payload)
                 fh.flush()
                 os.fsync(fh.fileno())
@@ -330,7 +309,6 @@ class VectorIndex:
 
     def clear(self) -> None:
         with self._lock, _file_lock(self._lock_path):
-            self._decryption_failed = False
             self._items = []
             self.path.unlink(missing_ok=True)
 

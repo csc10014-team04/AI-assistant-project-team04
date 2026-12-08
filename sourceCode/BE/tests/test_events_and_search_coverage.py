@@ -6,7 +6,6 @@ from pathlib import Path
 
 import httpx
 import pytest
-from cryptography.fernet import Fernet
 from sqlalchemy import select
 
 from database import VN_TZ
@@ -372,47 +371,26 @@ def test_b07_validator_sweep_line_equivalence_and_speed():
 
 
 def test_b08_b09_b12_b15_security_rag_and_deadlock_fixes(monkeypatch, tmp_path):
-    # b-08: production mode refuses default secrets
+    # b-08: production mode refuses default jwt secret
     monkeypatch.setenv("APP_ENV", "production")
     monkeypatch.delenv("JWT_SECRET_KEY", raising=False)
-    monkeypatch.delenv("DATA_ENCRYPTION_KEY", raising=False)
     with pytest.raises(RuntimeError):
         security.validate_security_config()
-    with pytest.raises(RuntimeError):
-        privacy.encrypt_text("secret")
 
-    # pbkdf2 encryption rejects sha256 legacy tokens unless migration flag is enabled
+    # b-09: plain json VectorIndex persists chunks and resets cleanly on corrupted file
     monkeypatch.setenv("APP_ENV", "development")
-    monkeypatch.setenv("DATA_ENCRYPTION_KEY", "unit-test-strong-encryption-secret-32")
-    tok = privacy.encrypt_text("sensitive data")
-    assert privacy.decrypt_text(tok) == "sensitive data"
-    legacy_fernet = Fernet(
-        privacy.base64.urlsafe_b64encode(
-            privacy.hashlib.sha256(b"unit-test-strong-encryption-secret-32").digest()
-        )
-    )
-    legacy_tok = legacy_fernet.encrypt(b"old data").decode("ascii")
-    assert privacy.decrypt_text(legacy_tok) is None
-    monkeypatch.setenv("ALLOW_LEGACY_SHA256_DECRYPT", "1")
-    assert privacy.decrypt_text(legacy_tok) == "old data"
-    monkeypatch.delenv("ALLOW_LEGACY_SHA256_DECRYPT", raising=False)
-
-    # b-09: wrong key refuses silent overwrite in VectorIndex
-    monkeypatch.setenv("DATA_ENCRYPTION_KEY", "owner-key-original-32-chars-minimum")
     idx = rag.VectorIndex(11, tmp_path)
     idx.replace_source("doc1", ["Cau truc du lieu va giai thuat thu 2"])
-    monkeypatch.setenv("DATA_ENCRYPTION_KEY", "wrong-key-other-32-chars-minimum!!")
-    bad_idx = rag.VectorIndex(11, tmp_path)
-    assert len(bad_idx) == 0
-    with pytest.raises(rag.IndexDecryptionError):
-        bad_idx.replace_source("doc2", ["new payload"])
-    # original data stays intact when key is restored
-    monkeypatch.setenv("DATA_ENCRYPTION_KEY", "owner-key-original-32-chars-minimum")
-    restored = rag.VectorIndex(11, tmp_path)
-    assert len(restored) == 1
-    bad_again = rag.VectorIndex(11, tmp_path)
-    bad_again.clear()
-    assert not bad_again.path.exists()
+    reloaded = rag.VectorIndex(11, tmp_path)
+    assert len(reloaded) == 1
+    assert json.loads(idx.path.read_text(encoding="utf-8"))[0]["source"] == "doc1"
+    idx.path.write_text("not-valid-json", encoding="utf-8")
+    corrupted = rag.VectorIndex(11, tmp_path)
+    assert len(corrupted) == 0
+    corrupted.replace_source("doc2", ["new payload"])
+    assert len(rag.VectorIndex(11, tmp_path)) == 1
+    corrupted.clear()
+    assert not corrupted.path.exists()
 
     # b-12: weekday separation & abbreviation matching while keeping accent invariance
     assert rag.embed("đồ án") == rag.embed("do an")

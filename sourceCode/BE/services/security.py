@@ -16,7 +16,6 @@ from sqlalchemy.orm import Session
 
 from database import UTC_TZ, get_db
 from models import RevokedToken, User, UserTokenState
-from services.privacy import _DEFAULT_ENCRYPTION_KEY
 
 _DEFAULT_JWT_SECRET = "dev-secret-key-change-in-production-32b"
 _logger = logging.getLogger(__name__)
@@ -36,25 +35,19 @@ oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/v1/auth/login")
 
 
 def validate_security_config() -> None:
-    """enforce strong non-default secrets outside dev/test and warn once in local development."""
+    """enforce strong non-default jwt secret outside dev/test and warn once in local development."""
     global _warned_default_jwt
     app_env = os.getenv("APP_ENV", "").strip().lower()
     in_dev_or_test = bool(os.getenv("PYTEST_CURRENT_TEST")) or app_env in {"development", "dev", "test", ""}
     is_strict_env = app_env in {"production", "prod", "staging"} or not in_dev_or_test
     # an empty value counts as unset: the development default, which strict environments reject below
     jwt_secret = os.getenv("JWT_SECRET_KEY", JWT_SECRET_KEY) or _DEFAULT_JWT_SECRET
-    enc_secret = os.getenv("DATA_ENCRYPTION_KEY") or _DEFAULT_ENCRYPTION_KEY
 
     if is_strict_env:
         gen_cmd = 'python -c "import secrets; print(secrets.token_urlsafe(48))"'
         if not jwt_secret or jwt_secret == _DEFAULT_JWT_SECRET or len(jwt_secret) < 32:
             raise RuntimeError(
                 "JWT_SECRET_KEY must be set to a non-default secret (>= 32 chars) outside development/test. "
-                f"Generate one with: {gen_cmd} (or set APP_ENV=development / use docker-compose.dev.yml locally)."
-            )
-        if not enc_secret or enc_secret == _DEFAULT_ENCRYPTION_KEY or len(enc_secret) < 32:
-            raise RuntimeError(
-                "DATA_ENCRYPTION_KEY must be set to a non-default secret (>= 32 chars) outside development/test. "
                 f"Generate one with: {gen_cmd} (or set APP_ENV=development / use docker-compose.dev.yml locally)."
             )
     elif (jwt_secret == _DEFAULT_JWT_SECRET or len(jwt_secret) < 32) and not _warned_default_jwt:

@@ -116,15 +116,14 @@ DB_USER=schedule_admin
 DB_PASSWORD=choose_a_strong_app_password
 HF_TOKEN=hf_xxxxxxxxxxxxxxxxxxxx
 JWT_SECRET_KEY=a_random_value_of_at_least_32_characters
-DATA_ENCRYPTION_KEY=another_random_value_of_at_least_32_characters
 ```
 
-The docker `backend` service runs with `APP_ENV=production` and **refuses to start** without both secrets. Generate each one with
+The docker `backend` service runs with `APP_ENV=production` and **refuses to start** without a strong `JWT_SECRET_KEY`. Generate one with
 `python -c "import secrets; print(secrets.token_urlsafe(48))"` (see [section 5](#5-configuration-reference)).
 
 For local development, `docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d` switches the backend to
-`APP_ENV=development`, which accepts weak secrets. Both may be left empty there: the backend then uses its built-in
-development keys and logs a warning. Those keys are public, so never use this mode for a server other people can reach.
+`APP_ENV=development`, which accepts weak secrets. `JWT_SECRET_KEY` may be left empty there: the backend then uses its built-in
+development key and logs a warning. That key is public, so never use this mode for a server other people can reach.
 
 ### 3.3 Start MySQL and the AI engine
 
@@ -263,7 +262,7 @@ Key rules, enforced in code (see [AGENTS.md](AGENTS.md)):
 | Duty        | Feature                                                                                        | State                                                                                                                          |
 | ----------- | ---------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
 | P1-1        | Calendar UI (Kivy; Android build file)                                                         | 🟡 month/week calendar shows real events and pending suggested slots; APK built by GitHub Actions |
-| P1-2        | Privacy isolation (auth-only API, PII redaction, private-host-only LLM calls, encrypted index) | ✅ tokens and chat history on the phone and retrieval indexes are encrypted; MySQL data at rest is not, and the API is plain HTTP |
+| P1-2        | Core BE privacy & input safety (auth-only API, input sanitization, private-host-only LLM calls) | ✅ access controlled by `owner_id` + JWT; MySQL data at rest is not encrypted, and the API is plain HTTP |
 | P1-3        | Username/password auth, bcrypt, JWT                                                            | ✅ logout and password change stay in force after a restart; the app resumes a saved session |
 | P1-4        | Timetable ingestion: preview, error isolation, conflict cards, safe re-import, search index    | ✅                                                                                                                             |
 | P1-5        | Availability engine ≤ 200 ms                                                                  | ✅ sort-and-sweep, tested                                                                                                      |
@@ -299,12 +298,11 @@ placeholders until a regular-program timetable is available.
 | -------------------------------------------------------------------- | ------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
 | `DB_USER`, `DB_PASSWORD`, `DB_HOST`, `DB_PORT`, `DB_NAME`  | `schedule_admin`, –, `localhost`, `3307`, `university_assistant` | database connection (or give `DATABASE_URL` directly)                   |
 | `VLLM_ENDPOINT`                                                    | `http://127.0.0.1:8000/v1/chat/completions`                             | AI engine; **must be a private address** or the call is refused     |
-| `LLM_ALLOWED_HOSTS`                                                | empty                                                                     | extra allowed AI hosts/CIDRs (e.g. a VPN range)                           |
+| `LLM_ALLOWED_HOSTS`                                                | empty                                                                     | extra allowed AI hostnames or IP addresses                                |
 | `LLM_TIMEOUT_SECONDS`                                              | `3.0`                                                                   | model timeout before falling back (1 s queue wait + 3 s = 4 s worst case) |
 | `APP_ENV`                                                          | empty (development); `production` in docker                             | `production` refuses to start with missing or default secrets           |
 | `JWT_SECRET_KEY`                                                   | dev key                                                                   | token signing, ≥ 32 characters; **required outside development**       |
 | `ACCESS_TOKEN_EXPIRE_MINUTES`, `REFRESH_TOKEN_EXPIRE_MINUTES`    | `30`, `10080`                                                         | lifetime of access and refresh tokens                                     |
-| `DATA_ENCRYPTION_KEY`                                              | dev key                                                                   | encrypts each user's RAG index on disk; changing it makes old indexes unreadable |
 | `GOOGLE_CLIENT_ID` / `_SECRET`, `GITHUB_CLIENT_ID` / `_SECRET` | empty                                                                     | Google / GitHub sign-in ([3.7](#37-optional-google--github-sign-in))      |
 | `OAUTH_REDIRECT_PORT` (app)                                        | `8765`                                                                  | port of the OAuth redirect URI                                            |
 | `INFERENCE_QUEUE_LOGGING`                                          | `0`; `1` in docker                                                      | `1` writes queue timings to `inference_queue_logs`                    |
@@ -339,12 +337,12 @@ base; the backend creates them when it loads that data.
 
 ### Security notes
 
-- **Keys:** every server needs its own `JWT_SECRET_KEY` and `DATA_ENCRYPTION_KEY`. Session tokens committed long ago
+- **Keys:** every server needs its own `JWT_SECRET_KEY`. Session tokens committed long ago
   are still readable in the git history of this public repository; they are harmless only on servers whose keys differ.
   To close this for good the team can enable GitHub secret scanning and push protection, make the repository private,
   or rewrite history with `git filter-repo` (needs a force push, everyone clones again, copies already taken remain).
-- **Data at rest:** retrieval indexes, and on the phone the tokens and chat history, are encrypted. MySQL is not:
-  use disk encryption on the database host (BitLocker, LUKS).
+- **Data at rest:** MySQL and local JSON retrieval indexes are not encrypted on the host:
+  use disk encryption on the database/application host (BitLocker, LUKS).
 - **Transport:** the API is plain HTTP. Put it behind an HTTPS reverse proxy before using it outside a trusted network.
 - **Images:** a backend image built before `data/rag/` was added to `.dockerignore` contains the retrieval indexes of
   the machine that built it. Do not share such images.
@@ -416,7 +414,7 @@ The always-current list is the Swagger page at `http://<host>:8080/docs`.
 | Image upload rejected                                 | install Tesseract + Vietnamese data, or upload a text-layer PDF / CSV                                                 |
 | App says it cannot connect                            | wrong `ASSISTANT_API_URL`, or the backend is not running                                                            |
 | `401 Unauthorized`                                  | missing/expired token; log in again                                                                                   |
-| Backend log: `must be set to a non-default secret`  | set `JWT_SECRET_KEY` and `DATA_ENCRYPTION_KEY` (≥ 32 characters) in `assistant_deploy/.env`                       |
+| Backend log: `must be set to a non-default secret`  | set `JWT_SECRET_KEY` (≥ 32 characters) in `assistant_deploy/.env`                                                   |
 | `redirect_uri_mismatch` / `Access blocked`          | the registered redirect URI differs from the one in 3.7, or the Google account is not a *Test user*                  |
 | `sign-in is not configured on this server`          | the OAuth variables are empty, or the backend was not restarted                                                       |
 | `Unknown column 'study_program'` or a missing table | the database is older than the code: restart the rebuilt backend, or [upgrade by hand](#upgrading-an-existing-database) |

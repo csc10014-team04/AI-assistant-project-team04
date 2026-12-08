@@ -240,10 +240,10 @@ def test_embedding_ignores_diacritics_and_ranks(tmp_path):
     assert "Giải tích" in idx.search("giai tich phong E202", 1)[0].text
 
 
-def test_index_encrypted_isolated_and_replaced(tmp_path):
+def test_index_isolated_and_replaced(tmp_path):
     a = rag.VectorIndex(1, tmp_path)
-    a.replace_source("t.csv", ["secret schedule row"])
-    assert b"secret" not in a.path.read_bytes()
+    a.replace_source("t.csv", ["schedule row"])
+    assert a.path.is_file() and json.loads(a.path.read_text(encoding="utf-8"))[0]["source"] == "t.csv"
     assert len(rag.VectorIndex(2, tmp_path)) == 0  # other owner sees nothing
     a.replace_source("t.csv", ["row one", "row two"])
     assert len(rag.VectorIndex(1, tmp_path)) == 2  # re-import replaces, not appends
