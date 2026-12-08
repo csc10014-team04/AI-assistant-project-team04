@@ -129,3 +129,7 @@ When adding features, bug fixes, or schema/UI changes across `sourceCode/BE/`, `
 6. **Deterministic Time Hooks & Clean Git Commits:**
    - Preserve the optional `now: datetime | None = None` parameter in `sourceCode/BE/services/proposals.py` (`_is_past`, `update_proposal`, `confirm_proposal`, `create_manual_event`).
    - On Windows, inspect `git diff --ignore-cr-at-eol` before staging and stage only intentionally modified files by explicit path (never run `git add -A` or `git add .`).
+
+7. **Single-Worker Process Constraint (FIFO Queue & Login Rate Limiter):**
+   - `services/inference_queue.py` (`InferenceBroker`) and `routers/auth.py` login failure counters are stored in-process.
+   - NEVER add `--workers > 1` (keep `--workers 1` in `sourceCode/BE/Dockerfile`), or concurrent workers will bypass the single-slot FIFO queue and risk GPU out-of-memory failures.

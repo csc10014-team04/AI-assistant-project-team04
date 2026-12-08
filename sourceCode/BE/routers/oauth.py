@@ -3,6 +3,7 @@
 import os
 import time
 from urllib.parse import urlencode
+import uuid
 
 import httpx
 import jwt
@@ -16,8 +17,10 @@ from models import AuthIdentity, AuthProvider, User, UserPreference
 from services.security import (
     JWT_ALGORITHM as ALGORITHM,
     JWT_SECRET_KEY,
+    _is_token_revoked,
     create_access_token,
     create_refresh_token,
+    revoke_token,
 )
 
 router = APIRouter(prefix="/api/v1/auth/oauth", tags=["auth"])
@@ -80,18 +83,34 @@ def _credentials(name: str) -> tuple[str, str]:
 
 
 def make_state(provider: str) -> str:
-    """signed, short-lived anti-CSRF token binding the flow to one provider."""
-    return jwt.encode({"purpose": "oauth", "provider": provider, "exp": int(time.time()) + STATE_TTL_SECONDS},
-                      JWT_SECRET_KEY, algorithm=ALGORITHM)
+    """signed, short-lived single-use callback token binding the flow to one provider."""
+    return jwt.encode(
+        {
+            "purpose": "oauth",
+            "provider": provider,
+            "jti": uuid.uuid4().hex,
+            "exp": int(time.time()) + STATE_TTL_SECONDS,
+        },
+        JWT_SECRET_KEY,
+        algorithm=ALGORITHM,
+    )
 
 
-def check_state(state: str, provider: str) -> None:
+def check_state(state: str, provider: str, *, db: Session | None = None, consume: bool = False) -> None:
     try:
         claims = jwt.decode(state, JWT_SECRET_KEY, algorithms=[ALGORITHM])
     except jwt.PyJWTError as exc:
         raise HTTPException(400, "invalid or expired oauth state") from exc
     if claims.get("purpose") != "oauth" or claims.get("provider") != provider:
         raise HTTPException(400, "oauth state does not match this provider")
+    jti = claims.get("jti")
+    if jti and _is_token_revoked(0, str(jti), 0, db):
+        raise HTTPException(400, "oauth state has already been used")
+    if consume:
+        if not jti:
+            raise HTTPException(400, "invalid or expired oauth state")
+        exp_ts = float(claims.get("exp") or (time.time() + STATE_TTL_SECONDS))
+        revoke_token(str(jti), exp_ts, db)
 
 
 @router.get("/{provider}/start", response_model=StartResponse)
@@ -142,7 +161,7 @@ def exchange(provider: str, body: ExchangeRequest, db: Session = Depends(get_db)
     UserPreference, exactly like registration). The provider's own access token is never stored or returned.
     """
     _provider(provider)
-    check_state(body.state, provider)
+    check_state(body.state, provider, db=db, consume=True)
     subject, name = fetch_profile(provider, body.code, body.redirect_uri)
     kind = AuthProvider(provider)
     identity = db.scalar(select(AuthIdentity).where(AuthIdentity.provider == kind, AuthIdentity.provider_user_id == subject))

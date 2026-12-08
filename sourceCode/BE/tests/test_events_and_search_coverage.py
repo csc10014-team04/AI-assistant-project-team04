@@ -1421,4 +1421,58 @@ def test_event_priority_is_hard_and_allow_hard_edit_contract(client):
     assert unhard.status_code == 200 and unhard.json()["is_hard"] is False
 
 
+def test_single_worker_dockerfile_clarification_race_guards_and_gpu_warning(db_session, monkeypatch, caplog):
+    from sqlalchemy.exc import IntegrityError
+    from sqlalchemy.orm.exc import StaleDataError
+    from models import PendingClarification
+    from services import security, telemetry
+
+    dockerfile = (Path(__file__).resolve().parents[1] / "Dockerfile").read_text(encoding="utf-8")
+    assert '"--workers", "1"' in dockerfile
+
+    uid = int(security.hash_password("Abcdef12!") and 990101)
+    from models import User
+    if db_session.get(User, uid) is None:
+        db_session.add(User(id=uid, display_name="Race Guard"))
+        db_session.commit()
+
+    # _upsert_pending_clarification handles insert then update and recovers on IntegrityError
+    first = assistant_router._upsert_pending_clarification(db_session, uid, {"step": 1})
+    assert first.context_json == {"step": 1}
+    second = assistant_router._upsert_pending_clarification(db_session, uid, {"step": 2})
+    assert second.context_json == {"step": 2}
+
+    orig_flush = db_session.flush
+    calls = {"n": 0}
+
+    def flaky_flush(*args, **kwargs):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise IntegrityError("stmt", {}, Exception("dup pk"))
+        return orig_flush(*args, **kwargs)
+
+    monkeypatch.setattr(db_session, "flush", flaky_flush)
+    recovered = assistant_router._upsert_pending_clarification(db_session, uid, {"step": 3})
+    assert recovered.context_json == {"step": 3}
+
+    # _delete_pending_clarification swallows StaleDataError cleanly
+    def stale_flush(*args, **kwargs):
+        raise StaleDataError("already deleted")
+
+    monkeypatch.setattr(db_session, "flush", stale_flush)
+    assistant_router._delete_pending_clarification(db_session, uid)
+    monkeypatch.undo()
+    assistant_router._delete_pending_clarification(db_session, uid)
+    assert db_session.get(PendingClarification, uid) is None
+
+    # _gpu_memory_mb warns once when nvidia-smi is absent
+    monkeypatch.setattr(telemetry.shutil, "which", lambda _cmd: None)
+    monkeypatch.setattr(telemetry, "_warned_no_gpu", False)
+    with caplog.at_level("WARNING", logger=telemetry._logger.name):
+        assert telemetry._gpu_memory_mb() is None
+        assert telemetry._gpu_memory_mb() is None
+    gpu_warnings = [r for r in caplog.records if "nvidia-smi unavailable" in r.message]
+    assert len(gpu_warnings) == 1
+
+
 

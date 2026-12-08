@@ -5,7 +5,9 @@ from datetime import date, datetime, time, timedelta
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from pydantic import BaseModel, Field
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
+from sqlalchemy.orm.exc import StaleDataError
 from starlette.concurrency import run_in_threadpool
 
 from database import UTC_TZ, VN_TZ, abandon_pending_proposals, from_db_to_vn, get_db
@@ -146,6 +148,43 @@ def _distinct_weekday_mentions(raw_prompt: str) -> list[str]:
     return seen
 
 
+def _upsert_pending_clarification(db: Session, user_id: int, context_data: dict) -> PendingClarification:
+    """save or update multi-turn clarification state without failing on concurrent inserts."""
+    now_naive = datetime.now(UTC_TZ).replace(tzinfo=None)
+    try:
+        with db.begin_nested():
+            existing = db.get(PendingClarification, user_id)
+            if existing is None:
+                existing = PendingClarification(user_id=user_id, context_json=context_data)
+                db.add(existing)
+            else:
+                existing.context_json = context_data
+                existing.created_at = now_naive
+            db.flush()
+            return existing
+    except IntegrityError:
+        with db.begin_nested():
+            existing = db.get(PendingClarification, user_id)
+            if existing is None:
+                raise
+            existing.context_json = context_data
+            existing.created_at = now_naive
+            db.flush()
+            return existing
+
+
+def _delete_pending_clarification(db: Session, user_id: int) -> None:
+    """delete multi-turn clarification state safely even if another request removed it first."""
+    try:
+        with db.begin_nested():
+            existing = db.get(PendingClarification, user_id)
+            if existing is not None:
+                db.delete(existing)
+                db.flush()
+    except StaleDataError:
+        pass  # another concurrent request already removed the pending row
+
+
 def _describe_clashes(db: Session, owner_id: int, nlu: NluResult, now: datetime) -> str:
     """name the calendar entries occupying the requested clock range; empty text when none do."""
     if not nlu.requested_start or not nlu.requested_end:
@@ -215,13 +254,12 @@ def understand(
         if now - created_at <= timedelta(minutes=10):
             context = pending.context_json
         else:
-            db.delete(pending)
+            _delete_pending_clarification(db, current_user.id)
             pending = None
 
     if body.reset_context:
         if pending is not None:
-            db.delete(pending)
-            db.flush()
+            _delete_pending_clarification(db, current_user.id)
             pending = None
         context = None
 
@@ -434,17 +472,10 @@ def understand(
             ),
         }
 
-        if pending is None:
-            pending = PendingClarification(
-                user_id=current_user.id,
-                context_json=context_data,
-            )
-            db.add(pending)
-        else:
-            pending.context_json = context_data
+        pending = _upsert_pending_clarification(db, current_user.id, context_data)
 
     elif pending is not None:
-        db.delete(pending)
+        _delete_pending_clarification(db, current_user.id)
         pending = None
 
     if (
@@ -608,9 +639,7 @@ def reset_assistant_context(
     current_user: User = Depends(get_current_user),
 ) -> dict[str, int | str]:
     """clear multi-turn clarification state and abandon waiting proposals when user starts a new chat."""
-    pending = db.get(PendingClarification, current_user.id)
-    if pending is not None:
-        db.delete(pending)
+    _delete_pending_clarification(db, current_user.id)
     abandoned = abandon_pending_proposals(db, current_user.id)
     db.commit()
     return {"status": "ok", "abandoned_proposals": abandoned}
