@@ -265,25 +265,20 @@ def test_search_events_filters_semantic_and_b16_redirect(client):
 def test_academic_rag_b17_refusal_clears_citations_and_upload_validation(client, monkeypatch, tmp_path):
     u = _register(client, "rag_cov")
     monkeypatch.setattr(rag, "RAG_DIR", tmp_path)
-    monkeypatch.setenv("ACADEMIC_KB_ADMIN_KEY", "test-kb-admin-secret")
-    admin_headers = {**u["h"], "X-Admin-Key": "test-kb-admin-secret"}
 
-    # unsupported upload extension -> 422
-    bad_ext = client.post(
+    # shared academic KB upload endpoint is removed (404), and unsupported extension raises ValueError in loader
+    removed = client.post(
         "/api/v1/search/academic/documents",
-        headers=admin_headers,
-        files={"file": ("sheet.xlsx", b"dummy", "application/octet-stream")},
+        headers=u["h"],
+        files={"file": ("quy_che.txt", b"Quy che 138 tin chi", "text/plain")},
     )
-    assert bad_ext.status_code == 422
+    assert removed.status_code == 404
+    with pytest.raises(ValueError):
+        search_engine.ingest_academic_document(b"dummy", "sheet.xlsx")
 
     # seed academic doc so retrieval returns hits
     handbook = "Quy chế đào tạo đại học KHTN: sinh viên cần tích lũy đủ 138 tín chỉ để tốt nghiệp.\n".encode("utf-8")
-    up_ok = client.post(
-        "/api/v1/search/academic/documents",
-        headers=admin_headers,
-        files={"file": ("quy_che.txt", handbook, "text/plain")},
-    )
-    assert up_ok.status_code == 200
+    assert search_engine.ingest_academic_document(handbook, "quy_che.txt") >= 1
 
     # empty whitespace query -> english validation prompt
     empty_q = search_engine.ask_academic_knowledge_base("   ", directory=tmp_path)
@@ -772,19 +767,12 @@ def test_reschedule_after_3pm_does_not_redirect_to_search(client, monkeypatch):
 def test_academic_rag_vietnamese_vs_english_bilingual_policy(client, monkeypatch, tmp_path):
     u = _register(client, "rag_bilingual")
     monkeypatch.setattr(rag, "RAG_DIR", tmp_path)
-    monkeypatch.setenv("ACADEMIC_KB_ADMIN_KEY", "test-kb-admin-secret")
-    admin_headers = {**u["h"], "X-Admin-Key": "test-kb-admin-secret"}
 
     handbook = (
         "Quy chế học vụ ngành Công nghệ Thông tin (CNTT): Sinh viên cần tích lũy tối thiểu 138 tín chỉ "
         "và đạt chuẩn ngoại ngữ đầu ra để xét tốt nghiệp.\n"
     ).encode("utf-8")
-    up_ok = client.post(
-        "/api/v1/search/academic/documents",
-        headers=admin_headers,
-        files={"file": ("quy_che_cntt.txt", handbook, "text/plain")},
-    )
-    assert up_ok.status_code == 200
+    assert search_engine.ingest_academic_document(handbook, "quy_che_cntt.txt") >= 1
 
     # language detector must skip accented Vietnamese, unaccented Vietnamese, and course codes
     assert search_engine._is_english_academic_query("Điều kiện tốt nghiệp ngành CNTT?") is False

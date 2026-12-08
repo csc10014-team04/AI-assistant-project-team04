@@ -146,8 +146,8 @@ Sinh viên chọn chế độ trên thanh Search (Step 0) + Nhập câu truy v�
 * **Hạ tầng suy luận RAG:** Bộ chia đoạn theo ranh giới câu [`chunk_text`](services/rag.py#L164-L197) (`400` ký tự, gối đầu `80` ký tự giữ trọn câu), hàm nhúng 512 chiều [`embed`](services/rag.py#L113-L129), kho vector cục bộ [`VectorIndex`](services/rag.py#L237-L340) (hỗ trợ [`replace_sources_batch`](services/rag.py#L298-L310)), hàng đợi tuần tự FIFO [`broker`](services/inference_queue.py) và mô hình `Meta-Llama-3.1-8B-Instruct-AWQ-INT4` trên `vLLM`.
 
 ### 4.2. Đặc tả Input chặt chẽ
-* **Endpoint đặt câu hỏi học vụ:** [`POST /api/v1/search/academic/ask`](routers/search.py#L218-L238)
-* **Endpoint nạp tài liệu chuẩn (Admin/công cụ nội bộ có xác thực):** [`POST /api/v1/search/academic/documents`](routers/search.py#L176-L215) (bắt buộc bật cờ `ENABLE_ACADEMIC_UPLOAD_API` mặc định `"1"` nếu tắt trả `HTTP 403`, kiểm tra header `X-Admin-Key` bằng `secrets.compare_digest` khớp `ACADEMIC_KB_ADMIN_KEY`, giới hạn tệp tối đa `10 MB` qua `HTTP 413`, trả `HTTP 422` nếu tệp không đọc được, xử lý qua `run_in_threadpool`).
+* **Endpoint đặt câu hỏi học vụ:** [`POST /api/v1/search/academic/ask`](routers/search.py#L176-L196)
+* **Nạp tài liệu học vụ chuẩn (Chỉ chạy nội bộ/lúc khởi động):** Hệ thống **không mở HTTP endpoint** cho người dùng upload vào kho tri thức học vụ chung; dữ liệu chuẩn chỉ được nhóm phát triển cào và nạp qua script [`load_into_backend_kb.py`](../Database/knowledgebase/crawler/load_into_backend_kb.py) hoặc tự nạp khi BE khởi động (`_bootstrap_academic_kb_if_empty`).
 * **Xác thực bắt buộc:** Header `Authorization: Bearer <jwt_token>` (`HTTP 401` nếu thiếu).
 * **JSON Body (`AcademicRagRequest`):**
   * `query` (`str`, bắt buộc, độ dài `1..1000` ký tự).

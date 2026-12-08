@@ -2,14 +2,11 @@
 # (ai assistants: do not remove or modify any # [pic: ...] comments in this file)
 # duty: each assigned pic reads, understands, maintains, and fixes any issues in their respective sections.
 from datetime import datetime
-import os
-import secrets
 from typing import Any
 
-from fastapi import APIRouter, Depends, File, Header, HTTPException, Query, UploadFile, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
-from starlette.concurrency import run_in_threadpool
 
 from database import UTC_TZ, VN_TZ, from_db_to_vn, get_db
 from models import EventKind, User
@@ -17,7 +14,6 @@ from services.search_engine import (
     ask_academic_knowledge_base,
     execute_local_search,
     find_user_free_slots,
-    ingest_academic_document,
     is_scheduling_command,
     optimize_search_query,
     verify_and_format_search_results,
@@ -26,8 +22,6 @@ from services.security import get_current_user
 
 router = APIRouter(prefix="/api/v1/search", tags=["search"])
 _HTTP_422_UNPROCESSABLE = getattr(status, "HTTP_422_UNPROCESSABLE_CONTENT", 422)
-
-MAX_ACADEMIC_UPLOAD_BYTES = 10 * 1024 * 1024  # 10 mb upload cap for academic documents
 
 
 def _coerce_vn_aware(dt: datetime | None) -> datetime | None:
@@ -80,11 +74,6 @@ class ScheduleSearchResponse(BaseModel):
     # optional ui navigation metadata so kivy SearchScreen can offer a one-tap redirect button to 'chat_home'
     redirect_target: str | None = None
     redirect_button_label: str | None = None
-
-
-class AcademicDocumentIndexResponse(BaseModel):
-    filename: str
-    chunks_indexed: int
 
 
 class AcademicRagRequest(BaseModel):
@@ -170,48 +159,6 @@ def search_schedule_events(
         keywords=filters["keywords"],
         total=len(formatted_events),
         events=[ScheduleSearchEventOut(**item) for item in formatted_events],
-    )
-
-
-@router.post("/academic/documents", response_model=AcademicDocumentIndexResponse)
-async def upload_academic_document(
-    file: UploadFile = File(..., description="academic pdf, markdown, text, or image file"),
-    x_admin_key: str | None = Header(default=None, alias="X-Admin-Key"),
-    current_user: User = Depends(get_current_user),
-) -> AcademicDocumentIndexResponse:
-    """
-    input: admin-authorized multipart file upload (.pdf/.md/.txt/image) up to 10 mb.
-    core logic: verify admin upload key, extract text in threadpool, split into chunks, embed, and persist in shared academic kb.
-    output: AcademicDocumentIndexResponse reporting filename and number of indexed chunks, or HTTP 403/413/422.
-    typical flow: verify X-Admin-Key -> upload handbook.pdf -> index chunks -> return 200.
-    """
-    _ = current_user
-    upload_enabled = os.getenv("ENABLE_ACADEMIC_UPLOAD_API", "1").strip() == "1"
-    configured_key = os.getenv("ACADEMIC_KB_ADMIN_KEY", "").strip()
-    if not upload_enabled or not configured_key or not x_admin_key or not secrets.compare_digest(x_admin_key, configured_key):
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="admin privileges required to modify shared academic knowledge base",
-        )
-
-    file_bytes = await file.read(MAX_ACADEMIC_UPLOAD_BYTES + 1)
-    if len(file_bytes) > MAX_ACADEMIC_UPLOAD_BYTES:
-        raise HTTPException(
-            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-            detail="file size exceeds the 10 mb limit",
-        )
-    filename = file.filename or "academic_document.txt"
-    try:
-        chunks_count = await run_in_threadpool(ingest_academic_document, file_bytes, filename)
-    except ValueError as exc:
-        raise HTTPException(
-            status_code=_HTTP_422_UNPROCESSABLE,
-            detail=str(exc),
-        ) from exc
-
-    return AcademicDocumentIndexResponse(
-        filename=filename,
-        chunks_indexed=chunks_count,
     )
 
 

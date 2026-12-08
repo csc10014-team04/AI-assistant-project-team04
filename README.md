@@ -388,7 +388,7 @@ it from `first_date`. When correcting a preview row, `weekday` may list several 
 | Chat      | `POST /assistant/understand` (returns `nlu`, optional `proposal`), `POST /assistant/index-file`                                 |
 | Proposals | `GET /proposals` (pending), `POST /proposals/{id}/confirm`, `/reject`, `POST /proposals/manual` (reschedule = `understand` with `reschedule_proposal_id`) |
 | Tasks     | `POST/GET /tasks`, `PATCH/DELETE /tasks/{id}`, `POST /tasks/schedule`                                                             |
-| Calendar  | `GET /search/events`, `POST /search/free-slots`, `POST /search/academic/ask`, `POST /search/academic/documents`                 |
+| Calendar  | `GET /search/events`, `POST /search/free-slots`, `POST /search/academic/ask`                                                    |
 | Import    | `POST /ingestion/parse-preview`, `/resolve-preview`, `/check-conflicts`, `/commit`                                              |
 | Reminders | `PUT /reminders/{event_id}`, `POST /reminders/{event_id}/scheduled`, `/delivered`, `GET /reminders/audit`                       |
 | Events    | `POST /events`, `PATCH /events/{id}` (answer carries `reminder` when the alarm changes), `DELETE /events/{id}` (`204`, reminder in `X-Reminder-*` headers) |

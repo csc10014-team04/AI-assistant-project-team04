@@ -379,21 +379,14 @@ def test_feature1_academic_rag_structured_vector_redirect_empty_and_fallback(cli
         lambda req: _openai_reply("Theo dữ liệu học vụ, chương trình yêu cầu 138 tín chỉ."),
     )
     u = _register_user(client, "f1_user")
-    monkeypatch.setenv("ACADEMIC_KB_ADMIN_KEY", "test-kb-admin-secret")
-    admin_headers = {**u["h"], "X-Admin-Key": "test-kb-admin-secret"}
 
-    # 1) upload vector handbook document
+    # 1) seed shared academic vector kb offline via ingest_academic_document
     doc_bytes = (
         "Quy chế học vụ ngành Công nghệ Thông tin (CNTT): Sinh viên cần tích lũy tối thiểu 138 tín chỉ "
         "và đạt chuẩn ngoại ngữ đầu ra để xét tốt nghiệp.\n"
         + ("Thông tin mở rộng về chuẩn đầu ra và thực tập tốt nghiệp khoa CNTT. " * 25)
     ).encode("utf-8")
-    up = client.post(
-        "/api/v1/search/academic/documents",
-        headers=admin_headers,
-        files={"file": ("handbook.txt", doc_bytes, "text/plain")},
-    )
-    assert up.status_code == 200 and up.json()["chunks_indexed"] >= 1
+    assert search_engine.ingest_academic_document(doc_bytes, "handbook.txt") >= 1
 
     # 2) structured kb_* query with faculty abbreviation CNTT
     res_prog = client.post(
@@ -416,7 +409,7 @@ def test_feature1_academic_rag_structured_vector_redirect_empty_and_fallback(cli
 
     # 4) context cap check when top_k=10 with long chunks
     big_doc = ("\n".join(f"Quy định học vụ mục {i}: " + ("chi tiết quy chế đào tạo đại học " * 14) for i in range(12))).encode("utf-8")
-    client.post("/api/v1/search/academic/documents", headers=admin_headers, files={"file": ("long_reg.txt", big_doc, "text/plain")})
+    search_engine.ingest_academic_document(big_doc, "long_reg.txt")
     res_cap = client.post("/api/v1/search/academic/ask", headers=u["h"], json={"query": "chi tiết quy chế đào tạo đại học", "top_k": 10}).json()
     assert res_cap["fallback_mode"] is False
     packed_prompt = seen[-1]["body"]["messages"][-1]["content"]
