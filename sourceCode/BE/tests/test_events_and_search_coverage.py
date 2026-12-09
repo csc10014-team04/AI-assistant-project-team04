@@ -1475,4 +1475,90 @@ def test_single_worker_dockerfile_clarification_race_guards_and_gpu_warning(db_s
     assert len(gpu_warnings) == 1
 
 
+def test_deferred_abandonment_implicit_adjust_guard_and_offline_clarification(client, db_session, monkeypatch):
+    u = _register(client, "defer_aband")
+    replies = iter([
+        {"intent": "schedule_task", "title": "watch a play", "duration_minutes": 180},
+        # simulate LLM misclassifying short adjustment "on the 2nd of Jan pls" as query_schedule
+        {"intent": "query_schedule", "date_hint": "2nd of Jan"},
+        {"intent": "query_schedule"},
+        {"intent": "schedule_task", "title": "read book", "duration_minutes": 60, "date_hint": "tomorrow"},
+    ])
+    monkeypatch.setattr(
+        nlu.httpx,
+        "Client",
+        lambda *a, **kw: REAL_HTTPX_CLIENT(
+            transport=httpx.MockTransport(
+                lambda _req: httpx.Response(200, json={"choices": [{"message": {"content": json.dumps(next(replies))}}]})
+            )
+        ),
+    )
+
+    p1 = client.post(
+        "/api/v1/assistant/understand",
+        headers=u["h"],
+        json={"prompt": "I want to watch a play 3 hr"},
+    ).json()
+    assert p1["proposal"] is not None
+    pid = p1["proposal"]["id"]
+
+    # 1. Implicit date adjustment without clicking Reschedule must NOT abandon p1 or redirect to Search
+    adj = client.post(
+        "/api/v1/assistant/understand",
+        headers=u["h"],
+        json={"prompt": "on the 2nd of Jan pls"},
+    ).json()
+    assert adj["abandoned_proposals"] == 0
+    assert adj["redirect_target"] is None
+    assert "reschedule" in (adj["message"] or "").lower()
+    assert db_session.get(Proposal, pid).status == ProposalStatus.PROPOSED
+
+    # 2. Genuine query_schedule redirects to Search without abandoning the active proposal
+    q = client.post(
+        "/api/v1/assistant/understand",
+        headers=u["h"],
+        json={"prompt": "what is my schedule tomorrow"},
+    ).json()
+    assert q["abandoned_proposals"] == 0 and q["redirect_target"] == "search_home"
+    assert db_session.get(Proposal, pid).status == ProposalStatus.PROPOSED
+
+    # 3. Genuine new schedule_task abandons p1 after NLU confirms it
+    nxt = client.post(
+        "/api/v1/assistant/understand",
+        headers=u["h"],
+        json={"prompt": "schedule read book 1 hr tomorrow"},
+    ).json()
+    assert nxt["abandoned_proposals"] >= 1 and nxt["proposal"] is not None
+    db_session.refresh(db_session.get(Proposal, pid))
+    assert db_session.get(Proposal, pid).status == ProposalStatus.ABANDONED
+
+    # 4. Offline rule fallback on "go to the gym" asks for duration first before opening manual slots
+    def down(_req):
+        raise httpx.ConnectError("offline")
+
+    monkeypatch.setattr(
+        nlu.httpx,
+        "Client",
+        lambda *a, **kw: REAL_HTTPX_CLIENT(transport=httpx.MockTransport(down)),
+    )
+    t1 = client.post(
+        "/api/v1/assistant/understand",
+        headers=u["h"],
+        json={"prompt": "go to the gym", "reset_context": True},
+    ).json()
+    assert t1["nlu"]["intent"] == "schedule_task"
+    assert t1["nlu"]["needs_clarification"] is True
+    assert t1["available_slots"] == []
+
+    t2 = client.post(
+        "/api/v1/assistant/understand",
+        headers=u["h"],
+        json={"prompt": "2 hr"},
+    ).json()
+    assert t2["nlu"]["fallback_mode"] is True
+    assert t2["nlu"]["duration_minutes"] == 120
+    assert "gym" in (t2["nlu"]["title"] or "").lower()
+    assert len(t2["available_slots"]) >= 1
+
+
 

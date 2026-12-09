@@ -56,7 +56,7 @@ Trong hệ thống này ([services/nlu.py](services/nlu.py), [services/normalize
 * **Cách hệ thống kiểm soát ([services/nlu.py](services/nlu.py#L42-L125)):**
   1. **Bounded Role:** AI chỉ làm nhiệm vụ **trích xuất thực thể NLU**, tuyệt đối không tự tìm giờ trống và không được phép ghi vào cơ sở dữ liệu lịch chính thức.
   2. **Few-Shot Prompting + `temperature = 0.0`:** Gắn kèm các cặp câu hỏi - JSON mẫu trong `FEW_SHOT` để định hướng phân biệt giữa xếp lịch (`schedule_task`), hỏi lịch (`query_schedule`), đổi lịch (`reschedule`), xóa (`delete_event`) và câu xã giao (`unknown`), cùng `temperature = 0.0` nghĩa là yêu cầu LLM luôn ưu tiên chọn từ hoặc token có xác suất cao nhất thay vì lấy mẫu ngẫu nhiên (temp cao hơn là tăng tính sáng tạo/đa dạng).
-  3. **Structured Output & Retry:** Yêu cầu `response_format = {"type": "json_object"}` và kiểm tra bằng `Pydantic` (`NluResult`). Nếu JSON vỡ cấu trúc hoặc lệch kiểu dữ liệu, hệ thống từ chối kết quả và tự động thử lại tối đa 1 lần trước khi rơi về bộ quy tắc dự phòng.
+  3. **Structured Output, Retry & Deferred Abandonment:** Yêu cầu `response_format = {"type": "json_object"}` và kiểm tra bằng `Pydantic` (`NluResult`). Nếu JSON vỡ cấu trúc hoặc lệch kiểu dữ liệu, hệ thống từ chối kết quả và tự động thử lại tối đa 1 lần trước khi rơi về bộ quy tắc dự phòng (`rule_based_understand`, có tập động từ hoạt động phổ biến `_COMMON_ACTIVITY_VERB_RE` loại trừ xã giao/câu hỏi). Tại tầng điều phối [`routers/assistant.py`](routers/assistant.py), các đề xuất cũ chỉ chuyển sang `ABANDONED` sau khi NLU xác nhận yêu cầu xếp lịch mới (hoặc hủy/reset), giúp tránh hủy nhầm thẻ đề xuất khi người dùng gõ câu điều chỉnh ngắn hoặc bị nhận nhầm sang `query_schedule`/`unknown`.
 
 ### 2.2. Chốt chặn Chống Ảo giác bằng Đối chiếu Chữ gốc (Literal-Text Guards) `[PIC: Khôi]`
 
@@ -146,7 +146,7 @@ kèm hệ số suy giảm nhẹ theo số ngày trễ (`-0.5 * day_offset`) đ�
 
 * **Vì sao Tra cứu Lịch cá nhân không gọi LLM?** Câu trả lời cho *"tuần sau mình thi môn gì"* phải chính xác tuyệt đối 100% theo dữ liệu thực trong DB. Nếu đưa cho LLM tự tóm tắt danh sách lịch, LLM có thể bỏ sót hoặc nhìn nhầm giờ/phòng. Vì vậy luồng Schedule Search dừng hẳn ở bước xếp hạng Vector rồi trả thẻ sự kiện có cấu trúc từ MySQL.
 * **Thứ tự 2 pha ([services/search_engine.py](services/search_engine.py#L538-L646)):**
-  1. **Pha SQL (Lọc cứng trước):** Truy vấn ngay những sự kiện thuộc đúng `owner_id`, chưa bị xóa mềm (`deleted_at IS NULL`), nằm trong khung thời gian, đúng `kind` và `room`. Mục tiêu là vừa bảo mật chống xem chéo dữ liệu người khác (anti-IDOR), vừa thu hẹp tập candidates về đúng phạm vi cấu trúc.
+  1. **Pha SQL (Lọc cứng trước):** Truy vấn ngay những sự kiện thuộc đúng `owner_id`, chưa bị xóa mềm (`deleted_at IS NULL`), nằm trong khung thời gian, đúng `kind` và `room` (**CẦN CHÚ Ý**: nếu không mention đến `kind` hay `room` thì sao). Mục tiêu là vừa bảo mật chống xem chéo dữ liệu người khác (anti-IDOR), vừa thu hẹp tập candidates về đúng phạm vi cấu trúc.
   2. **Pha Vector & Từ vựng (Xếp hạng ngữ nghĩa sau):** Nếu người dùng có từ khóa chủ đề (`keywords`), hệ thống tính điểm tương đồng giữa truy vấn và từng sự kiện ứng viên rồi sắp xếp giảm dần theo điểm và tăng dần theo thời gian.
 
 ### 3.2. Độ tương đồng Cosine & Cơ chế Vector 2 Tầng

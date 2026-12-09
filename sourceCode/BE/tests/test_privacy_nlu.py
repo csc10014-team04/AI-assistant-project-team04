@@ -340,3 +340,14 @@ def test_finalize_literal_text_guards_prevent_hallucinations():
     )
     assert r_good_title.title == "học toán"
 
+
+def test_rule_based_common_activity_verbs_and_guards():
+    for prompt in ("go to the gym", "watch a movie", "đi tập gym", "ôn bài giải tích"):
+        r = nlu.rule_based_understand(prompt)
+        assert r.intent == "schedule_task", prompt
+        assert r.title is not None and r.duration_minutes is None
+
+    for chitchat in ("hello", "thanks!", "what is my schedule?", "on the 2nd of Jan pls"):
+        r = nlu.rule_based_understand(chitchat)
+        assert r.intent in {"unknown", "query_schedule"}, (chitchat, r.intent)
+

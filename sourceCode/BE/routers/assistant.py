@@ -5,13 +5,14 @@ from datetime import date, datetime, time, timedelta
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from pydantic import BaseModel, Field
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.exc import StaleDataError
 from starlette.concurrency import run_in_threadpool
 
 from database import UTC_TZ, VN_TZ, abandon_pending_proposals, from_db_to_vn, get_db
-from models import PendingClarification, ProposalStatus, TimeSlot, User
+from models import PendingClarification, Proposal, ProposalStatus, TimeSlot, User
 from routers.proposals import ProposalOut, proposal_out
 from services import proposals as proposal_svc
 from services import rag
@@ -25,14 +26,25 @@ from services.validator import find_conflicting_events
 router = APIRouter(prefix="/api/v1/assistant", tags=["assistant"])
 
 _EXPLICIT_QUERY_CUE_RE = re.compile(
-    r"\b(what|when|where|which|show|list|quy chế|quy định|tín chỉ|học vụ|"
-    r"có lịch gì|lịch gì|khi nào|mấy giờ|ở đâu|xem lịch|tra cứu)\b",
+    r"\b(what|when|where|which|show|list|do\s+i\s+have|quy chế|quy định|tín chỉ|học vụ|"
+    r"có lịch gì|lịch gì|lịch\s+học|lịch\s+thi|lich\s+hoc|lich\s+thi|"
+    r"môn\s+gì|mon\s+gi|học\s+gì|hoc\s+gi|thi\s+gì|thi\s+gi|"
+    r"khi nào|khi nao|mấy giờ|ở đâu|xem lịch|tra cứu)\b|\?\s*$",
     re.IGNORECASE,
 )
 _RESCHEDULE_SHIFT_CUE_RE = re.compile(
     r"\b(later|earlier|another\s+time|different\s+time|other\s+slot|next\s+slot|"
     r"muộn\s+hơn|muon\s+hon|sớm\s+hơn|som\s+hon|giờ\s+khác|gio\s+khac|"
     r"khung\s+giờ\s+khác|khung\s+gio\s+khac|đổi\s+giờ|doi\s+gio|dời|doi)\b",
+    re.IGNORECASE,
+)
+_IMPLICIT_ADJUST_CUE_RE = re.compile(
+    r"\b(make\s+it|change\s+(?:it\s+)?to|instead|actually|other\s+(?:day|time|slot)|another\s+(?:day|time|slot)|"
+    r"morning|afternoon|evening|night|tonight|tomorrow|today|next\s+\w+|"
+    r"on\s+(?:the\s+)?\d{1,2}(?:st|nd|rd|th)?|"
+    r"sáng|sang|chiều|chieu|tối|toi|đổi\s+thành|doi\s+thanh|chuyển\s+sang|chuyen\s+sang|"
+    r"lúc\s+khác|luc\s+khac|ngày\s+khác|ngay\s+khac|đừng\s+xếp|dung\s+xep|không\s+xếp|khong\s+xep)\b|"
+    r"^no\s*,\s*",
     re.IGNORECASE,
 )
 
@@ -385,13 +397,9 @@ def understand(
 
     else:
         if pending is not None:
-            db.delete(pending)
-            db.flush()
+            _delete_pending_clarification(db, current_user.id)
             pending = None
         context = None
-
-        if parent is None:
-            abandoned = abandon_pending_proposals(db, current_user.id)
 
     if context is None and not is_cancel:
         eff_parent_dur = parent.task.duration_minutes if parent is not None else None
@@ -515,11 +523,72 @@ def understand(
     if not is_cancel:
         message = None
     available_slots: list[FallbackSlotOut] = []
-    if existing_event_request:
+
+    has_active_proposal = (
+        parent is None
+        and db.scalar(
+            select(Proposal.id)
+            .where(Proposal.owner_id == current_user.id, Proposal.status == ProposalStatus.PROPOSED)
+            .limit(1)
+        )
+        is not None
+    )
+    implicit_adjustment_notice = False
+    if (
+        parent is None
+        and has_active_proposal
+        and not is_cancel
+        and not body.reset_context
+        and not existing_event_request
+        and not result.needs_clarification
+        and result.intent in {"query_schedule", "unknown", "reschedule"}
+        and not _EXPLICIT_QUERY_CUE_RE.search(body.prompt)
+        and (
+            result.date_hint is not None
+            or result.requested_start is not None
+            or result.preferred_time_of_day is not None
+            or result.avoid_time_of_day is not None
+            or result.duration_minutes is not None
+            or bool(_IMPLICIT_ADJUST_CUE_RE.search(body.prompt))
+            or bool(_DATE_HINT_RE.search(body.prompt))
+        )
+    ):
+        # keep the active proposal intact when user sends a short follow-up adjustment without tapping Reschedule
+        result.intent = "unknown"
+        result.needs_clarification = False
+        result.clarification_question = None
+        result.fallback_mode = False
+        if pending is not None:
+            _delete_pending_clarification(db, current_user.id)
+            pending = None
+        implicit_adjustment_notice = True
+        message = (
+            "Your current proposal is still active. "
+            "Tap 'Reschedule' on the proposal card to adjust its date, time, or duration."
+        )
+
+    should_abandon_active = bool(
+        parent is None
+        and not implicit_adjustment_notice
+        and (
+            body.reset_context
+            or is_cancel
+            or (result.intent == "schedule_task" and not existing_event_request)
+        )
+    )
+    if should_abandon_active:
+        abandoned = abandon_pending_proposals(db, current_user.id)
+
+    if implicit_adjustment_notice:
+        pass
+    elif existing_event_request:
         message = (
             f"I can't {existing_event_request} an existing event from this chat. "
             "Tap 'Search' to find it, or open it in the Calendar tab, to edit or delete it."
         )
+    elif result.fallback_mode and result.needs_clarification:
+        # missing title or duration in offline rule-based mode: ask clarification before opening manual picker
+        available_slots = []
     elif result.fallback_mode:
         should_offer_manual_picker = bool(
             result.intent in {"schedule_task", "reschedule"}

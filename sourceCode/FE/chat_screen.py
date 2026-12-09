@@ -495,7 +495,7 @@ class ManualFallbackModal(ModalView):
             on_release=self.on_confirm
         )
         btn_cancel = MDButton(
-            MDButtonText(text="CANCEL", text_color=BLUE_COLOR, font_style="Label", role="small"),
+            MDButtonText(text="CLOSE", text_color=BLUE_COLOR, font_style="Label", role="small"),
             style="outlined", md_bg_color=WHITE_COLOR, size_hint_x=0.4,
             on_release=self.on_cancel_clicked
         )
@@ -1803,9 +1803,8 @@ class ChatAssistantScreen(MDScreen):
             self.reschedule_banner.opacity = 0
             should_reset_ctx = False
         else:
+            # active cards remain usable until backend confirms abandoned_proposals > 0
             self.active_reschedule_slot_indices = None
-            for card in self.active_cards[:]:
-                card.disable_card("Canceled due to topic change")
 
         # 2. Gửi request trực tiếp đến Backend Server
         self._reset_backend_context = False
@@ -1834,45 +1833,91 @@ class ChatAssistantScreen(MDScreen):
         except Exception:
             return str(slot)
 
+    def _build_fallback_card(self, title, duration, slots, open_picker_fn):
+        card = MDBoxLayout(
+            orientation='vertical',
+            size_hint_x=0.95,
+            pos_hint={"center_x": 0.5},
+            padding=dp(12),
+            spacing=dp(8),
+            adaptive_height=True,
+        )
+        with card.canvas.before:
+            Color(*WHITE_COLOR)
+            bg_rect = RoundedRectangle(radius=[dp(8)])
+            Color(0.9, 0.4, 0, 1)
+            border = Line(rounded_rectangle=[0, 0, 0, 0, dp(8)], width=1.2)
+        card.bind(
+            pos=lambda *_a: (
+                setattr(bg_rect, "pos", card.pos),
+                setattr(border, "rounded_rectangle", [card.x, card.y, card.width, card.height, dp(8)]),
+            ),
+            size=lambda *_a: (
+                setattr(bg_rect, "size", card.size),
+                setattr(border, "rounded_rectangle", [card.x, card.y, card.width, card.height, dp(8)]),
+            ),
+        )
+        summary = (
+            f"{len(slots)} free slot(s) found. Tap 'Open Slot Picker' to choose or 'Discard' to dismiss."
+            if slots else "Tap 'Open Slot Picker' to choose a time manually or 'Discard' to dismiss."
+        )
+        card.add_widget(MDLabel(text=f"Manual slot selection: {title}", bold=True, font_style="Title", role="medium", adaptive_height=True))
+        card.add_widget(MDLabel(text=f"Duration: {duration} mins\n{summary}", font_style="Body", role="medium", adaptive_height=True))
+
+        status_lbl = MDLabel(text="", theme_text_color="Custom", text_color=BLUE_COLOR, bold=True, adaptive_height=True, opacity=0)
+        btn_row = MDBoxLayout(orientation='horizontal', spacing=dp(8), adaptive_height=True)
+        btn_open = MDButton(
+            MDButtonText(text="Open Slot Picker", theme_text_color="Custom", text_color=WHITE_COLOR, font_style="Label", role="small"),
+            style="filled", theme_bg_color="Custom", md_bg_color=BLUE_COLOR, size_hint_x=0.65,
+        )
+        btn_discard = MDButton(
+            MDButtonText(text="Discard", theme_text_color="Custom", text_color=WHITE_COLOR, font_style="Label", role="small"),
+            style="filled", theme_bg_color="Custom", md_bg_color=[0.75, 0.15, 0.15, 1], size_hint_x=0.35,
+        )
+
+        def _mark_closed(msg):
+            btn_open.disabled = True
+            btn_discard.disabled = True
+            status_lbl.text = msg
+            status_lbl.opacity = 1
+
+        btn_open.bind(on_release=lambda *_a: open_picker_fn(_mark_closed))
+        btn_discard.bind(on_release=lambda *_a: _mark_closed("Discarded"))
+        btn_row.add_widget(btn_open)
+        btn_row.add_widget(btn_discard)
+        card.add_widget(btn_row)
+        card.add_widget(status_lbl)
+        return card, _mark_closed
+
     def _trigger_fallback_ui(self, title, duration, slots, busy=True, window=None, retry_window=None):
         slots = slice_slots_to_duration(slots or [], int(duration or 60), requested_window=window)
-        # 1. Bong bóng thông báo chuyển chế độ
         self.append_ai_message(
-            "AI Assistant is busy. Please select a free slot from the table below!"
-            if busy else "Please select a free slot from the table below:"
+            "AI Assistant is busy. Use the card below to pick a free time slot."
+            if busy else "Please select a free slot using the card below:"
         )
 
-        # 2. Bong bóng chat thứ 2 ngay bên dưới hiển thị thông tin y hệt trên popup đó:
-        slots_lines = [f"- {self._format_slot_vn(s)}" for s in slots[:8]]
-        slots_text = "\n".join(slots_lines) if slots_lines else "- No available free time slots."
-        info_bubble_text = (
-            f"[TASK TO BE SCHEDULED]\n"
-            f"- Task: {title}\n"
-            f"- Duration: {duration} mins\n\n"
-            f"AVAILABLE TIME SLOTS THIS WEEK:\n"
-            f"{slots_text}"
-        )
-        self.append_ai_message(info_bubble_text)
+        def _open_modal(mark_closed_cb):
+            def on_scheduled(selected_slot):
+                chosen_title = (selected_slot.get("title") if isinstance(selected_slot, dict) else None) or title
+                slot_str = self._format_slot_vn(selected_slot)
+                mark_closed_cb(f"Scheduled: {slot_str}")
+                self.append_ai_message(f"[Confirmed] Selected slot {slot_str} for '{chosen_title}'.")
+                Clock.schedule_once(self.scroll_to_bottom, 0.2)
 
-        def on_scheduled(selected_slot):
-            chosen_title = (selected_slot.get("title") if isinstance(selected_slot, dict) else None) or title
-            self.append_ai_message(f"[Confirmed] Selected slot {self._format_slot_vn(selected_slot)} for '{chosen_title}'.")
-            Clock.schedule_once(self.scroll_to_bottom, 0.2)
+            ManualFallbackModal(
+                task_title=title,
+                duration=duration,
+                available_slots=slots,
+                ai_busy=busy,
+                requested_window=window,
+                retry_window=retry_window,
+                on_scheduled=on_scheduled,
+                on_canceled=None,
+            ).open()
 
-        def on_canceled():
-            self.append_ai_message("[Canceled] You canceled slot selection.")
-            Clock.schedule_once(self.scroll_to_bottom, 0.2)
-
-        ManualFallbackModal(
-            task_title=title,
-            duration=duration,
-            available_slots=slots,
-            ai_busy=busy,
-            requested_window=window,
-            retry_window=retry_window,
-            on_scheduled=on_scheduled,
-            on_canceled=on_canceled,
-        ).open()
+        card, _mark_closed = self._build_fallback_card(title, duration, slots, _open_modal)
+        self.chat_history.add_widget(card)
+        _open_modal(_mark_closed)
         Clock.schedule_once(self.scroll_to_bottom, 0.2)
 
     def _disable_active_cards(self, status_msg):
@@ -2006,48 +2051,51 @@ class ChatAssistantScreen(MDScreen):
             if busy else "Please select a free slot from the table below:"
         )
 
-        def on_scheduled(selected_slot):
-            chosen_title = (selected_slot.get("title") if isinstance(selected_slot, dict) else None) or title
-            self.append_ai_message(f"[Confirmed] Selected slot {self._format_slot_vn(selected_slot)} for '{chosen_title}'.")
-            Clock.schedule_once(self.scroll_to_bottom, 0.2)
+        def _open_modal(mark_closed_cb):
+            def on_scheduled(selected_slot):
+                chosen_title = (selected_slot.get("title") if isinstance(selected_slot, dict) else None) or title
+                slot_str = self._format_slot_vn(selected_slot)
+                mark_closed_cb(f"Scheduled: {slot_str}")
+                self.append_ai_message(f"[Confirmed] Selected slot {slot_str} for '{chosen_title}'.")
+                Clock.schedule_once(self.scroll_to_bottom, 0.2)
 
-        def on_canceled():
-            self.append_ai_message("[Canceled] You canceled slot selection.")
-            Clock.schedule_once(self.scroll_to_bottom, 0.2)
+            def _fetch(modal_ref):
+                def _ok(_r, res):
+                    raw = res.get("available_slots", []) if isinstance(res, dict) else []
+                    sliced = slice_slots_to_duration(raw, int(duration or 60), requested_window=window)
+                    modal_ref.set_state("slots" if sliced else "empty", slots=sliced)
 
-        def _fetch(modal_ref):
-            def _ok(_r, res):
-                raw = res.get("available_slots", []) if isinstance(res, dict) else []
-                sliced = slice_slots_to_duration(raw, int(duration or 60), requested_window=window)
-                modal_ref.set_state("slots" if sliced else "empty", slots=sliced)
+                def _fail(_r, _err):
+                    modal_ref.set_state(
+                        "error",
+                        error_message="Could not reach server to load free slots.\nRetry, use cached offline slots, or pick a time manually.",
+                    )
 
-            def _fail(_r, _err):
-                modal_ref.set_state(
-                    "error",
-                    error_message="Could not reach server to load free slots.\nRetry, use cached offline slots, or pick a time manually.",
+                api.get_free_slots(
+                    start_dt.isoformat(), end_dt.isoformat(), dur,
+                    on_success=_ok,
+                    on_failure=_fail,
+                    on_error=_fail,
                 )
 
-            api.get_free_slots(
-                start_dt.isoformat(), end_dt.isoformat(), dur,
-                on_success=_ok,
-                on_failure=_fail,
-                on_error=_fail,
+            modal = ManualFallbackModal(
+                task_title=title,
+                duration=duration,
+                available_slots=[],
+                ai_busy=busy,
+                requested_window=window,
+                retry_window=win_pair,
+                initial_state="loading",
+                on_retry_fetch=_fetch,
+                on_scheduled=on_scheduled,
+                on_canceled=None,
             )
+            modal.open()
+            _fetch(modal)
 
-        modal = ManualFallbackModal(
-            task_title=title,
-            duration=duration,
-            available_slots=[],
-            ai_busy=busy,
-            requested_window=window,
-            retry_window=win_pair,
-            initial_state="loading",
-            on_retry_fetch=_fetch,
-            on_scheduled=on_scheduled,
-            on_canceled=on_canceled,
-        )
-        modal.open()
-        _fetch(modal)
+        card, _mark_closed = self._build_fallback_card(title, duration, [], _open_modal)
+        self.chat_history.add_widget(card)
+        _open_modal(_mark_closed)
         Clock.schedule_once(self.scroll_to_bottom, 0.2)
 
     def on_api_failure(self, req, result):
