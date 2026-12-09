@@ -492,27 +492,6 @@ class APIClient:
         if not has_token and on_done:
             on_done()
 
-    def check_health(self, on_success, on_failure=None, on_error=None, timeout=4, base_url=None):
-        """Verify backend reachability via GET /health."""
-        if base_url:
-            target = f"{str(base_url).strip().rstrip('/')}/health"
-            return UrlRequest(
-                target,
-                method="GET",
-                on_success=on_success,
-                on_failure=on_failure,
-                on_error=on_error,
-                timeout=timeout,
-            )
-        self._request(
-            "/health",
-            method="GET",
-            on_success=on_success,
-            on_failure=on_failure,
-            on_error=on_error,
-            timeout=timeout,
-            _retried_auth=True,
-        )
 
     def get_debug_logs(self, on_success, on_failure=None, on_error=None, limit=30, debug_key=None):
         """fetch recent BE HTTP errors and AI errors for self-service debugging (requires X-Debug-Key when enabled)."""

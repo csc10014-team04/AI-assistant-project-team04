@@ -120,9 +120,8 @@ class MainApp(MDApp):
 
 
 if __name__ == "__main__":
-    # Chỉ ép kích thước giả lập điện thoại (360x640) khi chạy trên máy tính (PC)
-    # Trên Android, ứng dụng sẽ tự động dùng toàn bộ kích thước màn hình thiết bị thật
+    # Phiên bản PC luôn khởi động ở chế độ toàn màn hình; Android tự dùng kích thước thiết bị thật
     if platform in ("win", "linux", "macosx"):
-        Window.size = (360, 640)
+        Window.fullscreen = "auto"
 
     MainApp().run()
