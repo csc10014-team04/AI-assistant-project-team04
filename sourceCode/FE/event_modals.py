@@ -4334,19 +4334,20 @@ class TasksQueueModal(ModalView):
 
 
 class BatchSchedulePreviewModal(ModalView):
-    """Preview results from AUTO-SCHEDULE ALL and allow 1-click Confirm All to Calendar."""
+    """Preview results from AUTO-SCHEDULE ALL and allow confirming all or a selected subset to Calendar."""
 
     def __init__(self, proposals, unscheduled=None, on_confirmed_all=None, **kwargs):
         super().__init__(**kwargs)
         self.proposals = proposals or []
         self.unscheduled = unscheduled or []
         self.on_confirmed_all = on_confirmed_all
+        self._prop_checks = []
 
         is_mobile = (platform in ["android", "ios"]) or (Window.width < dp(600))
         self.size_hint = (0.92, None) if is_mobile else (None, None)
         if not is_mobile:
-            self.width = min(dp(480), Window.width * 0.9)
-        self.height = min(dp(500), Window.height * 0.82)
+            self.width = min(dp(490), Window.width * 0.9)
+        self.height = min(dp(540), Window.height * 0.85)
         self.auto_dismiss = True
 
         layout = MDBoxLayout(
@@ -4365,10 +4366,61 @@ class BatchSchedulePreviewModal(ModalView):
                 adaptive_height=True,
             )
         )
+        layout.add_widget(
+            MDLabel(
+                text="Select which proposals to confirm now. Unchecked items stay as suggestions.",
+                font_style="Body",
+                role="small",
+                theme_text_color="Secondary",
+                adaptive_height=True,
+            )
+        )
+
+        self._sync_guard = {"busy": False}
+        self.cb_select_all = None
+        if self.proposals:
+            all_row = MDBoxLayout(orientation="horizontal", spacing=dp(6), size_hint_y=None, height=dp(32))
+            self.cb_select_all = MDCheckbox(
+                active=True,
+                size_hint=(None, None),
+                size=(dp(32), dp(32)),
+                color_active=[0, 51 / 255, 204 / 255, 1],
+            )
+            all_row.add_widget(self.cb_select_all)
+            all_row.add_widget(MDLabel(text="Select all proposals", font_style="Label", role="medium", bold=True, valign="center"))
+            layout.add_widget(all_row)
 
         scroll = ScrollView(size_hint=(1, 1))
         rows = MDBoxLayout(orientation="vertical", spacing=dp(6), size_hint_y=None)
         rows.bind(minimum_height=rows.setter("height"))
+
+        def _sync_count():
+            selected_cnt = sum(1 for _p, cb in self._prop_checks if cb.active)
+            if hasattr(self, "btn_confirm_txt"):
+                self.btn_confirm_txt.text = f"CONFIRM SELECTED ({selected_cnt})"
+            if hasattr(self, "btn_confirm_selected"):
+                self.btn_confirm_selected.disabled = (selected_cnt == 0)
+
+        def _on_all_toggle(_inst, val):
+            if self._sync_guard["busy"]:
+                return
+            self._sync_guard["busy"] = True
+            for _p, cb in self._prop_checks:
+                cb.active = val
+            self._sync_guard["busy"] = False
+            _sync_count()
+
+        def _on_item_toggle(_inst, _val):
+            if self._sync_guard["busy"]:
+                return
+            self._sync_guard["busy"] = True
+            if self.cb_select_all is not None:
+                self.cb_select_all.active = all(cb.active for _p, cb in self._prop_checks)
+            self._sync_guard["busy"] = False
+            _sync_count()
+
+        if self.cb_select_all is not None:
+            self.cb_select_all.bind(active=_on_all_toggle)
 
         for p in self.proposals:
             try:
@@ -4377,14 +4429,30 @@ class BatchSchedulePreviewModal(ModalView):
                 when = f"{st:%d/%m %H:%M}-{et:%H:%M}"
             except Exception:
                 when = "Suggested slot"
-            rows.add_widget(
-                MDLabel(
-                    text=f"[Proposed] {p.get('task_title', 'Task')}: {when}",
-                    font_style="Body",
-                    role="small",
-                    adaptive_height=True,
-                )
+            extra_cnt = len(p.get("extra_slots") or [])
+            extra_suffix = f" (+{extra_cnt} block{'s' if extra_cnt > 1 else ''})" if extra_cnt else ""
+            cb = MDCheckbox(
+                active=True,
+                size_hint=(None, None),
+                size=(dp(32), dp(32)),
+                pos_hint={"center_y": 0.5},
+                color_active=[0, 153 / 255, 76 / 255, 1],
             )
+            cb.bind(active=_on_item_toggle)
+            self._prop_checks.append((p, cb))
+
+            prow = MDBoxLayout(orientation="horizontal", spacing=dp(6), size_hint_y=None, height=dp(36))
+            prow.add_widget(cb)
+            lbl = MDLabel(
+                text=f"{p.get('task_title', 'Task')}: {when}{extra_suffix}",
+                font_style="Body",
+                role="small",
+                valign="center",
+            )
+            lbl.bind(width=lambda w, v: setattr(w, "text_size", (v, None)))
+            prow.add_widget(lbl)
+            rows.add_widget(prow)
+
         for u_item in self.unscheduled:
             t_info = u_item.get("task") or {}
             rows.add_widget(
@@ -4404,20 +4472,34 @@ class BatchSchedulePreviewModal(ModalView):
         layout.add_widget(self.lbl_status)
 
         actions = MDBoxLayout(orientation="horizontal", spacing=dp(8), size_hint_y=None, height=dp(44))
-        self.btn_confirm_all = MDButton(
-            MDButtonText(text="CONFIRM ALL TO CALENDAR", text_color=[1, 1, 1, 1], font_style="Label", role="small"),
+        self.btn_confirm_txt = MDButtonText(
+            text=f"CONFIRM SELECTED ({len(self.proposals)})",
+            text_color=[1, 1, 1, 1],
+            font_style="Label",
+            role="small",
+            pos_hint={"center_x": 0.5, "center_y": 0.5},
+        )
+        self.btn_confirm_selected = MDButton(
+            self.btn_confirm_txt,
             style="filled",
             theme_bg_color="Custom",
             md_bg_color=[0, 153 / 255, 76 / 255, 1],
+            theme_width="Custom",
             size_hint_x=0.62,
             disabled=(len(self.proposals) == 0),
-            on_release=self._confirm_all,
+            on_release=self._confirm_selected,
         )
-        actions.add_widget(self.btn_confirm_all)
+        actions.add_widget(self.btn_confirm_selected)
         actions.add_widget(
             MDButton(
-                MDButtonText(text="KEEP SUGGESTIONS", font_style="Label", role="small"),
+                MDButtonText(
+                    text="KEEP SUGGESTIONS",
+                    font_style="Label",
+                    role="small",
+                    pos_hint={"center_x": 0.5, "center_y": 0.5},
+                ),
                 style="outlined",
+                theme_width="Custom",
                 size_hint_x=0.38,
                 on_release=lambda *_: self.dismiss(),
             )
@@ -4425,11 +4507,11 @@ class BatchSchedulePreviewModal(ModalView):
         layout.add_widget(actions)
         self.add_widget(layout)
 
-    def _confirm_all(self, *_args):
-        if not self.proposals:
+    def _confirm_selected(self, *_args):
+        remaining = [p for p, cb in self._prop_checks if cb.active]
+        if not remaining:
             return
-        self.btn_confirm_all.disabled = True
-        remaining = list(self.proposals)
+        self.btn_confirm_selected.disabled = True
         errors = []
 
         def _next():
@@ -4439,7 +4521,7 @@ class BatchSchedulePreviewModal(ModalView):
                 if self.on_confirmed_all:
                     self.on_confirmed_all()
                 if errors:
-                    self.btn_confirm_all.disabled = False
+                    self.btn_confirm_selected.disabled = False
                     self.lbl_status.text = f"Confirmed with {len(errors)} error(s): {errors[0]}"
                 else:
                     self.dismiss()
