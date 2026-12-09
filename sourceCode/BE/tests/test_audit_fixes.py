@@ -193,23 +193,14 @@ def test_a6_a7_a10_auth_422_admin_kb_guard_and_delete_scrub(ctx, monkeypatch, tm
     )
     assert same_pw.status_code == 422
 
-    # A7: regular student without X-Admin-Key gets 403 on shared academic KB upload
+    # A7: shared academic KB upload endpoint removed (loaded offline via load_into_backend_kb.py)
     u = _register(client, "student_only")
-    monkeypatch.setattr(rag, "RAG_DIR", tmp_path)
-    monkeypatch.setenv("ACADEMIC_KB_ADMIN_KEY", "kb-admin-secret-xyz")
-    denied = client.post(
+    removed = client.post(
         "/api/v1/search/academic/documents",
         headers=u["h"],
         files={"file": ("doc.txt", b"Quy che 138 tin chi", "text/plain")},
     )
-    assert denied.status_code == 403
-
-    allowed = client.post(
-        "/api/v1/search/academic/documents",
-        headers={**u["h"], "X-Admin-Key": "kb-admin-secret-xyz"},
-        files={"file": ("doc.txt", b"Quy che 138 tin chi", "text/plain")},
-    )
-    assert allowed.status_code == 200
+    assert removed.status_code == 404
 
     # A10: DELETE /me scrubs user's JSONL entries from ai_errors, ai_calls, and reminder_audit
     other = _register(client, "other_keep")

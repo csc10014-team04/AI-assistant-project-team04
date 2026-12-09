@@ -5,11 +5,14 @@ from datetime import date, datetime, time, timedelta
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from pydantic import BaseModel, Field
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
+from sqlalchemy.orm.exc import StaleDataError
 from starlette.concurrency import run_in_threadpool
 
 from database import UTC_TZ, VN_TZ, abandon_pending_proposals, from_db_to_vn, get_db
-from models import PendingClarification, ProposalStatus, TimeSlot, User
+from models import PendingClarification, Proposal, ProposalStatus, TimeSlot, User, UserPreference
 from routers.proposals import ProposalOut, proposal_out
 from services import proposals as proposal_svc
 from services import rag
@@ -23,14 +26,25 @@ from services.validator import find_conflicting_events
 router = APIRouter(prefix="/api/v1/assistant", tags=["assistant"])
 
 _EXPLICIT_QUERY_CUE_RE = re.compile(
-    r"\b(what|when|where|which|show|list|quy chế|quy định|tín chỉ|học vụ|"
-    r"có lịch gì|lịch gì|khi nào|mấy giờ|ở đâu|xem lịch|tra cứu)\b",
+    r"\b(what|when|where|which|show|list|do\s+i\s+have|quy chế|quy định|tín chỉ|học vụ|"
+    r"có lịch gì|lịch gì|lịch\s+học|lịch\s+thi|lich\s+hoc|lich\s+thi|"
+    r"môn\s+gì|mon\s+gi|học\s+gì|hoc\s+gi|thi\s+gì|thi\s+gi|"
+    r"khi nào|khi nao|mấy giờ|ở đâu|xem lịch|tra cứu)\b|\?\s*$",
     re.IGNORECASE,
 )
 _RESCHEDULE_SHIFT_CUE_RE = re.compile(
     r"\b(later|earlier|another\s+time|different\s+time|other\s+slot|next\s+slot|"
     r"muộn\s+hơn|muon\s+hon|sớm\s+hơn|som\s+hon|giờ\s+khác|gio\s+khac|"
     r"khung\s+giờ\s+khác|khung\s+gio\s+khac|đổi\s+giờ|doi\s+gio|dời|doi)\b",
+    re.IGNORECASE,
+)
+_IMPLICIT_ADJUST_CUE_RE = re.compile(
+    r"\b(make\s+it|change\s+(?:it\s+)?to|instead|actually|other\s+(?:day|time|slot)|another\s+(?:day|time|slot)|"
+    r"morning|afternoon|evening|night|tonight|tomorrow|today|next\s+\w+|"
+    r"on\s+(?:the\s+)?\d{1,2}(?:st|nd|rd|th)?|"
+    r"sáng|sang|chiều|chieu|tối|toi|đổi\s+thành|doi\s+thanh|chuyển\s+sang|chuyen\s+sang|"
+    r"lúc\s+khác|luc\s+khac|ngày\s+khác|ngay\s+khac|đừng\s+xếp|dung\s+xep|không\s+xếp|khong\s+xep)\b|"
+    r"^no\s*,\s*",
     re.IGNORECASE,
 )
 
@@ -146,6 +160,43 @@ def _distinct_weekday_mentions(raw_prompt: str) -> list[str]:
     return seen
 
 
+def _upsert_pending_clarification(db: Session, user_id: int, context_data: dict) -> PendingClarification:
+    """save or update multi-turn clarification state without failing on concurrent inserts."""
+    now_naive = datetime.now(UTC_TZ).replace(tzinfo=None)
+    try:
+        with db.begin_nested():
+            existing = db.get(PendingClarification, user_id)
+            if existing is None:
+                existing = PendingClarification(user_id=user_id, context_json=context_data)
+                db.add(existing)
+            else:
+                existing.context_json = context_data
+                existing.created_at = now_naive
+            db.flush()
+            return existing
+    except IntegrityError:
+        with db.begin_nested():
+            existing = db.get(PendingClarification, user_id)
+            if existing is None:
+                raise
+            existing.context_json = context_data
+            existing.created_at = now_naive
+            db.flush()
+            return existing
+
+
+def _delete_pending_clarification(db: Session, user_id: int) -> None:
+    """delete multi-turn clarification state safely even if another request removed it first."""
+    try:
+        with db.begin_nested():
+            existing = db.get(PendingClarification, user_id)
+            if existing is not None:
+                db.delete(existing)
+                db.flush()
+    except StaleDataError:
+        pass  # another concurrent request already removed the pending row
+
+
 def _describe_clashes(db: Session, owner_id: int, nlu: NluResult, now: datetime) -> str:
     """name the calendar entries occupying the requested clock range; empty text when none do."""
     if not nlu.requested_start or not nlu.requested_end:
@@ -215,13 +266,12 @@ def understand(
         if now - created_at <= timedelta(minutes=10):
             context = pending.context_json
         else:
-            db.delete(pending)
+            _delete_pending_clarification(db, current_user.id)
             pending = None
 
     if body.reset_context:
         if pending is not None:
-            db.delete(pending)
-            db.flush()
+            _delete_pending_clarification(db, current_user.id)
             pending = None
         context = None
 
@@ -347,13 +397,9 @@ def understand(
 
     else:
         if pending is not None:
-            db.delete(pending)
-            db.flush()
+            _delete_pending_clarification(db, current_user.id)
             pending = None
         context = None
-
-        if parent is None:
-            abandoned = abandon_pending_proposals(db, current_user.id)
 
     if context is None and not is_cancel:
         eff_parent_dur = parent.task.duration_minutes if parent is not None else None
@@ -434,17 +480,10 @@ def understand(
             ),
         }
 
-        if pending is None:
-            pending = PendingClarification(
-                user_id=current_user.id,
-                context_json=context_data,
-            )
-            db.add(pending)
-        else:
-            pending.context_json = context_data
+        pending = _upsert_pending_clarification(db, current_user.id, context_data)
 
     elif pending is not None:
-        db.delete(pending)
+        _delete_pending_clarification(db, current_user.id)
         pending = None
 
     if (
@@ -484,11 +523,72 @@ def understand(
     if not is_cancel:
         message = None
     available_slots: list[FallbackSlotOut] = []
-    if existing_event_request:
+
+    has_active_proposal = (
+        parent is None
+        and db.scalar(
+            select(Proposal.id)
+            .where(Proposal.owner_id == current_user.id, Proposal.status == ProposalStatus.PROPOSED)
+            .limit(1)
+        )
+        is not None
+    )
+    implicit_adjustment_notice = False
+    if (
+        parent is None
+        and has_active_proposal
+        and not is_cancel
+        and not body.reset_context
+        and not existing_event_request
+        and not result.needs_clarification
+        and result.intent in {"query_schedule", "unknown", "reschedule"}
+        and not _EXPLICIT_QUERY_CUE_RE.search(body.prompt)
+        and (
+            result.date_hint is not None
+            or result.requested_start is not None
+            or result.preferred_time_of_day is not None
+            or result.avoid_time_of_day is not None
+            or result.duration_minutes is not None
+            or bool(_IMPLICIT_ADJUST_CUE_RE.search(body.prompt))
+            or bool(_DATE_HINT_RE.search(body.prompt))
+        )
+    ):
+        # keep the active proposal intact when user sends a short follow-up adjustment without tapping Reschedule
+        result.intent = "unknown"
+        result.needs_clarification = False
+        result.clarification_question = None
+        result.fallback_mode = False
+        if pending is not None:
+            _delete_pending_clarification(db, current_user.id)
+            pending = None
+        implicit_adjustment_notice = True
+        message = (
+            "Your current proposal is still active. "
+            "Tap 'Reschedule' on the proposal card to adjust its date, time, or duration."
+        )
+
+    should_abandon_active = bool(
+        parent is None
+        and not implicit_adjustment_notice
+        and (
+            body.reset_context
+            or is_cancel
+            or (result.intent == "schedule_task" and not existing_event_request)
+        )
+    )
+    if should_abandon_active:
+        abandoned = abandon_pending_proposals(db, current_user.id)
+
+    if implicit_adjustment_notice:
+        pass
+    elif existing_event_request:
         message = (
             f"I can't {existing_event_request} an existing event from this chat. "
             "Tap 'Search' to find it, or open it in the Calendar tab, to edit or delete it."
         )
+    elif result.fallback_mode and result.needs_clarification:
+        # missing title or duration in offline rule-based mode: ask clarification before opening manual picker
+        available_slots = []
     elif result.fallback_mode:
         should_offer_manual_picker = bool(
             result.intent in {"schedule_task", "reschedule"}
@@ -498,35 +598,63 @@ def understand(
         )
         if should_offer_manual_picker:
             waited_in_line = "QueueWaitTimeout" in (result.fallback_reason or "")
-            message = (
-                "AI Assistant is serving another request. Switching to manual slot selection."
-                if waited_in_line
-                else "AI Assistant is currently busy. Switching to manual slot selection."
-            )
-            now_vn = now.astimezone(VN_TZ)
-            start_date = result.window_start or now_vn.date()
-            end_date = result.window_end or (start_date + timedelta(days=6))
-            if end_date < start_date:
-                end_date = start_date
-            ws_vn = max(datetime.combine(start_date, time(0, 0), tzinfo=VN_TZ), now_vn)
-            we_vn = datetime.combine(end_date, time(23, 59), tzinfo=VN_TZ)
             dur = result.duration_minutes or 60
-            if we_vn > ws_vn:
-                raw_slots = find_user_free_slots(
-                    db=db,
-                    owner_id=current_user.id,
-                    window_start=ws_vn,
-                    window_end=we_vn,
-                    duration_minutes=dur,
-                    respect_preferences=True,
+            pref = db.scalar(select(UserPreference).where(UserPreference.user_id == current_user.id))
+            max_block = pref.max_block_minutes if pref else 180
+            if dur > max_block:
+                effective_target_slots = (
+                    body.target_slot_indices
+                    if body.target_slot_indices is not None
+                    else (context.get("target_slot_indices") if context is not None else None)
                 )
-                available_slots = _slice_fallback_slots(
-                    raw_slots,
-                    dur,
-                    requested_start=result.requested_start,
-                    requested_end=result.requested_end,
-                    limit=20,
+                created = proposal_svc.create_proposal(
+                    db,
+                    current_user.id,
+                    result,
+                    body.prompt,
+                    now,
+                    parent,
+                    target_slot_indices=effective_target_slots,
                 )
+                if created is not None:
+                    if parent is not None:
+                        parent.status = ProposalStatus.RESCHEDULED
+                    db.flush()
+                    proposal = proposal_out(created)
+                    available_slots = []
+                    message = (
+                        "AI Assistant is busy. Created a deterministic split proposal respecting your focus limit "
+                        "- tap 'Reschedule' to adjust individual slots."
+                    )
+            if proposal is None:
+                message = (
+                    "AI Assistant is serving another request. Switching to manual slot selection."
+                    if waited_in_line
+                    else "AI Assistant is currently busy. Switching to manual slot selection."
+                )
+                now_vn = now.astimezone(VN_TZ)
+                start_date = result.window_start or now_vn.date()
+                end_date = result.window_end or (start_date + timedelta(days=6))
+                if end_date < start_date:
+                    end_date = start_date
+                ws_vn = max(datetime.combine(start_date, time(0, 0), tzinfo=VN_TZ), now_vn)
+                we_vn = datetime.combine(end_date, time(23, 59), tzinfo=VN_TZ)
+                if we_vn > ws_vn:
+                    raw_slots = find_user_free_slots(
+                        db=db,
+                        owner_id=current_user.id,
+                        window_start=ws_vn,
+                        window_end=we_vn,
+                        duration_minutes=dur,
+                        respect_preferences=True,
+                    )
+                    available_slots = _slice_fallback_slots(
+                        raw_slots,
+                        dur,
+                        requested_start=result.requested_start,
+                        requested_end=result.requested_end,
+                        limit=20,
+                    )
         elif result.intent == "unknown":
             result.fallback_mode = False
             message = (
@@ -608,9 +736,7 @@ def reset_assistant_context(
     current_user: User = Depends(get_current_user),
 ) -> dict[str, int | str]:
     """clear multi-turn clarification state and abandon waiting proposals when user starts a new chat."""
-    pending = db.get(PendingClarification, current_user.id)
-    if pending is not None:
-        db.delete(pending)
+    _delete_pending_clarification(db, current_user.id)
     abandoned = abandon_pending_proposals(db, current_user.id)
     db.commit()
     return {"status": "ok", "abandoned_proposals": abandoned}

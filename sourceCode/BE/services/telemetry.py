@@ -20,6 +20,7 @@ except ImportError:  # pragma: no cover
 _latencies: deque[float] = deque(maxlen=500)  # ms, end-to-end nlu latency
 _latency_lock = threading.Lock()
 _logger = logging.getLogger(__name__)
+_warned_no_gpu = False
 
 
 def record_latency_ms(ms: float) -> None:
@@ -40,9 +41,17 @@ def _percentile(values: list[float], pct: float) -> float:
     return ordered[min(len(ordered) - 1, int(round(bounded_pct / 100 * (len(ordered) - 1))))]
 
 
+def _warn_gpu_unavailable_once() -> None:
+    global _warned_no_gpu
+    if not _warned_no_gpu:
+        _warned_no_gpu = True
+        _logger.warning("nvidia-smi unavailable; GPU VRAM telemetry will be skipped.")
+
+
 def _gpu_memory_mb() -> tuple[float, float] | None:
     """(used, total) VRAM in MB via nvidia-smi, or None when no NVIDIA GPU / tool."""
     if shutil.which("nvidia-smi") is None:
+        _warn_gpu_unavailable_once()
         return None
     try:
         out = subprocess.run(
@@ -54,6 +63,7 @@ def _gpu_memory_mb() -> tuple[float, float] | None:
             return None
         return used, total
     except (subprocess.SubprocessError, OSError, ValueError, IndexError):
+        _warn_gpu_unavailable_once()
         return None
 
 

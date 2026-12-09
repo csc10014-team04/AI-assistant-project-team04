@@ -56,11 +56,11 @@ sourceCode/BE/
 │   └── reminders.py                    # (PIC: Lâm) API Cài đặt nhắc hẹn, Đồng bộ báo thức thiết bị (auto-create an toàn /scheduled) & Nhật ký (/audit)
 ├── services/                           # Tầng xử lý thuật toán và nghiệp vụ (tách biệt với HTTP)
 │   ├── security.py                     # (PIC: Khôi) Băm mật khẩu bcrypt, tạo/kiểm tra JWT Token, get_current_user
-│   ├── privacy.py                      # (PIC: Khôi) Khử PII (sanitize_prompt), chặn IP ngoại mạng & Mã hóa Fernet
+│   ├── privacy.py                      # (PIC: Khôi) Làm sạch chuỗi (sanitize_prompt) & chặn IP ngoại mạng AI
 │   ├── validator.py                    # (PIC: Khôi) Kiểm tra trùng lịch cứng, gom nhóm ConflictCard, chu kỳ lặp đa dạng & Lưu xuống MySQL
 │   ├── normalizer.py                   # (PIC: Khôi) Chuẩn hóa tiếng Việt không dấu, bung teencode, bảo vệ từ tiếng Anh & lọc từ tục
 │   ├── llm_config.py                   # (PIC: Khôi) Nạp cấu hình dotenv thống nhất, URL vLLM, model & timeout tách riêng (3s NLU / 8s Academic RAG)
-│   ├── rag.py                          # (PIC: Khôi) Cắt đoạn bảo toàn dòng, nhúng vector 512 chiều, index thời khóa biểu & Kho VectorIndex mã hóa (MIN_SCORE=0.22)
+│   ├── rag.py                          # (PIC: Khôi) Cắt đoạn bảo toàn dòng, nhúng vector 512 chiều, index thời khóa biểu & Kho VectorIndex cục bộ (MIN_SCORE=0.22)
 │   ├── kb_models.py                    # (PIC: Khôi) 8 bảng SQLAlchemy ORM (kb_*) cho Cơ sở tri thức học vụ có cấu trúc
 │   ├── nlu.py                          # (PIC: Khôi) Trích xuất ý định/thực thể/deadline_hint qua vLLM (có kiểm soát ngữ cảnh & đối chiếu chữ gốc) kèm Fallback quy tắc
 │   ├── search_engine.py                # (PIC: Khôi Section 1-2 + Lâm Section 3) Search SQL+Vector, Hybrid RAG 6 bước (kb_* + vector) & Slot trống <200ms
@@ -82,7 +82,7 @@ sourceCode/BE/
     ├── test_assistant_reminders_api.py # Bộ kiểm thử API Nhắc hẹn, Trợ lý AI & đồng bộ thiết bị
     ├── test_events_and_search_coverage.py # Bộ kiểm thử hồi quy patch nguyên tử, reminder race, reset ngữ cảnh & ranh giới tìm kiếm
     ├── test_p2_ai.py                   # Bộ kiểm thử Phase 2 cho NLU, RAG, Telemetry, Inference Queue & Priority Queue
-    ├── test_privacy_nlu.py             # Bộ kiểm thử riêng tư, khử PII, chuẩn hóa và rào chắn NLU
+    ├── test_privacy_nlu.py             # Bộ kiểm thử làm sạch đầu vào, kiểm soát mạng AI, chuẩn hóa và rào chắn NLU
     ├── test_audit_fixes.py             # (PIC: Khôi & Lâm) Bộ kiểm thử hồi quy cho các lỗi bảo mật, trùng lịch và độ tin cậy từ đợt rà soát 01/12
     ├── parser_test.py                  # (PIC: Lâm) Bộ kiểm thử Đọc thời khóa biểu, PDF/ảnh OCR và cách ly lỗi
     └── ingestion_test.py               # (PIC: Lâm) Bộ kiểm thử Xác thực sơ bộ các hàm xem trước và chuẩn hóa dữ liệu

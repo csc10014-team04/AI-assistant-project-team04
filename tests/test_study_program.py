@@ -182,7 +182,7 @@ def test_SP13_ensure_schema_compatibility_adds_study_program_idempotently():
     with eng.begin() as conn:
         conn.execute(text("CREATE TABLE user_preferences (user_id INTEGER PRIMARY KEY, slot_step_minutes INTEGER NOT NULL DEFAULT 15)"))
 
-    assert ensure_schema_compatibility(eng) == ["user_preferences.study_program"]
+    assert "user_preferences.study_program" in ensure_schema_compatibility(eng)
     cols = {col["name"] for col in inspect(eng).get_columns("user_preferences")}
     assert "study_program" in cols
     assert ensure_schema_compatibility(eng) == []

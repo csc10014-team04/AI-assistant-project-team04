@@ -77,3 +77,13 @@ def test_OA2_09_an_oauth_login_never_takes_over_a_password_account(client, alice
     assert out["is_new_user"] and out["user_id"] != alice.id
     login = client.post("/api/v1/auth/login", json={"username": alice.username, "password": "secret123"})
     assert login.status_code == 200
+
+
+def test_OA2_10_reused_state_is_rejected_on_exchange(client, monkeypatch):
+    fake_provider(monkeypatch, {"sub": "g-replay-1", "name": "Replay Guard"})
+    st = start(client, "google")["state"]
+    first = exchange(client, st, "google")
+    assert first.status_code == 200
+    reused = exchange(client, st, "google")
+    assert reused.status_code == 400
+    assert "already been used" in reused.json()["detail"].lower()

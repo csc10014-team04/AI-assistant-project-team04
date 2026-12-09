@@ -701,6 +701,256 @@ class PriorityPickerModal(ModalView):
         self.dismiss()
 
 
+RECURRENCE_OPTIONS = (
+    (None, "Does not repeat"),
+    ("daily", "Daily"),
+    ("weekdays", "Weekdays (Mon-Fri)"),
+    ("weekends", "Weekends (Sat-Sun)"),
+    ("weekly", "Weekly"),
+    ("monthly", "Monthly"),
+    ("yearly", "Yearly"),
+)
+
+
+class RecurrencePickerModal(ModalView):
+    """Picker modal for recurring manual event rules (daily, weekdays, weekends, weekly, monthly, yearly)."""
+
+    def __init__(self, current_rule=None, on_select=None, **kwargs):
+        super().__init__(**kwargs)
+        self.size_hint = (0.85, None)
+        self.auto_dismiss = True
+        self.on_select = on_select
+        self.height = dp(115 + len(RECURRENCE_OPTIONS) * 46)
+
+        layout = MDBoxLayout(
+            orientation="vertical",
+            padding=dp(14),
+            spacing=dp(6),
+            md_bg_color=[1, 1, 1, 1],
+            radius=[dp(14)],
+        )
+        layout.add_widget(
+            MDLabel(
+                text="Repeat Event",
+                bold=True,
+                font_style="Title",
+                role="medium",
+                adaptive_height=True,
+                halign="center",
+            )
+        )
+        for val, label in RECURRENCE_OPTIONS:
+            is_curr = val == current_rule
+            btn = MDButton(
+                MDButtonText(
+                    text=label,
+                    text_color=[1, 1, 1, 1] if is_curr else [0.1, 0.1, 0.1, 1],
+                ),
+                style="filled" if is_curr else "outlined",
+                theme_bg_color="Custom",
+                md_bg_color=[0, 51 / 255, 204 / 255, 1] if is_curr else [0.96, 0.96, 0.98, 1],
+                size_hint_x=1,
+                size_hint_y=None,
+                height=dp(40),
+                on_release=lambda _x, v=val, lbl=label: self._pick(v, lbl),
+            )
+            layout.add_widget(btn)
+
+        layout.add_widget(
+            MDButton(
+                MDButtonText(text="CANCEL"),
+                style="text",
+                size_hint_x=1,
+                size_hint_y=None,
+                height=dp(36),
+                on_release=self.dismiss,
+            )
+        )
+        self.add_widget(layout)
+
+    def _pick(self, val, label):
+        if self.on_select:
+            self.on_select(val, label)
+        self.dismiss()
+
+
+class RecurrenceConflictModal(ModalView):
+    """Per-date resolution dialog shown on 409 RECURRENCE_CONFLICTS with safe Skip default and hard-event lock."""
+
+    _WD = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+
+    def __init__(self, conflicts, on_confirm=None, **kwargs):
+        super().__init__(**kwargs)
+        self.conflicts = conflicts or []
+        self.on_confirm = on_confirm
+        self.resolutions = {item["date"]: "skip" for item in self.conflicts}
+        self._row_buttons = {}
+
+        is_mobile = (platform in ["android", "ios"]) or (Window.width < dp(600))
+        self.size_hint = (0.94, None) if is_mobile else (None, None)
+        if not is_mobile:
+            self.width = min(dp(500), Window.width * 0.9)
+        self.height = min(dp(560), Window.height * 0.85)
+        self.auto_dismiss = False
+
+        layout = MDBoxLayout(
+            orientation="vertical",
+            padding=dp(15),
+            spacing=dp(8),
+            md_bg_color=[1, 1, 1, 1],
+            radius=[dp(14)],
+        )
+        layout.add_widget(
+            MDLabel(
+                text=f"Found {len(self.conflicts)} conflicting date(s) in this series",
+                bold=True,
+                font_style="Title",
+                role="medium",
+                adaptive_height=True,
+            )
+        )
+
+        quick_row = MDBoxLayout(orientation="horizontal", spacing=dp(6), size_hint_y=None, height=dp(34))
+        quick_row.add_widget(
+            MDLabel(
+                text="Apply to all:",
+                font_style="Label",
+                role="medium",
+                theme_text_color="Secondary",
+                size_hint_x=0.4,
+            )
+        )
+        quick_row.add_widget(
+            MDButton(
+                MDButtonText(text="Skip all", font_style="Label", role="small"),
+                style="outlined",
+                size_hint_x=0.3,
+                height=dp(32),
+                on_release=lambda *_: self._apply_all("skip"),
+            )
+        )
+        quick_row.add_widget(
+            MDButton(
+                MDButtonText(text="Override editable", font_style="Label", role="small"),
+                style="outlined",
+                size_hint_x=0.3,
+                height=dp(32),
+                on_release=lambda *_: self._apply_all("override"),
+            )
+        )
+        layout.add_widget(quick_row)
+
+        scroll = ScrollView(size_hint=(1, 1))
+        rows_box = MDBoxLayout(orientation="vertical", spacing=dp(6), size_hint_y=None)
+        rows_box.bind(minimum_height=rows_box.setter("height"))
+
+        for item in self.conflicts:
+            d_iso = item["date"]
+            try:
+                d_obj = date.fromisoformat(d_iso)
+                date_label = f"{self._WD[d_obj.weekday()]}, {d_obj:%d/%m/%Y}"
+            except ValueError:
+                date_label = d_iso
+            titles = ", ".join(item.get("conflicting_titles") or ["Existing event"])
+            can_override = bool(item.get("can_override", True))
+
+            row = MDBoxLayout(orientation="horizontal", spacing=dp(8), size_hint_y=None, height=dp(48))
+            lbl = MDLabel(
+                text=f"{date_label} (Conflict: {titles})",
+                font_style="Body",
+                role="small",
+                size_hint_x=0.58,
+            )
+            lbl.bind(width=lambda w, v: setattr(w, "text_size", (v, None)))
+            row.add_widget(lbl)
+
+            if can_override:
+                btn_lbl = MDButtonText(text="Skip this date", font_style="Label", role="small")
+                btn_act = MDButton(
+                    btn_lbl,
+                    style="outlined",
+                    theme_bg_color="Custom",
+                    md_bg_color=[0.96, 0.96, 0.98, 1],
+                    size_hint_x=0.42,
+                    height=dp(38),
+                )
+                btn_act.bind(on_release=lambda *_a, k=d_iso: self._toggle_day(k))
+                self._row_buttons[d_iso] = (btn_act, btn_lbl)
+                row.add_widget(btn_act)
+            else:
+                row.add_widget(
+                    MDButton(
+                        MDButtonText(
+                            text="Locked (Hard event)",
+                            font_style="Label",
+                            role="small",
+                            theme_text_color="Custom",
+                            text_color=[0.45, 0.45, 0.48, 1],
+                        ),
+                        style="outlined",
+                        disabled=True,
+                        size_hint_x=0.42,
+                        height=dp(38),
+                    )
+                )
+            rows_box.add_widget(row)
+
+        scroll.add_widget(rows_box)
+        layout.add_widget(scroll)
+
+        footer = MDBoxLayout(orientation="horizontal", spacing=dp(10), size_hint_y=None, height=dp(44))
+        footer.add_widget(
+            MDButton(
+                MDButtonText(text="Back to Edit Time"),
+                style="outlined",
+                size_hint_x=0.45,
+                on_release=lambda *_: self.dismiss(),
+            )
+        )
+        footer.add_widget(
+            MDButton(
+                MDButtonText(text="Confirm & Create", theme_text_color="Custom", text_color=[1, 1, 1, 1]),
+                style="filled",
+                theme_bg_color="Custom",
+                md_bg_color=[0, 51 / 255, 204 / 255, 1],
+                size_hint_x=0.55,
+                on_release=self._submit,
+            )
+        )
+        layout.add_widget(footer)
+        self.add_widget(layout)
+
+    def _sync_button_style(self, d_iso):
+        pair = self._row_buttons.get(d_iso)
+        if not pair:
+            return
+        btn, lbl = pair
+        is_override = self.resolutions.get(d_iso) == "override"
+        lbl.text = "Override existing" if is_override else "Skip this date"
+        btn.style = "filled" if is_override else "outlined"
+        btn.md_bg_color = [0.85, 0.35, 0.05, 1] if is_override else [0.96, 0.96, 0.98, 1]
+        lbl.text_color = [1, 1, 1, 1] if is_override else [0.1, 0.1, 0.1, 1]
+
+    def _toggle_day(self, d_iso):
+        cur = self.resolutions.get(d_iso, "skip")
+        self.resolutions[d_iso] = "override" if cur == "skip" else "skip"
+        self._sync_button_style(d_iso)
+
+    def _apply_all(self, mode):
+        for item in self.conflicts:
+            d_iso = item["date"]
+            if item.get("can_override", True) or mode == "skip":
+                self.resolutions[d_iso] = mode
+                self._sync_button_style(d_iso)
+
+    def _submit(self, *_args):
+        cb = self.on_confirm
+        chosen = dict(self.resolutions)
+        self.dismiss()
+        if cb:
+            cb(chosen)
+
+
 # ==============================================================================
 # 0b. BỘ CHỌN THỜI GIAN BÁO TRƯỚC (0m, 15m..24h, và mốc nhiều ngày tới 7d)
 # ==============================================================================
@@ -1315,6 +1565,7 @@ class AddEventModal(ModalView):
 
         self.selected_kind = "TASK"
         self.selected_priority = 3
+        self.selected_recurrence = None
 
         # Ô chọn loại sự kiện: Sử dụng ClickableTextField để mở popup KindPickerModal tức thì
         self.tf_kind = ClickableTextField(
@@ -1345,6 +1596,22 @@ class AddEventModal(ModalView):
             mode="outlined",
             on_click=self.open_priority_picker,
         )
+
+        self.tf_recurrence = ClickableTextField(
+            MDTextFieldHintText(text="Repeat (optional)"),
+            text="Does not repeat",
+            mode="outlined",
+            on_click=self.open_recurrence_picker,
+        )
+        default_repeat_end = (datetime.now().date() + timedelta(days=90)).isoformat()
+        self.tf_recurrence_end = ClickableTextField(
+            MDTextFieldHintText(text="Repeat until (max 1 year)"),
+            text=default_repeat_end,
+            mode="outlined",
+            on_click=self.open_recurrence_end_picker,
+        )
+        self.tf_recurrence_end.disabled = True
+        self.tf_recurrence_end.opacity = 0.45
 
         # Option: Cố định thời gian (is_hard)
         hard_row = MDBoxLayout(
@@ -1404,6 +1671,8 @@ class AddEventModal(ModalView):
         content.add_widget(self.tf_start)
         content.add_widget(self.tf_end)
         content.add_widget(self.tf_priority)
+        content.add_widget(self.tf_recurrence)
+        content.add_widget(self.tf_recurrence_end)
         content.add_widget(hard_row)
         content.add_widget(imp_row)
 
@@ -1472,6 +1741,43 @@ class AddEventModal(ModalView):
             current_priority=self.selected_priority,
             allow_auto=False,
             on_select=self._on_priority_selected,
+        ).open()
+
+    def open_recurrence_picker(self):
+        RecurrencePickerModal(
+            current_rule=self.selected_recurrence,
+            on_select=self._on_recurrence_selected,
+        ).open()
+
+    def _on_recurrence_selected(self, val, label):
+        self.selected_recurrence = val
+        self.tf_recurrence.text = label
+        if val is None:
+            self.tf_recurrence_end.disabled = True
+            self.tf_recurrence_end.opacity = 0.45
+        else:
+            self.tf_recurrence_end.disabled = False
+            self.tf_recurrence_end.opacity = 1.0
+            try:
+                base_d = date.fromisoformat(self.tf_date.text.strip())
+            except ValueError:
+                base_d = datetime.now().date()
+            span_days = 365 if val == "yearly" else 90
+            self.tf_recurrence_end.text = (base_d + timedelta(days=span_days)).isoformat()
+
+    def open_recurrence_end_picker(self):
+        if self.selected_recurrence is None:
+            return
+        try:
+            start_d = date.fromisoformat(self.tf_date.text.strip())
+        except ValueError:
+            start_d = datetime.now().date()
+        DatePickerModal(
+            title="Repeat Until",
+            current_date=self.tf_recurrence_end.text.strip(),
+            min_date=start_d,
+            days_ahead=365,
+            on_select=lambda d: setattr(self.tf_recurrence_end, "text", d),
         ).open()
 
     def _on_priority_selected(self, val):
@@ -1563,17 +1869,20 @@ class AddEventModal(ModalView):
             self._set_error("End time must be after start time!")
             return
 
-        # Kiểm tra trùng lịch trước khi lưu
-        overlaps = check_event_conflict(start_dt, end_dt, is_deadline=(self.selected_kind == "DEADLINE"))
-        if overlaps:
-            ov = overlaps[0]
-            try:
-                ov_s = datetime.fromisoformat(ov['start_time']).strftime('%H:%M')
-                ov_e = datetime.fromisoformat(ov['end_time']).strftime('%H:%M')
-                self._set_error(f"Conflict with '{ov.get('title')}' ({ov_s} - {ov_e})!")
-            except Exception:
-                self._set_error(f"Conflict with '{ov.get('title')}'!")
-            return
+        # Kiểm tra trùng lịch trước khi lưu (chỉ kiểm đơn ngày khi không đặt lặp)
+        rec_rule = self.selected_recurrence
+        rec_end = self.tf_recurrence_end.text.strip() if rec_rule else None
+        if not rec_rule:
+            overlaps = check_event_conflict(start_dt, end_dt, is_deadline=(self.selected_kind == "DEADLINE"))
+            if overlaps:
+                ov = overlaps[0]
+                try:
+                    ov_s = datetime.fromisoformat(ov['start_time']).strftime('%H:%M')
+                    ov_e = datetime.fromisoformat(ov['end_time']).strftime('%H:%M')
+                    self._set_error(f"Conflict with '{ov.get('title')}' ({ov_s} - {ov_e})!")
+                except Exception:
+                    self._set_error(f"Conflict with '{ov.get('title')}'!")
+                return
 
         # Chuẩn bị timestamp định dạng ISO 8601 kèm múi giờ +07:00
         start_iso = f"{date_str}T{start_str}:00+07:00"
@@ -1583,28 +1892,49 @@ class AddEventModal(ModalView):
         self.lbl_status.theme_text_color = "Custom"
         self.lbl_status.text_color = (0.3, 0.35, 0.45, 1)
 
-        # Nếu đã đăng nhập và kết nối máy chủ: gửi qua POST /api/v1/events kèm priority và is_hard
+        # Nếu đã đăng nhập và kết nối máy chủ: gửi qua POST /api/v1/events kèm priority, is_hard & recurrence
         if getattr(api, "access_token", None):
-            def on_create_fail(req, res):
-                self._set_error(format_api_error(res, fallback="Could not save event on server."))
+            def _send_create(resolutions=None):
+                def on_create_fail(req, res):
+                    detail = res.get("detail") if isinstance(res, dict) else None
+                    if (
+                        getattr(req, "resp_status", None) == 409
+                        and isinstance(detail, dict)
+                        and detail.get("code") == "RECURRENCE_CONFLICTS"
+                    ):
+                        self.lbl_status.text = ""
+                        RecurrenceConflictModal(
+                            conflicts=detail.get("conflicts") or [],
+                            on_confirm=lambda chosen: _send_create(chosen),
+                        ).open()
+                        return
+                    self._set_error(format_api_error(res, fallback="Could not save event on server."))
 
-            def on_create_err(req, err):
-                self._set_error(f"Connection error: {err}")
+                def on_create_err(req, err):
+                    self._set_error(f"Connection error: {err}")
 
-            api.create_event(
-                title=title,
-                start_time=start_iso,
-                end_time=end_iso,
-                kind=self.selected_kind,
-                room=room or None,
-                is_important=is_imp,
-                priority=prio_val,
-                is_hard=is_hard_val,
-                on_success=lambda req, res: self._on_committed(res, title, is_imp, date_str, start_str, room=room or ""),
-                on_failure=on_create_fail,
-                on_error=on_create_err,
-            )
+                api.create_event(
+                    title=title,
+                    start_time=start_iso,
+                    end_time=end_iso,
+                    kind=self.selected_kind,
+                    room=room or None,
+                    is_important=is_imp,
+                    priority=prio_val,
+                    is_hard=is_hard_val,
+                    recurrence_rule=rec_rule,
+                    recurrence_end_date=rec_end,
+                    conflict_resolutions=resolutions,
+                    on_success=lambda req, res: self._on_committed(res, title, is_imp, date_str, start_str, room=room or ""),
+                    on_failure=on_create_fail,
+                    on_error=on_create_err,
+                )
+
+            _send_create(None)
         else:
+            if rec_rule:
+                self._set_error("Recurring events require server login.")
+                return
             self._save_local_event(title, room, date_str, start_str, end_str, is_imp, duration, prio_val, is_hard_val)
 
     def _on_committed(self, res, title, is_imp, date_str, start_str, room=""):
@@ -3669,6 +3999,16 @@ class TasksQueueModal(ModalView):
                 adaptive_height=True,
             )
         )
+        layout.add_widget(
+            MDLabel(
+                text="Unscheduled backlog (High -> Low). Add flexible tasks and auto-schedule them into free slots.",
+                font_style="Body",
+                role="small",
+                theme_text_color="Secondary",
+                halign="center",
+                adaptive_height=True,
+            )
+        )
 
         # Quick add task row
         self.tf_title = MDTextField(MDTextFieldHintText(text="Task title"), mode="outlined")
@@ -3850,11 +4190,10 @@ class TasksQueueModal(ModalView):
     def _task_to_rv_item(self, t):
         """Chuyển dict task từ API sang dict dữ liệu gọn cho _TaskQueueRow."""
         dur = t.get("duration_minutes", 60)
-        tstatus = t.get("status", "PENDING")
         return {
             "task_id": t.get("id"),
             "prio": int(t.get("priority") or 3),
-            "display_text": f"{t.get('title', 'Task')} ({dur}m) [{tstatus}]",
+            "display_text": f"{t.get('title', 'Task')} ({dur}m)",
             "on_pick_prio": self._pick_row_priority,
             "on_delete": self._delete_task,
         }
@@ -3983,5 +4322,217 @@ class TasksQueueModal(ModalView):
         if proposals and self.on_scheduled:
             self.on_scheduled(proposals)
 
+        if proposals or unsched:
+            BatchSchedulePreviewModal(
+                proposals=proposals,
+                unscheduled=unsched,
+                on_confirmed_all=lambda: self.load_tasks(preserve_status=False),
+            ).open()
+
         # Tải lại và vẽ từ từ danh sách mới; biểu tượng loading chỉ tắt khi vẽ xong
         self.load_tasks(preserve_status=True)
+
+
+class BatchSchedulePreviewModal(ModalView):
+    """Preview results from AUTO-SCHEDULE ALL and allow confirming all or a selected subset to Calendar."""
+
+    def __init__(self, proposals, unscheduled=None, on_confirmed_all=None, **kwargs):
+        super().__init__(**kwargs)
+        self.proposals = proposals or []
+        self.unscheduled = unscheduled or []
+        self.on_confirmed_all = on_confirmed_all
+        self._prop_checks = []
+
+        is_mobile = (platform in ["android", "ios"]) or (Window.width < dp(600))
+        self.size_hint = (0.92, None) if is_mobile else (None, None)
+        if not is_mobile:
+            self.width = min(dp(490), Window.width * 0.9)
+        self.height = min(dp(540), Window.height * 0.85)
+        self.auto_dismiss = True
+
+        layout = MDBoxLayout(
+            orientation="vertical",
+            padding=dp(15),
+            spacing=dp(8),
+            md_bg_color=[1, 1, 1, 1],
+            radius=[dp(14)],
+        )
+        layout.add_widget(
+            MDLabel(
+                text=f"Scheduled Preview ({len(self.proposals)} proposal(s))",
+                bold=True,
+                font_style="Title",
+                role="medium",
+                adaptive_height=True,
+            )
+        )
+        layout.add_widget(
+            MDLabel(
+                text="Select which proposals to confirm now. Unchecked items stay as suggestions.",
+                font_style="Body",
+                role="small",
+                theme_text_color="Secondary",
+                adaptive_height=True,
+            )
+        )
+
+        self._sync_guard = {"busy": False}
+        self.cb_select_all = None
+        if self.proposals:
+            all_row = MDBoxLayout(orientation="horizontal", spacing=dp(6), size_hint_y=None, height=dp(32))
+            self.cb_select_all = MDCheckbox(
+                active=True,
+                size_hint=(None, None),
+                size=(dp(32), dp(32)),
+                color_active=[0, 51 / 255, 204 / 255, 1],
+            )
+            all_row.add_widget(self.cb_select_all)
+            all_row.add_widget(MDLabel(text="Select all proposals", font_style="Label", role="medium", bold=True, valign="center"))
+            layout.add_widget(all_row)
+
+        scroll = ScrollView(size_hint=(1, 1))
+        rows = MDBoxLayout(orientation="vertical", spacing=dp(6), size_hint_y=None)
+        rows.bind(minimum_height=rows.setter("height"))
+
+        def _sync_count():
+            selected_cnt = sum(1 for _p, cb in self._prop_checks if cb.active)
+            if hasattr(self, "btn_confirm_txt"):
+                self.btn_confirm_txt.text = f"CONFIRM SELECTED ({selected_cnt})"
+            if hasattr(self, "btn_confirm_selected"):
+                self.btn_confirm_selected.disabled = (selected_cnt == 0)
+
+        def _on_all_toggle(_inst, val):
+            if self._sync_guard["busy"]:
+                return
+            self._sync_guard["busy"] = True
+            for _p, cb in self._prop_checks:
+                cb.active = val
+            self._sync_guard["busy"] = False
+            _sync_count()
+
+        def _on_item_toggle(_inst, _val):
+            if self._sync_guard["busy"]:
+                return
+            self._sync_guard["busy"] = True
+            if self.cb_select_all is not None:
+                self.cb_select_all.active = all(cb.active for _p, cb in self._prop_checks)
+            self._sync_guard["busy"] = False
+            _sync_count()
+
+        if self.cb_select_all is not None:
+            self.cb_select_all.bind(active=_on_all_toggle)
+
+        for p in self.proposals:
+            try:
+                st = datetime.fromisoformat(p["start_time"])
+                et = datetime.fromisoformat(p["end_time"])
+                when = f"{st:%d/%m %H:%M}-{et:%H:%M}"
+            except Exception:
+                when = "Suggested slot"
+            extra_cnt = len(p.get("extra_slots") or [])
+            extra_suffix = f" (+{extra_cnt} block{'s' if extra_cnt > 1 else ''})" if extra_cnt else ""
+            cb = MDCheckbox(
+                active=True,
+                size_hint=(None, None),
+                size=(dp(32), dp(32)),
+                pos_hint={"center_y": 0.5},
+                color_active=[0, 153 / 255, 76 / 255, 1],
+            )
+            cb.bind(active=_on_item_toggle)
+            self._prop_checks.append((p, cb))
+
+            prow = MDBoxLayout(orientation="horizontal", spacing=dp(6), size_hint_y=None, height=dp(36))
+            prow.add_widget(cb)
+            lbl = MDLabel(
+                text=f"{p.get('task_title', 'Task')}: {when}{extra_suffix}",
+                font_style="Body",
+                role="small",
+                valign="center",
+            )
+            lbl.bind(width=lambda w, v: setattr(w, "text_size", (v, None)))
+            prow.add_widget(lbl)
+            rows.add_widget(prow)
+
+        for u_item in self.unscheduled:
+            t_info = u_item.get("task") or {}
+            rows.add_widget(
+                MDLabel(
+                    text=f"[Skipped] {t_info.get('title', 'Task')}: {u_item.get('reason', 'No free slot')}",
+                    font_style="Body",
+                    role="small",
+                    theme_text_color="Custom",
+                    text_color=(0.78, 0.08, 0.08, 1),
+                    adaptive_height=True,
+                )
+            )
+        scroll.add_widget(rows)
+        layout.add_widget(scroll)
+
+        self.lbl_status = MDLabel(text="", font_style="Body", role="small", adaptive_height=True)
+        layout.add_widget(self.lbl_status)
+
+        actions = MDBoxLayout(orientation="horizontal", spacing=dp(8), size_hint_y=None, height=dp(44))
+        self.btn_confirm_txt = MDButtonText(
+            text=f"CONFIRM SELECTED ({len(self.proposals)})",
+            text_color=[1, 1, 1, 1],
+            font_style="Label",
+            role="small",
+            pos_hint={"center_x": 0.5, "center_y": 0.5},
+        )
+        self.btn_confirm_selected = MDButton(
+            self.btn_confirm_txt,
+            style="filled",
+            theme_bg_color="Custom",
+            md_bg_color=[0, 153 / 255, 76 / 255, 1],
+            theme_width="Custom",
+            size_hint_x=0.62,
+            disabled=(len(self.proposals) == 0),
+            on_release=self._confirm_selected,
+        )
+        actions.add_widget(self.btn_confirm_selected)
+        actions.add_widget(
+            MDButton(
+                MDButtonText(
+                    text="KEEP SUGGESTIONS",
+                    font_style="Label",
+                    role="small",
+                    pos_hint={"center_x": 0.5, "center_y": 0.5},
+                ),
+                style="outlined",
+                theme_width="Custom",
+                size_hint_x=0.38,
+                on_release=lambda *_: self.dismiss(),
+            )
+        )
+        layout.add_widget(actions)
+        self.add_widget(layout)
+
+    def _confirm_selected(self, *_args):
+        remaining = [p for p, cb in self._prop_checks if cb.active]
+        if not remaining:
+            return
+        self.btn_confirm_selected.disabled = True
+        errors = []
+
+        def _next():
+            if not remaining:
+                store.refresh(api)
+                store.refresh_suggestions(api)
+                if self.on_confirmed_all:
+                    self.on_confirmed_all()
+                if errors:
+                    self.btn_confirm_selected.disabled = False
+                    self.lbl_status.text = f"Confirmed with {len(errors)} error(s): {errors[0]}"
+                else:
+                    self.dismiss()
+                return
+            prop = remaining.pop(0)
+            pid = prop.get("id")
+            api.confirm_proposal(
+                pid,
+                on_success=lambda _r, res: (reminder_scheduler.schedule_from_confirm(res), _next()),
+                on_failure=lambda _r, res: (errors.append(format_api_error(res)), _next()),
+                on_error=lambda _r, err: (errors.append(str(err)), _next()),
+            )
+
+        _next()

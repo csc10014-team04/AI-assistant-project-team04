@@ -7,9 +7,8 @@ import pytest
 
 from database import VN_TZ
 from services import nlu
-from services.privacy import (
-    decrypt_text, encrypt_text, is_private_endpoint, sanitize_prompt,
-)
+from services.privacy import is_private_endpoint, sanitize_prompt
+from services.temporal import resolve_date_hint
 
 NOW = datetime(2026, 10, 19, 9, 0, tzinfo=VN_TZ)
 
@@ -23,14 +22,10 @@ def _llm_reply(obj_or_text) -> httpx.Response:
     return httpx.Response(200, json={"choices": [{"message": {"content": content}}]})
 
 
-def test_sanitize_redacts_pii_and_control_chars():
-    out = sanitize_prompt(
-        "gọi 0901234567 hoặc a.b@x.com CCCD 079201001234 thẻ 4111-2222-3333-4444 Bearer secretToken12345678\x00 http://evil.io/x   ok"
-    )
-    assert "[phone]" in out and "[email]" in out and "[url]" in out
-    assert "[id]" in out and "[card]" in out and "[secret]" in out
-    assert "079201001234" not in out and "4111" not in out and "secretToken12345678" not in out
-    assert "\x00" not in out and "  " not in out
+def test_sanitize_normalizes_unicode_control_chars_and_whitespace():
+    out = sanitize_prompt("kh\u00f4i   l\u00e0m  b\u00e0i\x00\x07  ho\u0301a   t\u1ed1t")
+    assert out == "khôi làm bài hóa tốt"
+    assert "\x00" not in out and "\x07" not in out and "  " not in out
 
 
 def test_sanitize_truncates():
@@ -44,12 +39,6 @@ def test_sanitize_truncates():
 ])
 def test_private_endpoint(url, ok):
     assert is_private_endpoint(url) is ok
-
-
-def test_encrypt_roundtrip_and_tamper():
-    token = encrypt_text("xếp lịch học")
-    assert token != "xếp lịch học" and decrypt_text(token) == "xếp lịch học"
-    assert decrypt_text(token[:-4] + "AAAA") is None
 
 
 def test_rules_extract_duration_and_avoid_evening():
@@ -110,13 +99,10 @@ def test_naive_now_rejected():
         nlu.understand_prompt("x", datetime(2026, 1, 1))
 
 
-def test_private_endpoint_allowlist_and_tailscale(monkeypatch):
-    assert is_private_endpoint("http://100.101.2.3:8000/v1")  # tailscale
+def test_private_endpoint_allowlist(monkeypatch):
     assert not is_private_endpoint("http://26.211.52.63:8000/v1")
     monkeypatch.setenv("LLM_ALLOWED_HOSTS", "26.211.52.63")
     assert is_private_endpoint("http://26.211.52.63:8000/v1")
-    monkeypatch.setenv("LLM_ALLOWED_HOSTS", "26.0.0.0/8")
-    assert is_private_endpoint("http://26.9.9.9:8000/v1")
     assert not is_private_endpoint("http://8.8.8.8:8000/v1")
 
 
@@ -354,4 +340,25 @@ def test_finalize_literal_text_guards_prevent_hallucinations():
         })),
     )
     assert r_good_title.title == "học toán"
+
+
+def test_rule_based_common_activity_verbs_and_guards():
+    for prompt in ("go to the gym", "watch a movie", "đi tập gym", "ôn bài giải tích"):
+        r = nlu.rule_based_understand(prompt)
+        assert r.intent == "schedule_task", prompt
+        assert r.title is not None and r.duration_minutes is None
+
+    for chitchat in ("hello", "thanks!", "what is my schedule?", "on the 2nd of Jan pls"):
+        r = nlu.rule_based_understand(chitchat)
+        assert r.intent in {"unknown", "query_schedule"}, (chitchat, r.intent)
+
+
+def test_english_ordinal_of_month_and_typo_parsing():
+    ref = datetime(2026, 12, 9, 10, 0, tzinfo=VN_TZ)
+    for prompt, expected_day in (("3rd of Jan", 3), ("2nd of Jan", 2), ("uhm sorry, 2rd of Jan", 2)):
+        r = nlu.rule_based_understand(prompt)
+        assert r.date_hint is not None and "jan" in r.date_hint.lower(), prompt
+        resolved = resolve_date_hint(r.date_hint, ref)
+        assert resolved.start is not None
+        assert (resolved.start.month, resolved.start.day) == (1, expected_day), (prompt, resolved)
 

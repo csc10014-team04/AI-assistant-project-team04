@@ -41,7 +41,7 @@ TimeOfDay = Literal["morning", "afternoon", "evening"]
 
 SYSTEM_PROMPT = (
     "You extract scheduling info from a Vietnamese/English student message. "
-    "Reply with ONE JSON object only, no prose. Keys: "
+    "Reply with ONE JSON object only, no prose. Keys: " # no prose là không kèm theo các câu chào hỏi, dẫn nhập/giải thích rườm rà ở đầu và cuối (văn xuôi)
     'intent (schedule_task|query_schedule|delete_event|reschedule|unknown), '
     "title (string|null), duration_minutes (int|null), priority (1-3|null, 1=highest), "
     "preferred_time_of_day (morning|afternoon|evening|null), avoid_time_of_day "
@@ -144,7 +144,7 @@ _EN_WEEKDAY_PAT = (
 _DATE_HINT_RE = re.compile(
     rf"\b(\d{{4}}-\d{{1,2}}-\d{{1,2}}|\d{{1,2}}[/-]\d{{1,2}}(?:[/-]\d{{2,4}})?|"
     rf"{_EN_MONTH_PAT}\s+\d{{1,2}}(?:st|nd|rd|th)?(?:,?\s+\d{{4}})?|"
-    rf"\d{{1,2}}(?:st|nd|rd|th)?\s+{_EN_MONTH_PAT}(?:,?\s+\d{{4}})?|"
+    rf"\d{{1,2}}(?:st|nd|rd|th)?\s+(?:of\s+)?{_EN_MONTH_PAT}(?:,?\s+\d{{4}})?|"
     r"hôm nay|hom nay|ngày mai|ngay mai|ngày kia|"
     r"(?:thứ\s*(?:hai|ba|tư|năm|sáu|bảy|[2-7])|chủ nhật)(?:\s+(?:tuần\s+này|tuan\s+nay|tuần\s+sau|tuan\s+sau))?|"
     r"cuối tuần|cuoi tuan|cuối tháng|tháng sau|"
@@ -547,6 +547,37 @@ _EXPLICIT_EN_SCHED_VERB_RE = re.compile(
     r"(?:^|\b(?:please|can\s+you|could\s+you|help\s+me|want\s+to|need\s+to|let's|to)\s+)(?:schedule|plan|book)\b",
     re.IGNORECASE,
 )
+_GREETING_OR_CHITCHAT_RE = re.compile(
+    r"(?:hello|hi|hey|yo|good\s+(?:morning|afternoon|evening|night)|thanks|thank\s+you|thx|"
+    r"ok|okay|bye|goodbye|alright|sure|cool|nice|xin\s+chào|chào|cảm\s+ơn|cam\s+on|tạm\s+biệt)[!.]*",
+    re.IGNORECASE,
+)
+_QUESTION_PREFIX_RE = re.compile(
+    r"^(?:what|when|where|who|why|how|which|is\s+there|are\s+there|do\s+i\s+have|"
+    r"can\s+you\s+(?:tell|explain|show)|có\s+phải|tại\s+sao|vì\s+sao|như\s+thế\s+nào)\b",
+    re.IGNORECASE,
+)
+_COMMON_ACTIVITY_VERB_RE = re.compile(
+    r"\b(?:go\s+(?:to|for|out\s+for)|visit|attend|join|meet(?:\s+with)?|watch|read|write|"
+    r"study|review|revise|practice|prepare|finish|complete|submit|code|debug|build|design|"
+    r"research|draft|edit|clean|cook|eat|buy|shop|run|jog|swim|play|exercise|"
+    r"work\s+on|work\s+out|workout|take|call|present|rehearse|paint|draw|fix|"
+    r"organize|pack|walk|train|"
+    r"đi|di\s+(?:học|hoc|tập|tap|chơi|choi|làm|lam|xem|mua|khám|kham|chạy|chay|bơi|boi|gym)|"
+    r"học|hoc\s+(?:bài|bai|môn|mon|nhóm|nhom|toán|toan|lý|ly|hóa|hoa|anh|lập\s+trình|lap\s+trinh|ctdl|giải\s+tích|giai\s+tich)|"
+    r"ôn|on\s+(?:bài|bai|tập|tap|thi|môn|mon|kiến\s+thức|kien\s+thuc)|"
+    r"làm|lam\s+(?:bài|bai|bt|đồ\s+án|do\s+an|báo\s+cáo|bao\s+cao|dự\s+án|du\s+an|việc|viec)|"
+    r"tập|tap\s+(?:gym|thể\s+dục|the\s+duc|thể\s+thao|the\s+thao|yoga|chạy|chay|bơi|boi|võ|vo|nhảy|nhay|hát|hat)|"
+    r"chơi|choi\s+(?:thể\s+thao|the\s+thao|bóng|bong|cầu\s+lông|cau\s+long|cờ|co|game|nhạc|nhac)|"
+    r"xem|đọc|doc\s+(?:sách|sach|tài\s+liệu|tai\s+lieu|bài|bai)|viết|viet|"
+    r"chuẩn\s+bị|chuan\s+bi|soạn|soan|hoàn\s+thành|hoan\s+thanh|nộp|nop|"
+    r"gặp|gap\s+(?:bạn|ban|nhóm|nhom|thầy|thay|cô|co)|"
+    r"họp|hop\s+(?:nhóm|nhom|lớp|lop|team|online)|"
+    r"mua|nấu|nau|dọn|don\s+(?:dẹp|dep|nhà|nha|phòng|phong)|chạy|chay|bơi|boi|"
+    r"tham\s+gia|tham\s+dự|tham\s+du|nghe|vẽ|ve\s+(?:tranh|sơ\s+đồ|so\s+do)|sửa|sua|"
+    r"thực\s+hành|thuc\s+hanh|luyện|luyen|nghiên\s+cứu|nghien\s+cuu|thuyết\s+trình|thuyet\s+trinh)\b",
+    re.IGNORECASE,
+)
 
 
 def _has_scheduling_verb(lowered: str) -> bool:
@@ -602,6 +633,13 @@ def rule_based_understand(text: str) -> NluResult:
         lowered,
     ):
         intent = "query_schedule"
+    elif (
+        extracted_title is not None
+        and not _GREETING_OR_CHITCHAT_RE.fullmatch(lowered.strip())
+        and not _QUESTION_PREFIX_RE.match(lowered.strip())
+        and _COMMON_ACTIVITY_VERB_RE.search(lowered)
+    ):
+        intent = "schedule_task"
     else:
         intent = "unknown"
 

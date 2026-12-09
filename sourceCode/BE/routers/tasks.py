@@ -80,7 +80,7 @@ def create_task(body: TaskCreate, db: Session = Depends(get_db), user: User = De
         priority, source = (inferred, PrioritySource.AI) if inferred else (3, PrioritySource.DEFAULT)
     task = Task(owner_id=user.id, title=body.title.strip(), description=body.description,
                 duration_minutes=body.duration_minutes, priority=priority, priority_source=source,
-                status=TaskStatus.PENDING)
+                status=TaskStatus.PENDING, is_queued=True)
     db.add(task)
     db.commit()
     return task_out(task)
@@ -88,8 +88,9 @@ def create_task(body: TaskCreate, db: Session = Depends(get_db), user: User = De
 
 @router.get("", response_model=list[TaskOut])
 def list_tasks(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
-    """the user's active tasks in scheduling-queue order (priority first)."""
-    return [task_out(t) for t in svc.sort_queue(list(db.scalars(active_tasks_stmt(user.id)).all()))]
+    """the user's queued pending tasks in scheduling-queue order (excludes chat drafts & scheduled tasks)."""
+    stmt = active_tasks_stmt(user.id).where(Task.is_queued.is_(True), Task.status == TaskStatus.PENDING)
+    return [task_out(t) for t in svc.sort_queue(list(db.scalars(stmt).all()))]
 
 
 @router.patch("/{task_id}", response_model=TaskOut)

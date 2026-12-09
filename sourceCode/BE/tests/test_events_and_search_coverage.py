@@ -6,7 +6,6 @@ from pathlib import Path
 
 import httpx
 import pytest
-from cryptography.fernet import Fernet
 from sqlalchemy import select
 
 from database import VN_TZ
@@ -266,25 +265,20 @@ def test_search_events_filters_semantic_and_b16_redirect(client):
 def test_academic_rag_b17_refusal_clears_citations_and_upload_validation(client, monkeypatch, tmp_path):
     u = _register(client, "rag_cov")
     monkeypatch.setattr(rag, "RAG_DIR", tmp_path)
-    monkeypatch.setenv("ACADEMIC_KB_ADMIN_KEY", "test-kb-admin-secret")
-    admin_headers = {**u["h"], "X-Admin-Key": "test-kb-admin-secret"}
 
-    # unsupported upload extension -> 422
-    bad_ext = client.post(
+    # shared academic KB upload endpoint is removed (404), and unsupported extension raises ValueError in loader
+    removed = client.post(
         "/api/v1/search/academic/documents",
-        headers=admin_headers,
-        files={"file": ("sheet.xlsx", b"dummy", "application/octet-stream")},
+        headers=u["h"],
+        files={"file": ("quy_che.txt", b"Quy che 138 tin chi", "text/plain")},
     )
-    assert bad_ext.status_code == 422
+    assert removed.status_code == 404
+    with pytest.raises(ValueError):
+        search_engine.ingest_academic_document(b"dummy", "sheet.xlsx")
 
     # seed academic doc so retrieval returns hits
     handbook = "Quy chế đào tạo đại học KHTN: sinh viên cần tích lũy đủ 138 tín chỉ để tốt nghiệp.\n".encode("utf-8")
-    up_ok = client.post(
-        "/api/v1/search/academic/documents",
-        headers=admin_headers,
-        files={"file": ("quy_che.txt", handbook, "text/plain")},
-    )
-    assert up_ok.status_code == 200
+    assert search_engine.ingest_academic_document(handbook, "quy_che.txt") >= 1
 
     # empty whitespace query -> english validation prompt
     empty_q = search_engine.ask_academic_knowledge_base("   ", directory=tmp_path)
@@ -372,47 +366,26 @@ def test_b07_validator_sweep_line_equivalence_and_speed():
 
 
 def test_b08_b09_b12_b15_security_rag_and_deadlock_fixes(monkeypatch, tmp_path):
-    # b-08: production mode refuses default secrets
+    # b-08: production mode refuses default jwt secret
     monkeypatch.setenv("APP_ENV", "production")
     monkeypatch.delenv("JWT_SECRET_KEY", raising=False)
-    monkeypatch.delenv("DATA_ENCRYPTION_KEY", raising=False)
     with pytest.raises(RuntimeError):
         security.validate_security_config()
-    with pytest.raises(RuntimeError):
-        privacy.encrypt_text("secret")
 
-    # pbkdf2 encryption rejects sha256 legacy tokens unless migration flag is enabled
+    # b-09: plain json VectorIndex persists chunks and resets cleanly on corrupted file
     monkeypatch.setenv("APP_ENV", "development")
-    monkeypatch.setenv("DATA_ENCRYPTION_KEY", "unit-test-strong-encryption-secret-32")
-    tok = privacy.encrypt_text("sensitive data")
-    assert privacy.decrypt_text(tok) == "sensitive data"
-    legacy_fernet = Fernet(
-        privacy.base64.urlsafe_b64encode(
-            privacy.hashlib.sha256(b"unit-test-strong-encryption-secret-32").digest()
-        )
-    )
-    legacy_tok = legacy_fernet.encrypt(b"old data").decode("ascii")
-    assert privacy.decrypt_text(legacy_tok) is None
-    monkeypatch.setenv("ALLOW_LEGACY_SHA256_DECRYPT", "1")
-    assert privacy.decrypt_text(legacy_tok) == "old data"
-    monkeypatch.delenv("ALLOW_LEGACY_SHA256_DECRYPT", raising=False)
-
-    # b-09: wrong key refuses silent overwrite in VectorIndex
-    monkeypatch.setenv("DATA_ENCRYPTION_KEY", "owner-key-original-32-chars-minimum")
     idx = rag.VectorIndex(11, tmp_path)
     idx.replace_source("doc1", ["Cau truc du lieu va giai thuat thu 2"])
-    monkeypatch.setenv("DATA_ENCRYPTION_KEY", "wrong-key-other-32-chars-minimum!!")
-    bad_idx = rag.VectorIndex(11, tmp_path)
-    assert len(bad_idx) == 0
-    with pytest.raises(rag.IndexDecryptionError):
-        bad_idx.replace_source("doc2", ["new payload"])
-    # original data stays intact when key is restored
-    monkeypatch.setenv("DATA_ENCRYPTION_KEY", "owner-key-original-32-chars-minimum")
-    restored = rag.VectorIndex(11, tmp_path)
-    assert len(restored) == 1
-    bad_again = rag.VectorIndex(11, tmp_path)
-    bad_again.clear()
-    assert not bad_again.path.exists()
+    reloaded = rag.VectorIndex(11, tmp_path)
+    assert len(reloaded) == 1
+    assert json.loads(idx.path.read_text(encoding="utf-8"))[0]["source"] == "doc1"
+    idx.path.write_text("not-valid-json", encoding="utf-8")
+    corrupted = rag.VectorIndex(11, tmp_path)
+    assert len(corrupted) == 0
+    corrupted.replace_source("doc2", ["new payload"])
+    assert len(rag.VectorIndex(11, tmp_path)) == 1
+    corrupted.clear()
+    assert not corrupted.path.exists()
 
     # b-12: weekday separation & abbreviation matching while keeping accent invariance
     assert rag.embed("đồ án") == rag.embed("do an")
@@ -794,19 +767,12 @@ def test_reschedule_after_3pm_does_not_redirect_to_search(client, monkeypatch):
 def test_academic_rag_vietnamese_vs_english_bilingual_policy(client, monkeypatch, tmp_path):
     u = _register(client, "rag_bilingual")
     monkeypatch.setattr(rag, "RAG_DIR", tmp_path)
-    monkeypatch.setenv("ACADEMIC_KB_ADMIN_KEY", "test-kb-admin-secret")
-    admin_headers = {**u["h"], "X-Admin-Key": "test-kb-admin-secret"}
 
     handbook = (
         "Quy chế học vụ ngành Công nghệ Thông tin (CNTT): Sinh viên cần tích lũy tối thiểu 138 tín chỉ "
         "và đạt chuẩn ngoại ngữ đầu ra để xét tốt nghiệp.\n"
     ).encode("utf-8")
-    up_ok = client.post(
-        "/api/v1/search/academic/documents",
-        headers=admin_headers,
-        files={"file": ("quy_che_cntt.txt", handbook, "text/plain")},
-    )
-    assert up_ok.status_code == 200
+    assert search_engine.ingest_academic_document(handbook, "quy_che_cntt.txt") >= 1
 
     # language detector must skip accented Vietnamese, unaccented Vietnamese, and course codes
     assert search_engine._is_english_academic_query("Điều kiện tốt nghiệp ngành CNTT?") is False
@@ -1453,6 +1419,423 @@ def test_event_priority_is_hard_and_allow_hard_edit_contract(client):
         json={"is_hard": False, "start_time": "2026-12-15T13:30:00+07:00", "end_time": "2026-12-15T15:30:00+07:00"},
     )
     assert unhard.status_code == 200 and unhard.json()["is_hard"] is False
+
+
+def test_single_worker_dockerfile_clarification_race_guards_and_gpu_warning(db_session, monkeypatch, caplog):
+    from sqlalchemy.exc import IntegrityError
+    from sqlalchemy.orm.exc import StaleDataError
+    from models import PendingClarification
+    from services import security, telemetry
+
+    dockerfile = (Path(__file__).resolve().parents[1] / "Dockerfile").read_text(encoding="utf-8")
+    assert '"--workers", "1"' in dockerfile
+
+    uid = int(security.hash_password("Abcdef12!") and 990101)
+    from models import User
+    if db_session.get(User, uid) is None:
+        db_session.add(User(id=uid, display_name="Race Guard"))
+        db_session.commit()
+
+    # _upsert_pending_clarification handles insert then update and recovers on IntegrityError
+    first = assistant_router._upsert_pending_clarification(db_session, uid, {"step": 1})
+    assert first.context_json == {"step": 1}
+    second = assistant_router._upsert_pending_clarification(db_session, uid, {"step": 2})
+    assert second.context_json == {"step": 2}
+
+    orig_flush = db_session.flush
+    calls = {"n": 0}
+
+    def flaky_flush(*args, **kwargs):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise IntegrityError("stmt", {}, Exception("dup pk"))
+        return orig_flush(*args, **kwargs)
+
+    monkeypatch.setattr(db_session, "flush", flaky_flush)
+    recovered = assistant_router._upsert_pending_clarification(db_session, uid, {"step": 3})
+    assert recovered.context_json == {"step": 3}
+
+    # _delete_pending_clarification swallows StaleDataError cleanly
+    def stale_flush(*args, **kwargs):
+        raise StaleDataError("already deleted")
+
+    monkeypatch.setattr(db_session, "flush", stale_flush)
+    assistant_router._delete_pending_clarification(db_session, uid)
+    monkeypatch.undo()
+    assistant_router._delete_pending_clarification(db_session, uid)
+    assert db_session.get(PendingClarification, uid) is None
+
+    # _gpu_memory_mb warns once when nvidia-smi is absent
+    monkeypatch.setattr(telemetry.shutil, "which", lambda _cmd: None)
+    monkeypatch.setattr(telemetry, "_warned_no_gpu", False)
+    with caplog.at_level("WARNING", logger=telemetry._logger.name):
+        assert telemetry._gpu_memory_mb() is None
+        assert telemetry._gpu_memory_mb() is None
+    gpu_warnings = [r for r in caplog.records if "nvidia-smi unavailable" in r.message]
+    assert len(gpu_warnings) == 1
+
+
+def test_deferred_abandonment_implicit_adjust_guard_and_offline_clarification(client, db_session, monkeypatch):
+    u = _register(client, "defer_aband")
+    replies = iter([
+        {"intent": "schedule_task", "title": "watch a play", "duration_minutes": 180},
+        # simulate LLM misclassifying short adjustment "on the 2nd of Jan pls" as query_schedule
+        {"intent": "query_schedule", "date_hint": "2nd of Jan"},
+        {"intent": "query_schedule"},
+        {"intent": "schedule_task", "title": "read book", "duration_minutes": 60, "date_hint": "tomorrow"},
+    ])
+    monkeypatch.setattr(
+        nlu.httpx,
+        "Client",
+        lambda *a, **kw: REAL_HTTPX_CLIENT(
+            transport=httpx.MockTransport(
+                lambda _req: httpx.Response(200, json={"choices": [{"message": {"content": json.dumps(next(replies))}}]})
+            )
+        ),
+    )
+
+    p1 = client.post(
+        "/api/v1/assistant/understand",
+        headers=u["h"],
+        json={"prompt": "I want to watch a play 3 hr"},
+    ).json()
+    assert p1["proposal"] is not None
+    pid = p1["proposal"]["id"]
+
+    # 1. Implicit date adjustment without clicking Reschedule must NOT abandon p1 or redirect to Search
+    adj = client.post(
+        "/api/v1/assistant/understand",
+        headers=u["h"],
+        json={"prompt": "on the 2nd of Jan pls"},
+    ).json()
+    assert adj["abandoned_proposals"] == 0
+    assert adj["redirect_target"] is None
+    assert "reschedule" in (adj["message"] or "").lower()
+    assert db_session.get(Proposal, pid).status == ProposalStatus.PROPOSED
+
+    # 2. Genuine query_schedule redirects to Search without abandoning the active proposal
+    q = client.post(
+        "/api/v1/assistant/understand",
+        headers=u["h"],
+        json={"prompt": "what is my schedule tomorrow"},
+    ).json()
+    assert q["abandoned_proposals"] == 0 and q["redirect_target"] == "search_home"
+    assert db_session.get(Proposal, pid).status == ProposalStatus.PROPOSED
+
+    # 3. Genuine new schedule_task abandons p1 after NLU confirms it
+    nxt = client.post(
+        "/api/v1/assistant/understand",
+        headers=u["h"],
+        json={"prompt": "schedule read book 1 hr tomorrow"},
+    ).json()
+    assert nxt["abandoned_proposals"] >= 1 and nxt["proposal"] is not None
+    db_session.refresh(db_session.get(Proposal, pid))
+    assert db_session.get(Proposal, pid).status == ProposalStatus.ABANDONED
+
+    # 4. Offline rule fallback on "go to the gym" asks for duration first before opening manual slots
+    def down(_req):
+        raise httpx.ConnectError("offline")
+
+    monkeypatch.setattr(
+        nlu.httpx,
+        "Client",
+        lambda *a, **kw: REAL_HTTPX_CLIENT(transport=httpx.MockTransport(down)),
+    )
+    t1 = client.post(
+        "/api/v1/assistant/understand",
+        headers=u["h"],
+        json={"prompt": "go to the gym", "reset_context": True},
+    ).json()
+    assert t1["nlu"]["intent"] == "schedule_task"
+    assert t1["nlu"]["needs_clarification"] is True
+    assert t1["available_slots"] == []
+
+    t2 = client.post(
+        "/api/v1/assistant/understand",
+        headers=u["h"],
+        json={"prompt": "2 hr"},
+    ).json()
+    assert t2["nlu"]["fallback_mode"] is True
+    assert t2["nlu"]["duration_minutes"] == 120
+    assert "gym" in (t2["nlu"]["title"] or "").lower()
+    assert len(t2["available_slots"]) >= 1
+
+
+def test_unsplit_proposal_override_and_offline_split_fallback(client, db_session, monkeypatch):
+    from datetime import timedelta
+
+    # 1. User with free schedule gets a 240m task split (max_block=180), then overrides to 1 continuous block
+    u_free = _register(client, "unsplit_ok")
+    target_day = datetime.now(VN_TZ).date() + timedelta(days=15)
+    day_iso = target_day.isoformat()
+    monkeypatch.setattr(
+        nlu.httpx,
+        "Client",
+        lambda *a, **kw: REAL_HTTPX_CLIENT(
+            transport=httpx.MockTransport(
+                lambda _req: httpx.Response(
+                    200,
+                    json={
+                        "choices": [
+                            {
+                                "message": {
+                                    "content": json.dumps(
+                                        {
+                                            "intent": "schedule_task",
+                                            "title": "attend concert",
+                                            "duration_minutes": 240,
+                                            "date_hint": day_iso,
+                                        }
+                                    )
+                                }
+                            }
+                        ]
+                    },
+                )
+            )
+        ),
+    )
+
+    res_split = client.post(
+        "/api/v1/assistant/understand",
+        headers=u_free["h"],
+        json={"prompt": f"attend concert 4 hours on {day_iso}"},
+    ).json()
+    split_prop = res_split["proposal"]
+    assert split_prop is not None and len(split_prop["extra_slots"]) >= 1
+
+    res_unsplit = client.post(f"/api/v1/proposals/{split_prop['id']}/unsplit", headers=u_free["h"])
+    assert res_unsplit.status_code == 200, res_unsplit.text
+    merged = res_unsplit.json()
+    assert merged["extra_slots"] == []
+    assert merged["parent_id"] == split_prop["id"]
+    mins = (datetime.fromisoformat(merged["end_time"]) - datetime.fromisoformat(merged["start_time"])).total_seconds() / 60
+    assert mins == 240
+    db_session.refresh(db_session.get(Proposal, split_prop["id"]))
+    assert db_session.get(Proposal, split_prop["id"]).status == ProposalStatus.RESCHEDULED
+    # Calling unsplit on an already-continuous proposal is rejected with 400
+    assert client.post(f"/api/v1/proposals/{merged['id']}/unsplit", headers=u_free["h"]).status_code == 400
+
+    # 2. Packed user where largest continuous gap is 180m -> split succeeds (180 + 60), unsplit returns 409
+    u_busy = _register(client, "unsplit_409")
+    pack_start = datetime.now(VN_TZ).date() + timedelta(days=25)
+    for d_off in range(7):
+        d = pack_start + timedelta(days=d_off)
+        for sh, sm, eh, em in ((8, 0, 9, 0), (12, 30, 15, 0), (18, 0, 23, 0)):
+            r_ev = client.post(
+                "/api/v1/events",
+                headers=u_busy["h"],
+                json={
+                    "title": f"Busy {d_off}-{sh}",
+                    "kind": "CLASS",
+                    "start_time": datetime.combine(d, time(sh, sm), tzinfo=VN_TZ).isoformat(),
+                    "end_time": datetime.combine(d, time(eh, em), tzinfo=VN_TZ).isoformat(),
+                },
+            )
+            assert r_ev.status_code in (200, 201), r_ev.text
+
+    # Re-use LLM mock on packed day (response #2)
+    monkeypatch.setattr(
+        nlu.httpx,
+        "Client",
+        lambda *a, **kw: REAL_HTTPX_CLIENT(
+            transport=httpx.MockTransport(
+                lambda _req: httpx.Response(
+                    200,
+                    json={
+                        "choices": [
+                            {
+                                "message": {
+                                    "content": json.dumps(
+                                        {
+                                            "intent": "schedule_task",
+                                            "title": "team workshop",
+                                            "duration_minutes": 240,
+                                            "date_hint": pack_start.isoformat(),
+                                        }
+                                    )
+                                }
+                            }
+                        ]
+                    },
+                )
+            )
+        ),
+    )
+    busy_split = client.post(
+        "/api/v1/assistant/understand",
+        headers=u_busy["h"],
+        json={"prompt": f"team workshop 4 hours on {pack_start.isoformat()}"},
+    ).json()["proposal"]
+    assert busy_split is not None and len(busy_split["extra_slots"]) >= 1
+    assert client.post(f"/api/v1/proposals/{busy_split['id']}/unsplit", headers=u_busy["h"]).status_code == 409
+
+    # 3. Offline fallback with duration 210 (> default max_block 180) returns deterministic split Proposal
+    def down(_req):
+        raise httpx.ConnectError("offline")
+
+    monkeypatch.setattr(
+        nlu.httpx,
+        "Client",
+        lambda *a, **kw: REAL_HTTPX_CLIENT(transport=httpx.MockTransport(down)),
+    )
+    off_split = client.post(
+        "/api/v1/assistant/understand",
+        headers=u_free["h"],
+        json={"prompt": f"go to the gym 210 min on {(target_day + timedelta(days=2)).isoformat()}", "reset_context": True},
+    ).json()
+    assert off_split["nlu"]["fallback_mode"] is True
+    assert off_split["proposal"] is not None
+    assert len(off_split["proposal"]["extra_slots"]) >= 1
+    assert off_split["available_slots"] == []
+
+
+def test_recurring_events_conflicts_program_lock_and_queue_isolation(client, db_session, monkeypatch):
+    from datetime import timedelta
+
+    u = _register(client, "rec_prog_q")
+    base_d = datetime.now(VN_TZ).date() + timedelta(days=30)
+    # align to Monday so weekly + weekdays behavior is predictable
+    base_d = base_d + timedelta(days=(7 - base_d.weekday()) % 7)
+    d1 = base_d
+    d2 = base_d + timedelta(days=7)
+    d3 = base_d + timedelta(days=14)
+
+    # Create a soft TASK conflict on d1 and a hard CLASS conflict on d2
+    soft_ev = client.post(
+        "/api/v1/events",
+        headers=u["h"],
+        json={
+            "title": "Soft Meeting",
+            "kind": "TASK",
+            "start_time": datetime.combine(d1, time(9, 0), tzinfo=VN_TZ).isoformat(),
+            "end_time": datetime.combine(d1, time(10, 0), tzinfo=VN_TZ).isoformat(),
+        },
+    )
+    assert soft_ev.status_code == 201
+    soft_id = soft_ev.json()["id"]
+
+    hard_ev = client.post(
+        "/api/v1/events",
+        headers=u["h"],
+        json={
+            "title": "Core Lecture",
+            "kind": "CLASS",
+            "start_time": datetime.combine(d2, time(9, 0), tzinfo=VN_TZ).isoformat(),
+            "end_time": datetime.combine(d2, time(10, 0), tzinfo=VN_TZ).isoformat(),
+        },
+    )
+    assert hard_ev.status_code == 201
+
+    # 1. Creating a weekly recurring event returns 409 RECURRENCE_CONFLICTS with per-day can_override flags
+    r_conf = client.post(
+        "/api/v1/events",
+        headers=u["h"],
+        json={
+            "title": "Weekly Gym",
+            "kind": "EVENT",
+            "start_time": datetime.combine(d1, time(9, 0), tzinfo=VN_TZ).isoformat(),
+            "end_time": datetime.combine(d1, time(10, 0), tzinfo=VN_TZ).isoformat(),
+            "recurrence_rule": "weekly",
+            "recurrence_end_date": d3.isoformat(),
+        },
+    )
+    assert r_conf.status_code == 409
+    detail = r_conf.json()["detail"]
+    assert detail["code"] == "RECURRENCE_CONFLICTS"
+    by_date = {c["date"]: c for c in detail["conflicts"]}
+    assert by_date[d1.isoformat()]["can_override"] is True
+    assert by_date[d2.isoformat()]["can_override"] is False
+
+    # Attempting to override the hard CLASS date must still return 409
+    r_bad_ov = client.post(
+        "/api/v1/events",
+        headers=u["h"],
+        json={
+            "title": "Weekly Gym",
+            "kind": "EVENT",
+            "start_time": datetime.combine(d1, time(9, 0), tzinfo=VN_TZ).isoformat(),
+            "end_time": datetime.combine(d1, time(10, 0), tzinfo=VN_TZ).isoformat(),
+            "recurrence_rule": "weekly",
+            "recurrence_end_date": d3.isoformat(),
+            "conflict_resolutions": {d1.isoformat(): "skip", d2.isoformat(): "override"},
+        },
+    )
+    assert r_bad_ov.status_code == 409
+
+    # Overriding d1 (soft) + skipping d2 (hard) creates d1 and d3 cleanly
+    r_ok = client.post(
+        "/api/v1/events",
+        headers=u["h"],
+        json={
+            "title": "Weekly Gym",
+            "kind": "EVENT",
+            "start_time": datetime.combine(d1, time(9, 0), tzinfo=VN_TZ).isoformat(),
+            "end_time": datetime.combine(d1, time(10, 0), tzinfo=VN_TZ).isoformat(),
+            "recurrence_rule": "weekly",
+            "recurrence_end_date": d3.isoformat(),
+            "conflict_resolutions": {d1.isoformat(): "override", d2.isoformat(): "skip"},
+        },
+    )
+    assert r_ok.status_code == 201, r_ok.text
+    assert r_ok.json()["created_count"] == 2 and r_ok.json()["skipped_count"] == 1
+    db_session.expire_all()
+    assert db_session.get(Event, soft_id).deleted_at is not None
+
+    # 2. Study program allows 1 change after sign-up then locks against further toggling
+    p1 = client.post("/api/v1/user/preferences", headers=u["h"], json={"study_program": "DAI_TRA"})
+    assert p1.status_code == 200 and p1.json()["study_program_locked"] is True
+    p2 = client.post("/api/v1/user/preferences", headers=u["h"], json={"study_program": "CLC"})
+    assert p2.status_code == 409
+    p_other = client.post("/api/v1/user/preferences", headers=u["h"], json={"min_break_minutes": 30})
+    assert p_other.status_code == 200 and p_other.json()["min_break_minutes"] == 30
+
+    # 3. Chat proposals must NOT leak into GET /api/v1/tasks, only explicit backlog tasks do
+    monkeypatch.setattr(
+        nlu.httpx,
+        "Client",
+        lambda *a, **kw: REAL_HTTPX_CLIENT(
+            transport=httpx.MockTransport(
+                lambda _req: httpx.Response(
+                    200,
+                    json={
+                        "choices": [
+                            {
+                                "message": {
+                                    "content": json.dumps(
+                                        {
+                                            "intent": "schedule_task",
+                                            "title": "chat draft study",
+                                            "duration_minutes": 60,
+                                            "date_hint": (d3 + timedelta(days=2)).isoformat(),
+                                        }
+                                    )
+                                }
+                            }
+                        ]
+                    },
+                )
+            )
+        ),
+    )
+    chat_res = client.post(
+        "/api/v1/assistant/understand",
+        headers=u["h"],
+        json={"prompt": f"study linear algebra 1 hr on {(d3 + timedelta(days=2)).isoformat()}"},
+    )
+    assert chat_res.status_code == 200 and chat_res.json()["proposal"] is not None
+    assert client.get("/api/v1/tasks", headers=u["h"]).json() == []
+
+    q_add = client.post(
+        "/api/v1/tasks",
+        headers=u["h"],
+        json={"title": "Backlog Lab Report", "duration_minutes": 60, "priority": 1},
+    )
+    assert q_add.status_code == 201
+    listed = client.get("/api/v1/tasks", headers=u["h"]).json()
+    assert [t["title"] for t in listed] == ["Backlog Lab Report"]
+
+
 
 
 

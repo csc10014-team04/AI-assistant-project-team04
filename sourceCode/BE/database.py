@@ -102,21 +102,42 @@ def ensure_schema_compatibility(bind_engine: Engine | None = None) -> list[str]:
     """
     target_engine = bind_engine or engine
     inspector = inspect(target_engine)
-    if "user_preferences" not in inspector.get_table_names():
-        return []
-
+    table_names = set(inspector.get_table_names())
     applied: list[str] = []
-    cols = {col["name"] for col in inspector.get_columns("user_preferences")}
-    if "study_program" not in cols:
-        dialect = target_engine.dialect.name
-        ddl = (
-            "ALTER TABLE user_preferences ADD COLUMN study_program ENUM('CLC', 'DAI_TRA') NOT NULL DEFAULT 'CLC' AFTER slot_step_minutes"
-            if dialect == "mysql"
-            else "ALTER TABLE user_preferences ADD COLUMN study_program VARCHAR(16) NOT NULL DEFAULT 'CLC'"
-        )
-        with target_engine.begin() as conn:
-            conn.execute(text(ddl))
-        applied.append("user_preferences.study_program")
+    dialect = target_engine.dialect.name
+
+    if "user_preferences" in table_names:
+        cols = {col["name"] for col in inspector.get_columns("user_preferences")}
+        if "study_program" not in cols:
+            ddl = (
+                "ALTER TABLE user_preferences ADD COLUMN study_program ENUM('CLC', 'DAI_TRA') NOT NULL DEFAULT 'CLC' AFTER slot_step_minutes"
+                if dialect == "mysql"
+                else "ALTER TABLE user_preferences ADD COLUMN study_program VARCHAR(16) NOT NULL DEFAULT 'CLC'"
+            )
+            with target_engine.begin() as conn:
+                conn.execute(text(ddl))
+            applied.append("user_preferences.study_program")
+        if "study_program_locked" not in cols:
+            ddl = (
+                "ALTER TABLE user_preferences ADD COLUMN study_program_locked TINYINT(1) NOT NULL DEFAULT 0 AFTER study_program"
+                if dialect == "mysql"
+                else "ALTER TABLE user_preferences ADD COLUMN study_program_locked BOOLEAN NOT NULL DEFAULT 0"
+            )
+            with target_engine.begin() as conn:
+                conn.execute(text(ddl))
+            applied.append("user_preferences.study_program_locked")
+
+    if "tasks" in table_names:
+        tcols = {col["name"] for col in inspector.get_columns("tasks")}
+        if "is_queued" not in tcols:
+            ddl = (
+                "ALTER TABLE tasks ADD COLUMN is_queued TINYINT(1) NOT NULL DEFAULT 1 AFTER status"
+                if dialect == "mysql"
+                else "ALTER TABLE tasks ADD COLUMN is_queued BOOLEAN NOT NULL DEFAULT 1"
+            )
+            with target_engine.begin() as conn:
+                conn.execute(text(ddl))
+            applied.append("tasks.is_queued")
     return applied
 
 

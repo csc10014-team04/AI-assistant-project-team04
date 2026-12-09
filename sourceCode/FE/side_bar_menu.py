@@ -952,9 +952,10 @@ class SideBarMenu(ModalView):
         )
         self.menu_list.add_widget(pref_title)
 
-        # 0. Chương trình học (CLC / đại trà); cũng là nơi tài khoản Google/GitHub chọn chương trình
-        # Đặt theme_width="Custom" để giữ size_hint_x=1 cố định toàn chiều ngang, tránh nút bị co giãn giật khi đổi text CLC <-> Regular
+        # 0. Chương trình học (CLC / đại trà); cố định theo bậc học, chỉ cho phép chỉnh lại 1 lần nếu chọn nhầm
         self.study_program = "CLC"
+        self.study_program_locked = False
+        self._server_study_program = "CLC"
         self.lbl_program = MDButtonText(
             text=PROGRAM_LABELS[self.study_program],
             pos_hint={"center_x": 0.5, "center_y": 0.5},
@@ -1163,14 +1164,55 @@ class SideBarMenu(ModalView):
         else:
             self.lbl_end_sleep.text = f"Wake: {time_str}"
 
-    def set_program(self, value):
+    def set_program(self, value, locked=None):
         if value in PROGRAM_LABELS and hasattr(self, "lbl_program"):
             self.study_program = value
-            self.lbl_program.text = PROGRAM_LABELS[value]
+            if locked is not None:
+                self.study_program_locked = bool(locked)
+            suffix = " (Locked)" if self.study_program_locked else " (Tap to change)"
+            self.lbl_program.text = f"{PROGRAM_LABELS[value]}{suffix}"
+            if hasattr(self, "btn_program"):
+                self.btn_program.disabled = bool(self.study_program_locked)
 
     def toggle_program(self, *args):
-        """switch between the two programs; stored on the server by SAVE PREFERENCES."""
-        self.set_program("DAI_TRA" if self.study_program == "CLC" else "CLC")
+        """prompt once before switching program so users cannot flip CLC/Regular repeatedly."""
+        if self.study_program_locked:
+            return
+        target = "DAI_TRA" if self.study_program == "CLC" else "CLC"
+        target_name = "Regular (Dai Tra)" if target == "DAI_TRA" else "CLC (High Quality)"
+
+        dlg = ModalView(size_hint=(0.86, None), height=dp(210), auto_dismiss=False, background_color=[0, 0, 0, 0.55])
+        card = MDBoxLayout(orientation="vertical", padding=dp(16), spacing=dp(10), md_bg_color=WHITE_COLOR, radius=[dp(12)])
+        card.add_widget(MDLabel(text="Confirm Study Program Change", bold=True, font_style="Title", role="medium", adaptive_height=True))
+        card.add_widget(MDLabel(
+            text=f"Your study program is normally fixed for your degree. Only switch to {target_name} if you selected the wrong program at sign-up (locked after saving).",
+            font_style="Body",
+            role="small",
+            adaptive_height=True,
+        ))
+        btn_row = MDBoxLayout(orientation="horizontal", spacing=dp(8), size_hint_y=None, height=dp(42))
+
+        def _confirm_switch(*_a):
+            dlg.dismiss()
+            self.set_program(target, locked=self.study_program_locked)
+
+        btn_row.add_widget(MDButton(
+            MDButtonText(text="Confirm Switch", theme_text_color="Custom", text_color=WHITE_COLOR),
+            style="filled",
+            theme_bg_color="Custom",
+            md_bg_color=BLUE_COLOR,
+            size_hint_x=0.55,
+            on_release=_confirm_switch,
+        ))
+        btn_row.add_widget(MDButton(
+            MDButtonText(text="Cancel", theme_text_color="Custom", text_color=BLUE_COLOR),
+            style="outlined",
+            size_hint_x=0.45,
+            on_release=lambda *_a: dlg.dismiss(),
+        ))
+        card.add_widget(btn_row)
+        dlg.add_widget(card)
+        dlg.open()
 
     def _open_help_modal(self, *args):
         """Khởi chạy hướng dẫn trực quan (Spotlight Tutorial) theo thứ tự các màn hình và modal."""
@@ -1245,7 +1287,14 @@ class SideBarMenu(ModalView):
 
         def on_ok(req, res):
             if isinstance(res, dict):
-                self.set_program(res.get("study_program"))
+                self._server_study_program = res.get("study_program") or self.study_program
+                self.set_program(self._server_study_program, locked=bool(res.get("study_program_locked", False)))
+                try:
+                    cur_cache = dict(local_record)
+                    cur_cache["study_program_locked"] = self.study_program_locked
+                    api.store.put(pref_key, **cur_cache)
+                except Exception:
+                    pass
                 srv_s = res.get("sleep_start")
                 srv_e = res.get("sleep_end")
                 if srv_s and hasattr(self, "lbl_start_sleep"):
@@ -1287,7 +1336,7 @@ class SideBarMenu(ModalView):
         try:
             if api.store.exists(pref_key):
                 data = api.store.get(pref_key)
-                self.set_program(data.get("study_program"))
+                self.set_program(data.get("study_program"), locked=bool(data.get("study_program_locked", False)))
                 if data.get("sleep_start") and hasattr(self, "lbl_start_sleep"):
                     self.lbl_start_sleep.text = f"Sleep: {data['sleep_start']}"
                 if data.get("sleep_end") and hasattr(self, "lbl_end_sleep"):
@@ -1315,7 +1364,8 @@ class SideBarMenu(ModalView):
         # Đồng bộ từ Backend Server nếu đã có token đăng nhập
         def on_server_pref(req, res):
             if isinstance(res, dict):
-                self.set_program(res.get("study_program"))
+                self._server_study_program = res.get("study_program") or self.study_program
+                self.set_program(self._server_study_program, locked=bool(res.get("study_program_locked", False)))
                 s_start = res.get("sleep_start", "23:30")
                 s_end = res.get("sleep_end", "06:30")
                 if hasattr(self, "lbl_start_sleep"):
