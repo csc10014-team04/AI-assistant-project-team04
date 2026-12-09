@@ -472,6 +472,7 @@ def create_proposal(
                 priority=parent.task.priority,
                 priority_source=parent.task.priority_source,
                 status=TaskStatus.PENDING,
+                is_queued=False,
             )
             db.add(updated_task)
             db.flush()
@@ -597,6 +598,7 @@ def create_proposal(
             priority=nlu.priority or 3,
             priority_source=PrioritySource.AI if nlu.priority else PrioritySource.DEFAULT,
             status=TaskStatus.PENDING,
+            is_queued=False,
         )
         db.add(task)
         db.flush()
@@ -756,6 +758,7 @@ def request_proposal_slot(
             priority=parent.task.priority,
             priority_source=parent.task.priority_source,
             status=TaskStatus.PENDING,
+            is_queued=False,
         )
         db.add(task)
         db.flush()
@@ -985,6 +988,7 @@ def create_manual_event(
     task = Task(
         owner_id=owner_id, title=clean_title, duration_minutes=duration_minutes,
         priority=3, priority_source=PrioritySource.DEFAULT, status=TaskStatus.SCHEDULED,
+        is_queued=False,
     )
     db.add(task)
     db.flush()
@@ -1031,7 +1035,12 @@ def schedule_pending_tasks(
     instead of silently disappearing: the low-priority items are the ones dropped, never the urgent ones.
     """
     pending = db.scalars(
-        select(Task).where(Task.owner_id == owner_id, Task.deleted_at.is_(None), Task.status == TaskStatus.PENDING)
+        select(Task).where(
+            Task.owner_id == owner_id,
+            Task.deleted_at.is_(None),
+            Task.status == TaskStatus.PENDING,
+            Task.is_queued.is_(True),
+        )
     ).all()
     waiting = {
         pid for (pid,) in db.execute(

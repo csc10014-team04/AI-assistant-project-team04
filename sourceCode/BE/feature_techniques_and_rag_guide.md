@@ -136,7 +136,8 @@ kèm hệ số suy giảm nhẹ theo số ngày trễ (`-0.5 * day_offset`) đ�
 
 * **Hàng đợi FIFO `InferenceBroker` ([services/inference_queue.py](services/inference_queue.py)):** Dùng hàng đợi vé `deque` kết hợp biến điều kiện `threading.Condition` để bảo đảm mỗi thời điểm chỉ có 1 yêu cầu suy luận chạy tới mô hình cục bộ, tránh quá tải GPU/VRAM; nếu đợi hàng quá `1.0s` sẽ ngắt ngay để không treo trải nghiệm người dùng.
 
-* **Human-in-the-Loop (`Proposal` -> `Event`):** Đề xuất nháp chỉ lưu vào bảng `proposals` (`PROPOSED`). Chỉ khi người dùng bấm `Confirm`, hệ thống mới chạy kiểm tra trùng lịch cứng lần cuối (`check_hard_conflict`) rồi mới đổi trạng thái sang `CONFIRMED` và ghi vào bảng `events`.
+* **Human-in-the-Loop (`Proposal` -> `Event`):** Đề xuất nháp chỉ lưu vào bảng `proposals` (`PROPOSED`). Chỉ khi người dùng bấm `Confirm`, hệ thống mới chạy kiểm tra trùng lịch cứng lần cuối (`check_hard_conflict`) rồi mới đổi trạng thái sang `CONFIRMED` và ghi vào bảng `events`. Các `Task` trung gian sinh từ luồng chat được gắn `is_queued = False` để không làm lẫn dữ liệu vào `Priority Tasks Queue` (`is_queued = True`, `status = PENDING`).
+* **Sự kiện Lặp Thủ công & Xử lý Xung đột Theo ngày (`RECURRENCE_CONFLICTS`):** Khi tạo sự kiện từ nút `+` với `recurrence_rule` (`daily`, `weekdays`, `weekends`, `weekly`, `monthly`, `yearly`) và `recurrence_end_date` (tối đa 1 năm), BE kiểm tra trùng lịch toàn chuỗi trước khi ghi DB; nếu phát hiện ngày trùng, trả `409` kèm danh sách ngày và trạng thái khóa cứng (`can_override`) để FE hiển thị bảng xử lý từng ngày (`Skip` / `Override` / khóa cứng cho `CLASS`/`EXAM`). Tương tự, `UserPreference.study_program_locked` khóa chương trình học (`CLC`/`DAI_TRA`) sau lần chỉnh sửa đầu tiên để tránh thao tác đổi nhầm liên tục.
 
 ---
 

@@ -1690,5 +1690,152 @@ def test_unsplit_proposal_override_and_offline_split_fallback(client, db_session
     assert off_split["available_slots"] == []
 
 
+def test_recurring_events_conflicts_program_lock_and_queue_isolation(client, db_session, monkeypatch):
+    from datetime import timedelta
+
+    u = _register(client, "rec_prog_q")
+    base_d = datetime.now(VN_TZ).date() + timedelta(days=30)
+    # align to Monday so weekly + weekdays behavior is predictable
+    base_d = base_d + timedelta(days=(7 - base_d.weekday()) % 7)
+    d1 = base_d
+    d2 = base_d + timedelta(days=7)
+    d3 = base_d + timedelta(days=14)
+
+    # Create a soft TASK conflict on d1 and a hard CLASS conflict on d2
+    soft_ev = client.post(
+        "/api/v1/events",
+        headers=u["h"],
+        json={
+            "title": "Soft Meeting",
+            "kind": "TASK",
+            "start_time": datetime.combine(d1, time(9, 0), tzinfo=VN_TZ).isoformat(),
+            "end_time": datetime.combine(d1, time(10, 0), tzinfo=VN_TZ).isoformat(),
+        },
+    )
+    assert soft_ev.status_code == 201
+    soft_id = soft_ev.json()["id"]
+
+    hard_ev = client.post(
+        "/api/v1/events",
+        headers=u["h"],
+        json={
+            "title": "Core Lecture",
+            "kind": "CLASS",
+            "start_time": datetime.combine(d2, time(9, 0), tzinfo=VN_TZ).isoformat(),
+            "end_time": datetime.combine(d2, time(10, 0), tzinfo=VN_TZ).isoformat(),
+        },
+    )
+    assert hard_ev.status_code == 201
+
+    # 1. Creating a weekly recurring event returns 409 RECURRENCE_CONFLICTS with per-day can_override flags
+    r_conf = client.post(
+        "/api/v1/events",
+        headers=u["h"],
+        json={
+            "title": "Weekly Gym",
+            "kind": "EVENT",
+            "start_time": datetime.combine(d1, time(9, 0), tzinfo=VN_TZ).isoformat(),
+            "end_time": datetime.combine(d1, time(10, 0), tzinfo=VN_TZ).isoformat(),
+            "recurrence_rule": "weekly",
+            "recurrence_end_date": d3.isoformat(),
+        },
+    )
+    assert r_conf.status_code == 409
+    detail = r_conf.json()["detail"]
+    assert detail["code"] == "RECURRENCE_CONFLICTS"
+    by_date = {c["date"]: c for c in detail["conflicts"]}
+    assert by_date[d1.isoformat()]["can_override"] is True
+    assert by_date[d2.isoformat()]["can_override"] is False
+
+    # Attempting to override the hard CLASS date must still return 409
+    r_bad_ov = client.post(
+        "/api/v1/events",
+        headers=u["h"],
+        json={
+            "title": "Weekly Gym",
+            "kind": "EVENT",
+            "start_time": datetime.combine(d1, time(9, 0), tzinfo=VN_TZ).isoformat(),
+            "end_time": datetime.combine(d1, time(10, 0), tzinfo=VN_TZ).isoformat(),
+            "recurrence_rule": "weekly",
+            "recurrence_end_date": d3.isoformat(),
+            "conflict_resolutions": {d1.isoformat(): "skip", d2.isoformat(): "override"},
+        },
+    )
+    assert r_bad_ov.status_code == 409
+
+    # Overriding d1 (soft) + skipping d2 (hard) creates d1 and d3 cleanly
+    r_ok = client.post(
+        "/api/v1/events",
+        headers=u["h"],
+        json={
+            "title": "Weekly Gym",
+            "kind": "EVENT",
+            "start_time": datetime.combine(d1, time(9, 0), tzinfo=VN_TZ).isoformat(),
+            "end_time": datetime.combine(d1, time(10, 0), tzinfo=VN_TZ).isoformat(),
+            "recurrence_rule": "weekly",
+            "recurrence_end_date": d3.isoformat(),
+            "conflict_resolutions": {d1.isoformat(): "override", d2.isoformat(): "skip"},
+        },
+    )
+    assert r_ok.status_code == 201, r_ok.text
+    assert r_ok.json()["created_count"] == 2 and r_ok.json()["skipped_count"] == 1
+    db_session.expire_all()
+    assert db_session.get(Event, soft_id).deleted_at is not None
+
+    # 2. Study program allows 1 change after sign-up then locks against further toggling
+    p1 = client.post("/api/v1/user/preferences", headers=u["h"], json={"study_program": "DAI_TRA"})
+    assert p1.status_code == 200 and p1.json()["study_program_locked"] is True
+    p2 = client.post("/api/v1/user/preferences", headers=u["h"], json={"study_program": "CLC"})
+    assert p2.status_code == 409
+    p_other = client.post("/api/v1/user/preferences", headers=u["h"], json={"min_break_minutes": 30})
+    assert p_other.status_code == 200 and p_other.json()["min_break_minutes"] == 30
+
+    # 3. Chat proposals must NOT leak into GET /api/v1/tasks, only explicit backlog tasks do
+    monkeypatch.setattr(
+        nlu.httpx,
+        "Client",
+        lambda *a, **kw: REAL_HTTPX_CLIENT(
+            transport=httpx.MockTransport(
+                lambda _req: httpx.Response(
+                    200,
+                    json={
+                        "choices": [
+                            {
+                                "message": {
+                                    "content": json.dumps(
+                                        {
+                                            "intent": "schedule_task",
+                                            "title": "chat draft study",
+                                            "duration_minutes": 60,
+                                            "date_hint": (d3 + timedelta(days=2)).isoformat(),
+                                        }
+                                    )
+                                }
+                            }
+                        ]
+                    },
+                )
+            )
+        ),
+    )
+    chat_res = client.post(
+        "/api/v1/assistant/understand",
+        headers=u["h"],
+        json={"prompt": f"study linear algebra 1 hr on {(d3 + timedelta(days=2)).isoformat()}"},
+    )
+    assert chat_res.status_code == 200 and chat_res.json()["proposal"] is not None
+    assert client.get("/api/v1/tasks", headers=u["h"]).json() == []
+
+    q_add = client.post(
+        "/api/v1/tasks",
+        headers=u["h"],
+        json={"title": "Backlog Lab Report", "duration_minutes": 60, "priority": 1},
+    )
+    assert q_add.status_code == 201
+    listed = client.get("/api/v1/tasks", headers=u["h"]).json()
+    assert [t["title"] for t in listed] == ["Backlog Lab Report"]
+
+
+
 
 

@@ -895,7 +895,7 @@ class APIClient:
         self._request("/api/v1/search/free-slots", method="POST", payload=payload,
                   on_success=on_success, on_failure=on_failure, on_error=on_error)
 
-    def create_event(self, title, start_time, end_time, kind="TASK", room=None, is_important=False, priority=None, is_hard=None, allow_conflict=False, on_success=None, on_failure=None, on_error=None):
+    def create_event(self, title, start_time, end_time, kind="TASK", room=None, is_important=False, priority=None, is_hard=None, allow_conflict=False, recurrence_rule=None, recurrence_end_date=None, conflict_resolutions=None, on_success=None, on_failure=None, on_error=None):
         """Tạo một sự kiện lịch thủ công trên server (POST /api/v1/events)."""
         payload = {
             "title": title,
@@ -911,6 +911,12 @@ class APIClient:
             payload["is_hard"] = bool(is_hard)
         if allow_conflict:
             payload["allow_conflict"] = True
+        if recurrence_rule:
+            payload["recurrence_rule"] = recurrence_rule
+        if recurrence_end_date:
+            payload["recurrence_end_date"] = recurrence_end_date
+        if conflict_resolutions is not None:
+            payload["conflict_resolutions"] = conflict_resolutions
         self._request("/api/v1/events", method="POST", payload=payload,
                       on_success=on_success, on_failure=on_failure, on_error=on_error)
 

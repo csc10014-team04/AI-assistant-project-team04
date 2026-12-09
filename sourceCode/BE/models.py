@@ -339,6 +339,9 @@ class UserPreference(Base):
     study_program: Mapped[StudyProgram] = mapped_column(
         SqlEnum(StudyProgram), nullable=False, default=StudyProgram.CLC, server_default=StudyProgram.CLC.value
     )
+    study_program_locked: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="0"
+    )
     updated_at: Mapped[datetime] = mapped_column(
         DateTime, nullable=False, server_default=func.now(), onupdate=func.now()
     )
@@ -394,6 +397,9 @@ class Task(Base):
     status: Mapped[TaskStatus] = mapped_column(
         SqlEnum(TaskStatus), nullable=False, default=TaskStatus.PENDING
     )
+    is_queued: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default="1"
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime, nullable=False, server_default=func.now()
     )
@@ -404,6 +410,7 @@ class Task(Base):
         kw.setdefault("priority", int(PriorityLevel.LOW))
         kw.setdefault("priority_source", PrioritySource.DEFAULT)
         kw.setdefault("status", TaskStatus.PENDING)
+        kw.setdefault("is_queued", True)
         super().__init__(**kw)
 
     owner: Mapped[User] = relationship(back_populates="tasks")
