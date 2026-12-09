@@ -801,7 +801,7 @@ class ManualFallbackModal(ModalView):
 
 
 class ProposalCard(MDBoxLayout):
-    def __init__(self, proposal_data, chat_screen, **kwargs):
+    def __init__(self, proposal_data, chat_screen, ai_busy=False, **kwargs):
         super().__init__(**kwargs)
         self.orientation = 'vertical'
         self.size_hint_x = 0.95
@@ -812,6 +812,7 @@ class ProposalCard(MDBoxLayout):
         
         self.proposal = proposal_data
         self.chat_screen = chat_screen
+        self._ai_busy = bool(ai_busy)
         self.buttons = []
         self._in_flight = False
         self._permanently_disabled = False
@@ -1346,9 +1347,9 @@ class ProposalCard(MDBoxLayout):
         )
         btn_ask_ai = MDButton(
             MDButtonText(
-                text="Describe Time in Chat (Ask AI)",
+                text="Describe Time in Chat (AI Unavailable)" if self._ai_busy else "Describe Time in Chat (Ask AI)",
                 theme_text_color="Custom",
-                text_color=BLUE_COLOR,
+                text_color=(0.45, 0.48, 0.52, 1) if self._ai_busy else BLUE_COLOR,
                 bold=True,
                 font_style="Label",
                 role="large",
@@ -1356,12 +1357,15 @@ class ProposalCard(MDBoxLayout):
             ),
             style="tonal",
             theme_bg_color="Custom",
-            md_bg_color=[0.91, 0.94, 1.0, 1],
+            md_bg_color=[0.93, 0.94, 0.96, 1] if self._ai_busy else [0.91, 0.94, 1.0, 1],
             theme_width="Custom",
             size_hint_x=1,
             size_hint_y=None,
             height=dp(40),
+            disabled=self._ai_busy,
         )
+        if self._ai_busy:
+            btn_ask_ai.opacity = 0.55
 
         active_baseline = {
             "date": tf_date.text.strip(),
@@ -1415,23 +1419,28 @@ class ProposalCard(MDBoxLayout):
                 if multi_slot_hint_lbl is not None:
                     multi_slot_hint_lbl.text = ""
                     multi_slot_hint_lbl.opacity = 0
-                btn_ask_ai.disabled = False
+                btn_ask_ai.disabled = self._ai_busy
             else:
-                tf_date.text = "Use Ask AI below (multi-slot)" if len(sel) > 1 else "--"
+                tf_date.text = "Pick 1 slot above to edit time" if self._ai_busy else ("Use Ask AI below (multi-slot)" if len(sel) > 1 else "--")
                 tf_start.text = "--:--"
                 tf_end.text = "--:--"
                 for field in (tf_date, tf_start, tf_end):
                     field.disabled = True
                     field.opacity = 0.45
                 if multi_slot_hint_lbl is not None:
-                    multi_slot_hint_lbl.text = (
-                        "Multiple slots checked: tap 'Describe Time in Chat (Ask AI)' to reschedule them together, "
-                        "or tick 1 slot to pick an exact time."
-                        if len(sel) > 1
-                        else "No slot checked: you can edit the Title, or tick slot(s) to reschedule."
-                    )
+                    if len(sel) > 1 and self._ai_busy:
+                        multi_slot_hint_lbl.text = (
+                            "AI is currently busy: tick 1 slot at a time to pick an exact time manually."
+                        )
+                    elif len(sel) > 1:
+                        multi_slot_hint_lbl.text = (
+                            "Multiple slots checked: tap 'Describe Time in Chat (Ask AI)' to reschedule them together, "
+                            "or tick 1 slot to pick an exact time."
+                        )
+                    else:
+                        multi_slot_hint_lbl.text = "No slot checked: you can edit the Title, or tick slot(s) to reschedule."
                     multi_slot_hint_lbl.opacity = 1
-                btn_ask_ai.disabled = (len(sel) == 0)
+                btn_ask_ai.disabled = self._ai_busy or (len(sel) == 0)
             _sync_primary_btn()
 
         sync_mode_fn[0] = _sync_selection_mode
@@ -2008,6 +2017,8 @@ class ChatAssistantScreen(MDScreen):
         def _mark_closed(msg):
             btn_open.disabled = True
             btn_discard.disabled = True
+            btn_row.opacity = 0
+            btn_row.height = 0
             status_lbl.text = msg
             status_lbl.opacity = 1
 
@@ -2056,11 +2067,11 @@ class ChatAssistantScreen(MDScreen):
         if getattr(api, "access_token", None):
             store.refresh_suggestions(api)
 
-    def append_proposal_card(self, proposal, message=None):
+    def append_proposal_card(self, proposal, message=None, ai_busy=False):
         """render a new proposal card in chat and persist it to the current thread."""
         self.append_ai_message(message or "I propose this time slot:")
-        msg_entry = {"type": "proposal", "proposal": dict(proposal), "disabled": False, "status": ""}
-        new_card = ProposalCard(proposal_data=proposal, chat_screen=self)
+        msg_entry = {"type": "proposal", "proposal": dict(proposal), "disabled": False, "status": "", "ai_busy": bool(ai_busy)}
+        new_card = ProposalCard(proposal_data=proposal, chat_screen=self, ai_busy=ai_busy)
         new_card._session_msg = msg_entry
         self.current_session_messages.append(msg_entry)
         self.chat_history.add_widget(new_card)
@@ -2120,6 +2131,7 @@ class ChatAssistantScreen(MDScreen):
             self.append_proposal_card(
                 proposal,
                 message=result.get("message") or "I propose this time slot:",
+                ai_busy=bool(nlu.get("fallback_mode")),
             )
             return
 
@@ -2316,7 +2328,7 @@ class ChatAssistantScreen(MDScreen):
             active_cards_to_sync = []
             for msg in self.current_session_messages:
                 if msg.get("type") == "proposal" and isinstance(msg.get("proposal"), dict):
-                    card = ProposalCard(proposal_data=msg["proposal"], chat_screen=self)
+                    card = ProposalCard(proposal_data=msg["proposal"], chat_screen=self, ai_busy=bool(msg.get("ai_busy")))
                     card._session_msg = msg
                     self.chat_history.add_widget(card)
                     if msg.get("disabled"):
