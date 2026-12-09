@@ -8,6 +8,7 @@ import pytest
 from database import VN_TZ
 from services import nlu
 from services.privacy import is_private_endpoint, sanitize_prompt
+from services.temporal import resolve_date_hint
 
 NOW = datetime(2026, 10, 19, 9, 0, tzinfo=VN_TZ)
 
@@ -350,4 +351,14 @@ def test_rule_based_common_activity_verbs_and_guards():
     for chitchat in ("hello", "thanks!", "what is my schedule?", "on the 2nd of Jan pls"):
         r = nlu.rule_based_understand(chitchat)
         assert r.intent in {"unknown", "query_schedule"}, (chitchat, r.intent)
+
+
+def test_english_ordinal_of_month_and_typo_parsing():
+    ref = datetime(2026, 12, 9, 10, 0, tzinfo=VN_TZ)
+    for prompt, expected_day in (("3rd of Jan", 3), ("2nd of Jan", 2), ("uhm sorry, 2rd of Jan", 2)):
+        r = nlu.rule_based_understand(prompt)
+        assert r.date_hint is not None and "jan" in r.date_hint.lower(), prompt
+        resolved = resolve_date_hint(r.date_hint, ref)
+        assert resolved.start is not None
+        assert (resolved.start.month, resolved.start.day) == (1, expected_day), (prompt, resolved)
 

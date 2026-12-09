@@ -12,7 +12,7 @@ from sqlalchemy.orm.exc import StaleDataError
 from starlette.concurrency import run_in_threadpool
 
 from database import UTC_TZ, VN_TZ, abandon_pending_proposals, from_db_to_vn, get_db
-from models import PendingClarification, Proposal, ProposalStatus, TimeSlot, User
+from models import PendingClarification, Proposal, ProposalStatus, TimeSlot, User, UserPreference
 from routers.proposals import ProposalOut, proposal_out
 from services import proposals as proposal_svc
 from services import rag
@@ -598,35 +598,63 @@ def understand(
         )
         if should_offer_manual_picker:
             waited_in_line = "QueueWaitTimeout" in (result.fallback_reason or "")
-            message = (
-                "AI Assistant is serving another request. Switching to manual slot selection."
-                if waited_in_line
-                else "AI Assistant is currently busy. Switching to manual slot selection."
-            )
-            now_vn = now.astimezone(VN_TZ)
-            start_date = result.window_start or now_vn.date()
-            end_date = result.window_end or (start_date + timedelta(days=6))
-            if end_date < start_date:
-                end_date = start_date
-            ws_vn = max(datetime.combine(start_date, time(0, 0), tzinfo=VN_TZ), now_vn)
-            we_vn = datetime.combine(end_date, time(23, 59), tzinfo=VN_TZ)
             dur = result.duration_minutes or 60
-            if we_vn > ws_vn:
-                raw_slots = find_user_free_slots(
-                    db=db,
-                    owner_id=current_user.id,
-                    window_start=ws_vn,
-                    window_end=we_vn,
-                    duration_minutes=dur,
-                    respect_preferences=True,
+            pref = db.scalar(select(UserPreference).where(UserPreference.user_id == current_user.id))
+            max_block = pref.max_block_minutes if pref else 180
+            if dur > max_block:
+                effective_target_slots = (
+                    body.target_slot_indices
+                    if body.target_slot_indices is not None
+                    else (context.get("target_slot_indices") if context is not None else None)
                 )
-                available_slots = _slice_fallback_slots(
-                    raw_slots,
-                    dur,
-                    requested_start=result.requested_start,
-                    requested_end=result.requested_end,
-                    limit=20,
+                created = proposal_svc.create_proposal(
+                    db,
+                    current_user.id,
+                    result,
+                    body.prompt,
+                    now,
+                    parent,
+                    target_slot_indices=effective_target_slots,
                 )
+                if created is not None:
+                    if parent is not None:
+                        parent.status = ProposalStatus.RESCHEDULED
+                    db.flush()
+                    proposal = proposal_out(created)
+                    available_slots = []
+                    message = (
+                        "AI Assistant is busy. Created a deterministic split proposal respecting your focus limit "
+                        "- tap 'Reschedule' to adjust individual slots."
+                    )
+            if proposal is None:
+                message = (
+                    "AI Assistant is serving another request. Switching to manual slot selection."
+                    if waited_in_line
+                    else "AI Assistant is currently busy. Switching to manual slot selection."
+                )
+                now_vn = now.astimezone(VN_TZ)
+                start_date = result.window_start or now_vn.date()
+                end_date = result.window_end or (start_date + timedelta(days=6))
+                if end_date < start_date:
+                    end_date = start_date
+                ws_vn = max(datetime.combine(start_date, time(0, 0), tzinfo=VN_TZ), now_vn)
+                we_vn = datetime.combine(end_date, time(23, 59), tzinfo=VN_TZ)
+                if we_vn > ws_vn:
+                    raw_slots = find_user_free_slots(
+                        db=db,
+                        owner_id=current_user.id,
+                        window_start=ws_vn,
+                        window_end=we_vn,
+                        duration_minutes=dur,
+                        respect_preferences=True,
+                    )
+                    available_slots = _slice_fallback_slots(
+                        raw_slots,
+                        dur,
+                        requested_start=result.requested_start,
+                        requested_end=result.requested_end,
+                        limit=20,
+                    )
         elif result.intent == "unknown":
             result.fallback_mode = False
             message = (

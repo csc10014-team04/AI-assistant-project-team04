@@ -806,6 +806,76 @@ def request_proposal_slot(
     return child
 
 
+def unsplit_proposal(
+    db: Session,
+    owner_id: int,
+    proposal_id: int,
+    now: datetime | None = None,
+) -> Proposal:
+    """merge a multi-block split proposal into 1 continuous block per user override without changing max_block_minutes."""
+    proposal = get_proposal(db, owner_id, proposal_id)
+    if proposal.status != ProposalStatus.PROPOSED:
+        raise ProposalError(409, f"proposal is already {proposal.status.value}")
+    _require_live_task(proposal)
+    if not proposal.extra_slots_json:
+        raise ProposalError(400, "proposal is already a single continuous block")
+
+    slots = _slots_of(proposal)
+    total_duration = sum(s.duration_minutes() for s in slots)
+    if total_duration <= 0 or total_duration > 720:
+        raise ProposalError(400, "total duration exceeds 12 hours; cannot merge into 1 continuous block")
+
+    pref = db.scalar(select(UserPreference).where(UserPreference.user_id == owner_id))
+    cap = pref.max_block_minutes if pref else 180
+    slot_step = pref.slot_step_minutes if pref else 15
+    if slot_step > 1 and total_duration % slot_step != 0:
+        total_duration = min(720, ((total_duration + slot_step - 1) // slot_step) * slot_step)
+
+    now_vn = _to_vn_aware(now) if now is not None else datetime.now(VN_TZ)
+    first_day = slots[0].start.date()
+    window_start = max(round_up_to_15m(now_vn), datetime.combine(first_day, time(0, 0), tzinfo=VN_TZ))
+    window_end = datetime.combine(first_day + timedelta(days=DEFAULT_WINDOW_DAYS), time(0, 0), tzinfo=VN_TZ)
+    if window_end <= window_start:
+        window_end = window_start + timedelta(days=DEFAULT_WINDOW_DAYS)
+
+    gaps = find_user_free_slots(db, owner_id, window_start, window_end, total_duration, respect_preferences=True)
+    daily_busy = _compute_daily_busy_minutes(db, owner_id, window_start, window_end)
+    chosen = _pick_slot(
+        gaps,
+        total_duration,
+        prefer=None,
+        avoid=None,
+        excluded=[],
+        daily_busy_minutes=daily_busy,
+        reference_date=first_day,
+    )
+    if chosen is None:
+        raise ProposalError(
+            409,
+            f"no continuous {total_duration}-minute free slot found avoiding classes and sleep hours",
+        )
+
+    proposal.status = ProposalStatus.RESCHEDULED
+    rationale = "\n".join([
+        f"- Kept as 1 continuous block ({total_duration}m) per your override (normal limit: {cap}m)",
+        f"- Slot: {chosen.start:%H:%M}-{chosen.end:%H:%M} ({chosen.start:%d/%m}), avoids classes & sleep",
+    ])
+    child = Proposal(
+        owner_id=owner_id,
+        task_id=proposal.task_id,
+        parent_id=proposal.id,
+        start_time=to_db_utc(chosen.start),
+        end_time=to_db_utc(chosen.end),
+        extra_slots_json=None,
+        rationale=rationale,
+        source_prompt=proposal.source_prompt,
+        status=ProposalStatus.PROPOSED,
+    )
+    db.add(child)
+    db.flush()
+    return child
+
+
 def _create_events(
     db: Session, owner_id: int, task: Task, slots: list[TimeSlot], source: EventSource, proposal_id: int | None
 ) -> tuple[list[Event], list[Reminder]]:

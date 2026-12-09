@@ -1007,6 +1007,10 @@ class APIClient:
         self._request(f"/api/v1/proposals/{proposal_id}/request-slot", method="POST", payload=payload,
                       on_success=on_success, on_failure=on_failure, on_error=on_error)
 
+    def unsplit_proposal(self, proposal_id, on_success, on_failure, on_error):
+        self._request(f"/api/v1/proposals/{proposal_id}/unsplit", method="POST",
+                      on_success=on_success, on_failure=on_failure, on_error=on_error)
+
     def create_manual_event(self, title, duration_minutes, slot_start, slot_end, on_success, on_failure, on_error):
         payload = {"title": title, "duration_minutes": duration_minutes,
                    "slot_start": slot_start, "slot_end": slot_end}

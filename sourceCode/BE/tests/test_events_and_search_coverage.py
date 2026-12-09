@@ -1561,4 +1561,134 @@ def test_deferred_abandonment_implicit_adjust_guard_and_offline_clarification(cl
     assert len(t2["available_slots"]) >= 1
 
 
+def test_unsplit_proposal_override_and_offline_split_fallback(client, db_session, monkeypatch):
+    from datetime import timedelta
+
+    # 1. User with free schedule gets a 240m task split (max_block=180), then overrides to 1 continuous block
+    u_free = _register(client, "unsplit_ok")
+    target_day = datetime.now(VN_TZ).date() + timedelta(days=15)
+    day_iso = target_day.isoformat()
+    monkeypatch.setattr(
+        nlu.httpx,
+        "Client",
+        lambda *a, **kw: REAL_HTTPX_CLIENT(
+            transport=httpx.MockTransport(
+                lambda _req: httpx.Response(
+                    200,
+                    json={
+                        "choices": [
+                            {
+                                "message": {
+                                    "content": json.dumps(
+                                        {
+                                            "intent": "schedule_task",
+                                            "title": "attend concert",
+                                            "duration_minutes": 240,
+                                            "date_hint": day_iso,
+                                        }
+                                    )
+                                }
+                            }
+                        ]
+                    },
+                )
+            )
+        ),
+    )
+
+    res_split = client.post(
+        "/api/v1/assistant/understand",
+        headers=u_free["h"],
+        json={"prompt": f"attend concert 4 hours on {day_iso}"},
+    ).json()
+    split_prop = res_split["proposal"]
+    assert split_prop is not None and len(split_prop["extra_slots"]) >= 1
+
+    res_unsplit = client.post(f"/api/v1/proposals/{split_prop['id']}/unsplit", headers=u_free["h"])
+    assert res_unsplit.status_code == 200, res_unsplit.text
+    merged = res_unsplit.json()
+    assert merged["extra_slots"] == []
+    assert merged["parent_id"] == split_prop["id"]
+    mins = (datetime.fromisoformat(merged["end_time"]) - datetime.fromisoformat(merged["start_time"])).total_seconds() / 60
+    assert mins == 240
+    db_session.refresh(db_session.get(Proposal, split_prop["id"]))
+    assert db_session.get(Proposal, split_prop["id"]).status == ProposalStatus.RESCHEDULED
+    # Calling unsplit on an already-continuous proposal is rejected with 400
+    assert client.post(f"/api/v1/proposals/{merged['id']}/unsplit", headers=u_free["h"]).status_code == 400
+
+    # 2. Packed user where largest continuous gap is 180m -> split succeeds (180 + 60), unsplit returns 409
+    u_busy = _register(client, "unsplit_409")
+    pack_start = datetime.now(VN_TZ).date() + timedelta(days=25)
+    for d_off in range(7):
+        d = pack_start + timedelta(days=d_off)
+        for sh, sm, eh, em in ((8, 0, 9, 0), (12, 30, 15, 0), (18, 0, 23, 0)):
+            r_ev = client.post(
+                "/api/v1/events",
+                headers=u_busy["h"],
+                json={
+                    "title": f"Busy {d_off}-{sh}",
+                    "kind": "CLASS",
+                    "start_time": datetime.combine(d, time(sh, sm), tzinfo=VN_TZ).isoformat(),
+                    "end_time": datetime.combine(d, time(eh, em), tzinfo=VN_TZ).isoformat(),
+                },
+            )
+            assert r_ev.status_code in (200, 201), r_ev.text
+
+    # Re-use LLM mock on packed day (response #2)
+    monkeypatch.setattr(
+        nlu.httpx,
+        "Client",
+        lambda *a, **kw: REAL_HTTPX_CLIENT(
+            transport=httpx.MockTransport(
+                lambda _req: httpx.Response(
+                    200,
+                    json={
+                        "choices": [
+                            {
+                                "message": {
+                                    "content": json.dumps(
+                                        {
+                                            "intent": "schedule_task",
+                                            "title": "team workshop",
+                                            "duration_minutes": 240,
+                                            "date_hint": pack_start.isoformat(),
+                                        }
+                                    )
+                                }
+                            }
+                        ]
+                    },
+                )
+            )
+        ),
+    )
+    busy_split = client.post(
+        "/api/v1/assistant/understand",
+        headers=u_busy["h"],
+        json={"prompt": f"team workshop 4 hours on {pack_start.isoformat()}"},
+    ).json()["proposal"]
+    assert busy_split is not None and len(busy_split["extra_slots"]) >= 1
+    assert client.post(f"/api/v1/proposals/{busy_split['id']}/unsplit", headers=u_busy["h"]).status_code == 409
+
+    # 3. Offline fallback with duration 210 (> default max_block 180) returns deterministic split Proposal
+    def down(_req):
+        raise httpx.ConnectError("offline")
+
+    monkeypatch.setattr(
+        nlu.httpx,
+        "Client",
+        lambda *a, **kw: REAL_HTTPX_CLIENT(transport=httpx.MockTransport(down)),
+    )
+    off_split = client.post(
+        "/api/v1/assistant/understand",
+        headers=u_free["h"],
+        json={"prompt": f"go to the gym 210 min on {(target_day + timedelta(days=2)).isoformat()}", "reset_context": True},
+    ).json()
+    assert off_split["nlu"]["fallback_mode"] is True
+    assert off_split["proposal"] is not None
+    assert len(off_split["proposal"]["extra_slots"]) >= 1
+    assert off_split["available_slots"] == []
+
+
+
 

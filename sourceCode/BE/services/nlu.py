@@ -144,7 +144,7 @@ _EN_WEEKDAY_PAT = (
 _DATE_HINT_RE = re.compile(
     rf"\b(\d{{4}}-\d{{1,2}}-\d{{1,2}}|\d{{1,2}}[/-]\d{{1,2}}(?:[/-]\d{{2,4}})?|"
     rf"{_EN_MONTH_PAT}\s+\d{{1,2}}(?:st|nd|rd|th)?(?:,?\s+\d{{4}})?|"
-    rf"\d{{1,2}}(?:st|nd|rd|th)?\s+{_EN_MONTH_PAT}(?:,?\s+\d{{4}})?|"
+    rf"\d{{1,2}}(?:st|nd|rd|th)?\s+(?:of\s+)?{_EN_MONTH_PAT}(?:,?\s+\d{{4}})?|"
     r"hôm nay|hom nay|ngày mai|ngay mai|ngày kia|"
     r"(?:thứ\s*(?:hai|ba|tư|năm|sáu|bảy|[2-7])|chủ nhật)(?:\s+(?:tuần\s+này|tuan\s+nay|tuần\s+sau|tuan\s+sau))?|"
     r"cuối tuần|cuoi tuan|cuối tháng|tháng sau|"

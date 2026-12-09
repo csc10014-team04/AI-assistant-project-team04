@@ -562,12 +562,91 @@ class ManualFallbackModal(ModalView):
                 "CACHED OFFLINE SLOTS (may be outdated):" if offline_cached
                 else "AVAILABLE TIME SLOTS THIS WEEK:"
             )
-            for i, slot in enumerate(slots):
-                item = SlotSelectionItem(slot_data=slot, group_name="fallback_slots")
-                if i == 0:
-                    item.checkbox.active = True
-                self.slots_box.add_widget(item)
-                self.slot_items.append(item)
+            grouped = []
+            day_map = {}
+            for slot in slots:
+                try:
+                    dt = datetime.fromisoformat(slot["start_time"])
+                    dt = dt.replace(tzinfo=VN_TZ) if dt.tzinfo is None else dt.astimezone(VN_TZ)
+                    day_key = dt.strftime("%Y-%m-%d")
+                    day_label = f"{WEEKDAYS_EN[dt.weekday()]} {dt.day}/{dt.month}"
+                except Exception:
+                    day_key = "other"
+                    day_label = "Other"
+                if day_key not in day_map:
+                    day_map[day_key] = (day_key, day_label, [])
+                    grouped.append(day_map[day_key])
+                day_map[day_key][2].append(slot)
+
+            day_scroll = ScrollView(
+                size_hint=(1, None),
+                height=dp(44),
+                do_scroll_x=True,
+                do_scroll_y=False,
+            )
+            day_chips_row = MDBoxLayout(
+                orientation="horizontal",
+                spacing=dp(6),
+                size_hint=(None, None),
+                height=dp(40),
+                padding=[0, dp(2), 0, dp(2)],
+            )
+            day_chips_row.bind(minimum_width=day_chips_row.setter("width"))
+            day_scroll.add_widget(day_chips_row)
+            self.slots_box.add_widget(day_scroll)
+
+            day_slots_box = MDBoxLayout(orientation="vertical", size_hint_y=None, spacing=dp(6))
+            day_slots_box.bind(minimum_height=day_slots_box.setter("height"))
+            self.slots_box.add_widget(day_slots_box)
+
+            def _select_day(target_key):
+                day_chips_row.clear_widgets()
+                day_slots_box.clear_widgets()
+                self.slot_items = []
+                active_slots = []
+                for dk, dl, dslots in grouped:
+                    is_active = (dk == target_key)
+                    if is_active:
+                        active_slots = dslots[:5]
+                    chip = MDButton(
+                        MDButtonText(
+                            text=f"{dl} ({len(dslots)})",
+                            theme_text_color="Custom",
+                            text_color=WHITE_COLOR if is_active else BLUE_COLOR,
+                            font_style="Label",
+                            role="small",
+                            pos_hint={"center_x": 0.5, "center_y": 0.5},
+                        ),
+                        style="filled" if is_active else "outlined",
+                        theme_bg_color="Custom",
+                        md_bg_color=BLUE_COLOR if is_active else WHITE_COLOR,
+                        theme_width="Custom",
+                        size_hint=(None, None),
+                        width=dp(98),
+                        height=dp(36),
+                        on_release=lambda _inst, k=dk: _select_day(k),
+                    )
+                    day_chips_row.add_widget(chip)
+
+                for i, sdata in enumerate(active_slots):
+                    item = SlotSelectionItem(slot_data=sdata, group_name="fallback_slots")
+                    if i == 0:
+                        item.checkbox.active = True
+                    day_slots_box.add_widget(item)
+                    self.slot_items.append(item)
+
+                if hasattr(self, "btn_confirm"):
+                    self.btn_confirm.disabled = (len(self.slot_items) == 0)
+
+            _select_day(grouped[0][0])
+
+            btn_manual = MDButton(
+                MDButtonText(text="Pick Time Manually", theme_text_color="Custom", text_color=BLUE_COLOR),
+                style="outlined",
+                size_hint_x=1,
+            )
+            btn_manual.bind(on_release=lambda *_: self._open_custom_slot_picker())
+            self.slots_box.add_widget(btn_manual)
         else:
             self.lbl_slots_header.text = "AVAILABLE TIME SLOTS THIS WEEK:"
             self.slots_box.add_widget(MDLabel(
@@ -892,6 +971,30 @@ class ProposalCard(MDBoxLayout):
         self.buttons = [btn_confirm, btn_reject, btn_reschedule]
         for btn in self.buttons: self.btn_layout.add_widget(btn)
         self.add_widget(self.btn_layout)
+
+        self.unsplit_row = None
+        if self.proposal.get("extra_slots"):
+            btn_unsplit = MDButton(
+                MDButtonText(
+                    text="Keep as 1 continuous block",
+                    theme_text_color="Custom",
+                    text_color=BLUE_COLOR,
+                    font_style="Label",
+                    role="small",
+                    pos_hint={"center_x": 0.5, "center_y": 0.5},
+                ),
+                style="outlined",
+                theme_bg_color="Custom",
+                md_bg_color=WHITE_COLOR,
+                theme_width="Custom",
+                size_hint_x=1,
+                on_release=self.on_unsplit,
+            )
+            self.unsplit_row = MDBoxLayout(orientation='horizontal', adaptive_height=True)
+            self.unsplit_row.add_widget(btn_unsplit)
+            self.buttons.append(btn_unsplit)
+            self.add_widget(self.unsplit_row)
+
         self.reschedule_hint_lbl = MDLabel(
             text="Tip: Tap 'Reschedule' to edit title/time directly or ask AI for another slot.",
             font_style="Body",
@@ -988,6 +1091,30 @@ class ProposalCard(MDBoxLayout):
         if self._in_flight or self._permanently_disabled:
             return
         self._open_reschedule_modal()
+
+    def on_unsplit(self, instance):
+        if self._in_flight or self._permanently_disabled:
+            return
+        self._in_flight = True
+        self._set_buttons_disabled(True)
+        self._clear_active_reschedule_ref()
+        self.show_status("Finding 1 continuous block...")
+        pid = self.proposal.get("id")
+
+        def _on_ok(_req, res):
+            self._in_flight = False
+            self.disable_card("Merged into 1 continuous block")
+            self.chat_screen.append_proposal_card(
+                res,
+                message="Kept as 1 continuous block per your override. Please confirm or adjust it.",
+            )
+
+        api.unsplit_proposal(
+            pid,
+            on_success=_on_ok,
+            on_failure=self._handle_action_failure,
+            on_error=self._handle_action_error,
+        )
 
     def _open_reschedule_modal(self):
         now_vn = datetime.now(VN_TZ)
@@ -1494,6 +1621,9 @@ class ProposalCard(MDBoxLayout):
         self._clear_active_reschedule_ref()
         self.btn_layout.opacity = 0
         self.btn_layout.height = 0
+        if getattr(self, "unsplit_row", None) is not None:
+            self.unsplit_row.opacity = 0
+            self.unsplit_row.height = 0
         if hasattr(self, "reschedule_hint_lbl"):
             self.reschedule_hint_lbl.text = ""
             self.reschedule_hint_lbl.opacity = 0

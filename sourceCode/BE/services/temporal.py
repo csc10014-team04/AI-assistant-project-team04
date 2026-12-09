@@ -72,7 +72,7 @@ def resolve_date_hint(
     month_pattern = "|".join(sorted(months, key=len, reverse=True))
     month_date = re.search(
         rf"\b({month_pattern})\s+(\d{{1,2}})(?:st|nd|rd|th)?(?:,?\s+(\d{{4}}))?\b"
-        rf"|\b(\d{{1,2}})(?:st|nd|rd|th)?\s+({month_pattern})(?:,?\s+(\d{{4}}))?\b",
+        rf"|\b(\d{{1,2}})(?:st|nd|rd|th)?\s+(?:of\s+)?({month_pattern})(?:,?\s+(\d{{4}}))?\b",
         h,
     )
     if month_date:

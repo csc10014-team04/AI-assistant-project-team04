@@ -171,6 +171,12 @@ def request_slot(
     )
 
 
+@router.post("/{proposal_id}/unsplit", response_model=ProposalOut)
+def unsplit_proposal(proposal_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    """merge a multi-block split proposal into 1 continuous block per user override."""
+    return proposal_out(_run(db, svc.unsplit_proposal, user.id, proposal_id))
+
+
 @router.post("/{proposal_id}/confirm", response_model=ConfirmResponse)
 def confirm(proposal_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     """Accept button: re-validates conflicts, creates the TASK event(s) and default reminder(s). 409 on conflict."""
