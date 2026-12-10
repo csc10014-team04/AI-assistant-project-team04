@@ -4,15 +4,16 @@ import base64
 import hashlib
 import uuid
 from datetime import datetime, timezone
-from pathlib import Path
 from kivy.network.urlrequest import UrlRequest
 from kivy.storage.jsonstore import JsonStore
 
+import app_paths
 import secure_store
 from fallback import AI_TIMEOUT_SECONDS
 
-FE_DIR = Path(__file__).resolve().parent
-FE_DEBUG_LOG_PATH = FE_DIR / "fe_http_debug.log"  # local diagnostic log on user/tester machine
+FE_DIR = app_paths.get_resource_dir()
+FE_DATA_DIR = app_paths.get_data_dir()
+FE_DEBUG_LOG_PATH = FE_DATA_DIR / "fe_http_debug.log"  # local diagnostic log on user/tester machine
 FE_DEBUG_LOG_MAX_BYTES = 1024 * 1024
 # values of these keys never reach the log: credentials, OAuth exchange values and what the student typed
 _SENSITIVE_KEYS = {
@@ -102,7 +103,7 @@ class APIClient:
     def __init__(self):
         # Thuộc tính instance giúp truy cập qua self.base_url
         # in APIClient.__init__ replace the hard-coded address (8000 is the AI engine, the backend is 8080):
-        self.store = JsonStore(os.getenv("FE_SESSION_FILE") or str(FE_DIR / "auth_session.json"))
+        self.store = JsonStore(os.getenv("FE_SESSION_FILE") or str(app_paths.data_path("auth_session.json")))
         # order: environment variable (desktop) > address saved in the app (phones have no env vars) > platform default
         saved = self.store.get("settings").get("base_url") if self.store.exists("settings") else None
         self.base_url = (os.getenv("ASSISTANT_API_URL") or saved or self._default_base_url()).rstrip("/")

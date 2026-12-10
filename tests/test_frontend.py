@@ -251,3 +251,27 @@ def test_FE_calendar_label_top_aligned_and_search_upcoming_first():
     ]
     ordered = sorter(events, "2026-12-03")
     assert [e["title"] for e in ordered] == ["Today Dec", "Future Dec", "Old Mid Nov", "Old Nov"]
+
+
+def test_FE18_app_paths_splits_resource_and_data_dirs_when_frozen(tmp_path, monkeypatch):
+    import sys
+
+    sys.path.insert(0, str(FE_DIR))
+    import app_paths
+
+    assert app_paths.get_resource_dir() == FE_DIR
+    assert app_paths.get_data_dir() == FE_DIR
+
+    meipass = tmp_path / "_MEI_bundle"
+    local_app = tmp_path / "LocalAppData"
+    meipass.mkdir()
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "_MEIPASS", str(meipass), raising=False)
+    monkeypatch.setenv("LOCALAPPDATA", str(local_app))
+    monkeypatch.delenv("FE_DATA_DIR", raising=False)
+
+    assert app_paths.resource_path("assets", "logo.png") == meipass / "assets" / "logo.png"
+    data_dir = app_paths.get_data_dir()
+    assert data_dir != meipass
+    assert data_dir.exists()
+    assert app_paths.data_path("auth_session.json").parent == data_dir
