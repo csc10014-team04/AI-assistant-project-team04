@@ -87,7 +87,7 @@ CÁCH HOẠT ĐỘNG:
 
 class APIClient:
     # Hằng số mặc định
-    BASE_URL = "http://127.0.0.1:8080"
+    BASE_URL = "http://100.75.23.71:8080"
     ANDROID_DEFAULT_BASE_URL = "http://100.75.23.71:8080"
 
     @classmethod
