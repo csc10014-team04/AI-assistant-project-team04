@@ -66,7 +66,7 @@ def fire_time(start_utc: datetime, offset_minutes: int) -> str:
 
 def _audit(action: str, reminder: Reminder, owner_id: int) -> None:
     """append one line to the audit file; a disk error must never fail the request."""
-    record = {"ts": datetime.now(UTC_TZ).isoformat(), "action": action, "reminder_id": reminder.id,
+    record = {"ts": datetime.now(UTC_TZ).isoformat(), "action": action, "reminder_id": reminder.event_id,
               "event_id": reminder.event_id, "owner_id": owner_id, "offset_minutes": reminder.offset_minutes}
     try:
         with _audit_lock:
@@ -135,7 +135,7 @@ def _get_reminder(db: Session, owner_id: int, event_id: int) -> Reminder:
 def _out(reminder: Reminder, event: Event) -> ReminderOut:
     fire = from_db_to_vn(event.start_time) - timedelta(minutes=reminder.offset_minutes)
     return ReminderOut(
-        reminder_id=reminder.id, event_id=reminder.event_id, offset_minutes=reminder.offset_minutes,
+        reminder_id=reminder.event_id, event_id=reminder.event_id, offset_minutes=reminder.offset_minutes,
         fire_at=fire.isoformat(),
         scheduled_on_device_at=from_db_to_vn(reminder.scheduled_on_device_at).isoformat() if reminder.scheduled_on_device_at else None,
         delivered_at=from_db_to_vn(reminder.delivered_at).isoformat() if reminder.delivered_at else None,
