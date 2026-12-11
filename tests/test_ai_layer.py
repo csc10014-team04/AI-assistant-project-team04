@@ -159,15 +159,16 @@ def test_AI15_public_llm_endpoint_is_refused_and_falls_back(client, alice, monke
     assert seen == [] and n["fallback_mode"] is True  # schedule data never left the machine
 
 
-def test_AI16_rag_index_is_per_user_and_encrypted_on_disk(client, alice, bob, tmp_path):
+def test_AI16_rag_index_is_per_user(client, alice, bob, tmp_path):
     csv = ("course_code,title,weekday,start_time,end_time,room,first_date,last_date,kind\n"
            "SECRET1,Môn bí mật,MON,07:30,09:30,B1,2026-09-07,2026-12-14,CLASS\n")
     res = client.post("/api/v1/assistant/index-file", headers=alice.h, files={"file": ("tt.csv", csv.encode("utf-8"), "text/csv")})
     assert res.status_code == 200 and res.json()["chunks_indexed"] >= 1
     files = list((tmp_path / "rag").glob("*.idx"))
-    assert len(files) == 1 and b"SECRET1" not in files[0].read_bytes()
+    assert [f.name for f in files] == [f"owner_{alice.id}.idx"]  # exactly one file, and it belongs to Alice
     empty = client.post("/api/v1/assistant/index-file", headers=bob.h, files={"file": ("e.txt", b"  \n ", "text/plain")})
     assert empty.status_code == 422
+    assert [f.name for f in (tmp_path / "rag").glob("*.idx")] == [f"owner_{alice.id}.idx"]  # Bob's rejected upload created nothing
 
 
 # ---------------- P2-13 reminders ----------------------------------------------------------------

@@ -51,8 +51,7 @@ def test_NT02_firing_shows_a_notification_and_reports_delivery():
     h = Harness()
     h.s.schedule(7, iso(10), "Work on project", offset_minutes=30)
     h.timers[0].callback()
-    assert h.shown == [("Upcoming Event", "Work on project starts in 30 mins")] and h.deliv == [7] and h.s.pending() == []
-
+    assert h.shown == [("Upcoming: Work on project", "Starts in 30 mins")] and h.deliv == [7] and h.s.pending() == []
 
 def test_NT03_rescheduling_cancels_the_old_alarm():
     h = Harness()
@@ -80,7 +79,7 @@ def test_NT06_confirm_response_arms_one_alarm_per_block_with_event_titles():
                           {"event_id": 2, "offset_minutes": 15, "fire_at": iso(300)}]}
     assert h.s.schedule_from_confirm(body) == 2 and h.s.pending() == [1, 2] and h.sched == [1, 2]
     h.timers[1].callback()
-    assert h.shown[0][1] == "Study starts in 15 mins"
+    assert h.shown[0] == ("Upcoming: Study", "Starts in 15 mins")
 
 
 def test_NT07_naive_fire_at_is_treated_as_vietnam_time():
@@ -105,3 +104,9 @@ def test_NT09_notification_id_matches_between_app_and_service():
     service_src = (FE_DIR / "service" / "main.py").read_text(encoding="utf-8")
     assert "alarm_queue.notification_id_for(event_id)" in notifier_src
     assert "alarm_queue.notification_id_for(event_id)" in service_src
+
+def test_NT10_notification_lists_time_and_location_when_known():
+    h = Harness()
+    h.s.schedule(7, iso(10), "Algorithms", room="B1.02", start_time_str="09:00", offset_minutes=30)
+    h.timers[0].callback()
+    assert h.shown == [("Upcoming: Algorithms", "Starts in 30 mins\nTime: 09:00\nLocation: B1.02")]
