@@ -116,7 +116,7 @@ def test_UD09_schema_has_every_init_sql_table_is_rerunnable_and_parses_as_mysql(
     assert re.findall(r"CREATE TABLE(?! IF NOT EXISTS)", sql) == [] and "DROP " not in sql.upper()
     assert sql.count("CHARSET=utf8mb4") == len(cud.USER_TABLES) + len(cud.LOG_TABLES)
     sqlglot = pytest.importorskip("sqlglot")
-    assert len([s for s in sqlglot.parse(sql, read="mysql") if s]) == 16  # CREATE DATABASE + USE + 11 tables
+    assert len([s for s in sqlglot.parse(sql, read="mysql") if s]) == 16 
 
 
 def test_UD10_schema_file_contains_no_data_and_no_secrets():

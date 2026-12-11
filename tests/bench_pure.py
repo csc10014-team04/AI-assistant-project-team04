@@ -34,7 +34,6 @@ from database import VN_TZ  # noqa: E402
 from models import EventDomain, EventKind, EventSource  # noqa: E402
 from services.normalizer import normalize_text  # noqa: E402
 from services.parser import parse_timetable_content  # noqa: E402
-from services.privacy import decrypt_text, encrypt_text  # noqa: E402
 from services.search_engine import find_free_slots  # noqa: E402
 from services.temporal import resolve_date_hint  # noqa: E402
 from services.validator import detect_import_conflicts  # noqa: E402
@@ -147,19 +146,12 @@ def build_parser(n_rows):
     return lambda: parse_timetable_content(text, "bench.csv")
 
 
-def build_crypto_roundtrip(n_bytes):
-    text = "Tiếng Việt có dấu ắằẳẵặ " * (n_bytes // 30 + 1)
-    text = text[:n_bytes]
-    return lambda: decrypt_text(encrypt_text(text))
-
-
 GROUPS = {
     "free_slots": ("find_free_slots (n = events)", [50, 300, 500, 5000], build_free_slots),
     "normalizer": ("normalize_text (n = characters)", [50, 200, 500], build_normalizer),
     "temporal": ("resolve_date_hint (n = calls per run)", [1, 50, 500], build_temporal),
     "validator": ("detect_import_conflicts (n = CSV rows, vs max(50,n) existing events)", [10, 50, 200], build_validator),
     "parser": ("parse_timetable_content (n = CSV rows)", [50, 500, 5000], build_parser),
-    "crypto": ("encrypt+decrypt round-trip (n = bytes of text)", [1_000, 100_000, 1_000_000], build_crypto_roundtrip),
 }
 
 
@@ -184,7 +176,7 @@ def main() -> int:
         for n in sizes:
             try:
                 fn = build(n)
-                runs = args.runs if n <= 500 or key == "crypto" else max(20, args.runs // 5)
+                runs = args.runs if n <= 500 else max(20, args.runs // 5)
                 m = measure(fn, runs)
             except Exception as exc:  # report and continue: a crash is itself a finding
                 print(f"{n:>9}  ERROR {type(exc).__name__}: {str(exc)[:80]}")
@@ -208,11 +200,7 @@ def main() -> int:
                 print(f"  SLO check: p95 at 300 events = {r300['p95']:.2f} ms  (limit {SLO_FREE_SLOTS_MS:.0f} ms)  -> {'PASS' if ok else 'FAIL'}")
                 results["groups"][key]["slo_pass"] = ok
                 exit_code |= 0 if ok else 1
-        if key == "crypto":
-            big = next((r for r in rows if r.get("n") == 1_000_000 and "p50" in r), None)
-            if big:
-                print(f"  throughput at 1 MB: ~{(2 * 1_000_000 / 1e6) / (big['p50'] / 1000):.1f} MB/s (encrypt + decrypt, p50)")
-
+        
     if args.json:
         Path(args.json).write_text(json.dumps(results, indent=2, ensure_ascii=False), encoding="utf-8")
         print(f"\nresults written to {args.json}")

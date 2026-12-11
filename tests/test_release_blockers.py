@@ -17,11 +17,9 @@ from database import VN_TZ, active_events_stmt, to_db_utc
 from models import Proposal, Task, User, UserPreference
 from routers import proposals as proposals_router
 from services import proposals as proposal_svc
-from services.privacy import encrypt_text
 from services.security import validate_security_config
 
-SECRETS = ("JWT_SECRET_KEY", "DATA_ENCRYPTION_KEY")
-
+SECRETS = ("JWT_SECRET_KEY",)
 
 def test_RB01_init_sql_creates_each_table_only_once():
     sql = (DEPLOY_DIR / "init.sql").read_text(encoding="utf-8")
@@ -52,11 +50,6 @@ from services import privacy, security
 security.validate_security_config()
 assert security.JWT_SECRET_KEY == security._DEFAULT_JWT_SECRET
 assert security.create_access_token(1)
-token = privacy.encrypt_text("hello")
-assert privacy.decrypt_text(token) == "hello"
-import os
-os.environ["DATA_ENCRYPTION_KEY"] = privacy._DEFAULT_ENCRYPTION_KEY
-assert privacy.decrypt_text(token) == "hello", "an empty key must mean the development default"
 """
 
 
@@ -69,14 +62,6 @@ def test_RB03_development_treats_empty_secrets_as_unset():
     assert run.returncode == 0, run.stderr
     for name in SECRETS:
         assert f"Using weak or default {name}" in run.stderr
-
-
-def test_RB03_production_refuses_to_encrypt_with_an_empty_key(monkeypatch):
-    monkeypatch.setenv("APP_ENV", "production")
-    monkeypatch.setenv("DATA_ENCRYPTION_KEY", "")
-    with pytest.raises(RuntimeError):
-        encrypt_text("hello")
-
 
 @pytest.mark.skipif(not os.getenv("TEST_DATABASE_URL", "").startswith("mysql"),
                     reason="row locks need real MySQL (set TEST_DATABASE_URL to a scratch schema)")

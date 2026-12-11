@@ -97,13 +97,12 @@ def test_P2F04_the_nlu_prompt_does_not_inject_personal_timetable_rag():
     assert "own timetable" not in system and "MTH00012" not in system and "SECRET99" not in system
     assert "own timetable" not in _sent_system_prompt(3, prompt)
 
-
-def test_P2F05_an_unreadable_index_does_not_break_understanding():
+@pytest.mark.parametrize("content", ["{not valid json", '{"not": "a list"}'])
+def test_P2F05_a_corrupt_index_does_not_break_understanding(content):
     path = rag.VectorIndex(1).path
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("not encrypted", encoding="ascii")
+    path.write_text(content, encoding="ascii")
     assert "own timetable" not in _sent_system_prompt(1, "xếp 2 tiếng ôn Vi tích phân 2")
-
 
 def test_P2F06_pending_suggestions_are_listed_for_their_owner_until_answered(client, alice, bob):
     for title in ("Report", "Slides"):
