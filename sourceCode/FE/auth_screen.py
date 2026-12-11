@@ -1,5 +1,4 @@
 import webbrowser
-from pathlib import Path
 from kivy.uix.button import Button
 from kivy.metrics import dp
 from kivy.graphics import Color, Line
@@ -16,11 +15,12 @@ from kivymd.uix.boxlayout import MDBoxLayout
 from kivymd.uix.textfield import MDTextField, MDTextFieldHintText, MDTextFieldTrailingIcon
 from kivymd.uix.label import MDLabel
 from api_client import api, format_api_error
+import app_paths
 from event_store import store
 from notifier import reminder_scheduler
 from oauth_flow import LoopbackReceiver
 
-FE_DIR = Path(__file__).resolve().parent
+FE_DIR = app_paths.get_resource_dir()
 OAUTH_NAMES = {"google": "Google", "github": "GitHub"}
 STUDY_PROGRAMS = (("CLC", "CLC (High Quality)"), ("DAI_TRA", "Regular"))
 
@@ -126,7 +126,7 @@ class AuthScreen(MDScreen):
         anchor.add_widget(self.main_container)
         self.bind(width=self.update_main_container_width)
 
-        logo = Image(source=str(FE_DIR / "assets" / "logo.png"), size_hint=(None, None), size=(dp(120), dp(120)), pos_hint={"center_x": 0.5})
+        logo = Image(source=str(app_paths.resource_path("assets", "logo.png")), size_hint=(None, None), size=(dp(120), dp(120)), pos_hint={"center_x": 0.5})
         self.main_container.add_widget(logo)
 
         self.error_label = MDLabel(text="", halign="center", theme_text_color="Custom", text_color=RED_COLOR, size_hint_y=None, height=0, opacity=0)

@@ -17,7 +17,9 @@ import json
 import os
 from pathlib import Path
 
-KEY_PATH = Path(os.getenv("FE_DEVICE_KEY_FILE") or Path(__file__).resolve().parent / ".device_key")
+import app_paths
+
+KEY_PATH = Path(os.getenv("FE_DEVICE_KEY_FILE") or app_paths.data_path(".device_key"))
 PREFIX = "sec:v1:"
 KEYSTORE_PREFIX = "ak:v1:"
 KEYSTORE_ALIAS = "org.team04.universityassistant.device_key"

@@ -1,7 +1,7 @@
 import json
 import uuid
+import os
 from datetime import date, datetime, timedelta
-from pathlib import Path
 
 from kivy.core.window import Window
 from kivy.core.clipboard import Clipboard
@@ -38,6 +38,7 @@ from fallback import (
 )
 from notifier import VN_TZ, reminder_scheduler
 from event_store import store
+import app_paths
 import secure_store
 from event_modals import ClickableTextField, DatePickerModal, Time30mPickerModal
 
@@ -45,7 +46,7 @@ from event_modals import ClickableTextField, DatePickerModal, Time30mPickerModal
 from side_bar_menu import SideBarMenu
 from chat_history_sidebar import ChatHistorySideBar
 
-FE_DIR = Path(__file__).resolve().parent
+FE_DIR = app_paths.get_resource_dir()
 
 # ==============================================================================
 # HẰNG SỐ MÀU SẮC
@@ -1654,7 +1655,7 @@ class ChatAssistantScreen(MDScreen):
         self._last_text = None
         
         # c. Quản lý trạng thái chat và lưu dữ liệu vào database cục bộ JsonStore
-        self.chat_db = JsonStore(str(FE_DIR / "chat_history_db.json"))
+        self.chat_db = JsonStore(os.getenv("FE_CHAT_DB_FILE") or str(app_paths.data_path("chat_history_db.json")))
         try:
             secure_store.seal_plaintext_history(self.chat_db)  # history written by an older version
         except Exception as e:
