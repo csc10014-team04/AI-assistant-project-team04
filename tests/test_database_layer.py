@@ -215,3 +215,14 @@ def test_DB21_health_db_really_queries_mysql_and_reports_503_when_down(client, d
     monkeypatch.setattr(db, "execute", broken)
     res = client.get("/health/db")
     assert res.status_code == 503 and "database unreachable" in res.json()["detail"]
+
+def test_DB22_reminder_offset_outside_0_to_10080_rejected(db):
+    u = _user(db)
+    start = datetime(2026, 9, 7, 8)
+    ev = Event(owner_id=u.id, title="e", kind=EventKind.EVENT, source=EventSource.MANUAL,
+               start_time=start, end_time=start + timedelta(hours=1))
+    db.add(ev)
+    db.flush()
+    db.add(Reminder(owner_id=u.id, event_id=ev.id, offset_minutes=-1))
+    with pytest.raises(IntegrityError):
+        db.flush()
