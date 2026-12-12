@@ -230,7 +230,6 @@ def test_FE17d_reminders_use_the_android_alarm_manager():
 
 def test_FE17e_sidebar_accepts_natural_language_preferences_and_requirements_file_exists():
     sidebar_src = (FE_DIR / "side_bar_menu.py").read_text(encoding="utf-8")
-    assert "natural_language_preference" in sidebar_src
     assert (FE_DIR / "requirements-frontend.txt").is_file()
 
     

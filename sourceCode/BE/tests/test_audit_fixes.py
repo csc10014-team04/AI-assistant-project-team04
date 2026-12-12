@@ -365,16 +365,15 @@ def test_b1_b2_b3_b4_events_conflicts_atomic_confirm_and_nl_prefs(ctx):
 
     # B2: confirm_proposal atomic transition prevents double creation
     with SessionLocal() as db:
+        future = (datetime.now(VN_TZ) + timedelta(days=7)).date()
         t = Task(owner_id=u["id"], title="Atomic Task", duration_minutes=60, priority=2, status=TaskStatus.PENDING)
         db.add(t)
         db.flush()
         p = Proposal(
             owner_id=u["id"],
             task_id=t.id,
-            start_time=datetime(2026, 12, 9, 10, 0, tzinfo=VN_TZ).astimezone(VN_TZ).replace(tzinfo=None)
-            - timedelta(hours=7),
-            end_time=datetime(2026, 12, 9, 11, 0, tzinfo=VN_TZ).astimezone(VN_TZ).replace(tzinfo=None)
-            - timedelta(hours=7),
+            start_time=datetime(future.year, future.month, future.day, 3, 0),  # 10:00 +07:00, naive UTC
+            end_time=datetime(future.year, future.month, future.day, 4, 0),
             status=ProposalStatus.PROPOSED,
         )
         db.add(p)

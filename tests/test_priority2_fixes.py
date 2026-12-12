@@ -7,6 +7,7 @@ import time
 from datetime import datetime, timedelta, timezone
 
 import httpx
+import pytest
 
 from conftest import _REAL_HTTPX_CLIENT, DEPLOY_DIR, FE_DIR, class_row
 from database import VN_TZ
