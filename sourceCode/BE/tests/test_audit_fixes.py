@@ -557,3 +557,28 @@ def test_nguyen_qa_b1_b2_b3_and_slang_fixes(ctx, monkeypatch):
     body = resp.json()
     assert body["proposal"] is not None
     assert "one session per proposal" in (body["message"] or "").lower()
+
+
+def test_fallback_slots_scored_with_35_point_rubric_and_tags():
+    from models import TimeSlot
+    from routers.assistant import _slice_fallback_slots
+
+    day = datetime(2026, 12, 14, 0, 0, tzinfo=VN_TZ)
+    raw = [
+        TimeSlot(day.replace(hour=19), day.replace(hour=21)),  # avoided evening slot
+        TimeSlot(day.replace(hour=14), day.replace(hour=16)),  # preferred afternoon slot
+    ]
+    ranked = _slice_fallback_slots(
+        raw,
+        60,
+        prefer="afternoon",
+        avoid="evening",
+        daily_busy_minutes={day.date(): 60},
+        reference_date=day.date(),
+    )
+    assert len(ranked) >= 2
+    assert ranked[0].start_time.startswith("2026-12-14T14:00")
+    assert ranked[0].score is not None and ranked[0].score > ranked[-1].score
+    assert "Best fit" in ranked[0].reason_tags
+    assert "Matches afternoon" in ranked[0].reason_tags
+    assert "Avoided evening" in ranked[-1].reason_tags

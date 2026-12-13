@@ -1010,12 +1010,14 @@ class APIClient:
         self._request("/api/v1/tasks", method="GET",
                       on_success=on_success, on_failure=on_failure, on_error=on_error)
 
-    def create_task(self, title, duration_minutes, priority=None, description=None, on_success=None, on_failure=None, on_error=None):
+    def create_task(self, title, duration_minutes, priority=None, description=None, deadline=None, on_success=None, on_failure=None, on_error=None):
         payload = {"title": title, "duration_minutes": int(duration_minutes)}
         if priority is not None:
             payload["priority"] = int(priority)
         if description is not None:
             payload["description"] = description
+        if deadline:
+            payload["deadline"] = str(deadline)
         self._request("/api/v1/tasks", method="POST", payload=payload,
                       on_success=on_success, on_failure=on_failure, on_error=on_error)
 

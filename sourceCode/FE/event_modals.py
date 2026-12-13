@@ -3972,7 +3972,7 @@ class TasksQueueModal(ModalView):
         self.on_scheduled = on_scheduled
         self.size_hint = (0.94, 0.88)
         self.auto_dismiss = True
-        self.selected_priority = None  # None = Auto
+        self.selected_priority = 3  # default Low (no AI inference)
 
         # Biến trạng thái phục vụ nạp dữ liệu từng phần vào RecycleView
         self._all_tasks = []
@@ -4019,17 +4019,25 @@ class TasksQueueModal(ModalView):
             MDTextFieldHintText(text="Minutes (15..720)"),
             text="60",
             mode="outlined",
-            size_hint_x=0.45,
+            size_hint_x=0.32,
         )
         self.tf_priority = ClickableTextField(
             MDTextFieldHintText(text="Priority"),
-            text="Auto (AI)",
+            text="Low",
             mode="outlined",
-            size_hint_x=0.55,
+            size_hint_x=0.30,
             on_click=self.open_add_priority_picker,
+        )
+        self.tf_deadline = ClickableTextField(
+            MDTextFieldHintText(text="Deadline (opt)"),
+            text="",
+            mode="outlined",
+            size_hint_x=0.38,
+            on_click=self.open_add_deadline_picker,
         )
         add_opts.add_widget(self.tf_duration)
         add_opts.add_widget(self.tf_priority)
+        add_opts.add_widget(self.tf_deadline)
         layout.add_widget(add_opts)
 
         btn_add = MDButton(
@@ -4149,13 +4157,23 @@ class TasksQueueModal(ModalView):
     def open_add_priority_picker(self):
         PriorityPickerModal(
             current_priority=self.selected_priority,
-            allow_auto=True,
+            allow_auto=False,
             on_select=self._on_add_priority_chosen,
         ).open()
 
     def _on_add_priority_chosen(self, val):
-        self.selected_priority = val
-        self.tf_priority.text = "Auto (AI)" if val is None else PRIORITY_LABELS.get(val, "Low")
+        self.selected_priority = val if val is not None else 3
+        self.tf_priority.text = PRIORITY_LABELS.get(self.selected_priority, "Low")
+
+    def open_add_deadline_picker(self):
+        if self.tf_deadline.text.strip():
+            self.tf_deadline.text = ""
+            return
+        DatePickerModal(
+            title="Task Deadline (tap field again to clear)",
+            current_date=self.tf_deadline.text.strip(),
+            on_select=lambda d: setattr(self.tf_deadline, "text", d),
+        ).open()
 
     def load_tasks(self, preserve_status=False):
         if not getattr(api, "access_token", None):
@@ -4190,10 +4208,12 @@ class TasksQueueModal(ModalView):
     def _task_to_rv_item(self, t):
         """Chuyển dict task từ API sang dict dữ liệu gọn cho _TaskQueueRow."""
         dur = t.get("duration_minutes", 60)
+        dl = t.get("deadline")
+        suffix = f" | Due {dl}" if dl else ""
         return {
             "task_id": t.get("id"),
             "prio": int(t.get("priority") or 3),
-            "display_text": f"{t.get('title', 'Task')} ({dur}m)",
+            "display_text": f"{t.get('title', 'Task')} ({dur}m{suffix})",
             "on_pick_prio": self._pick_row_priority,
             "on_delete": self._delete_task,
         }
@@ -4270,11 +4290,17 @@ class TasksQueueModal(ModalView):
         if not (15 <= dur <= 720):
             self._set_status("Duration must be between 15 and 720 minutes.", is_error=True)
             return
+        deadline_val = self.tf_deadline.text.strip() or None
         api.create_task(
             title=title,
             duration_minutes=dur,
             priority=self.selected_priority,
-            on_success=lambda *_: (setattr(self.tf_title, "text", ""), self.load_tasks()),
+            deadline=deadline_val,
+            on_success=lambda *_: (
+                setattr(self.tf_title, "text", ""),
+                setattr(self.tf_deadline, "text", ""),
+                self.load_tasks(),
+            ),
             on_failure=lambda _r, res: self._set_status(format_api_error(res), is_error=True),
             on_error=lambda _r, err: self._set_status(f"Error: {err}", is_error=True),
         )

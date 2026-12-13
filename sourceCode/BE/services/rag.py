@@ -8,8 +8,9 @@ import re
 import threading
 import unicodedata
 import zlib
+from collections import Counter
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from services.ai_logging import log_ai_failure
@@ -29,7 +30,24 @@ EMBED_DIM = 512
 CHUNK_CHARS = 400
 CHUNK_OVERLAP = 80
 MIN_SCORE = 0.22  # raised from 0.12 to filter out-of-scope noise after weekday/abbreviation canonicalization
+SECTION_MAX_CHARS = 900
+SUBCHUNK_CHARS = 500
+ACADEMIC_EMBED_MODEL = os.getenv("ACADEMIC_EMBED_MODEL", "intfloat/multilingual-e5-small")
+ACADEMIC_RERANKER_MODEL = (
+    os.getenv("ACADEMIC_RERANKER_MODEL", "cross-encoder/mmarco-mMiniLMv2-L12-H384-v1").strip()
+    or "cross-encoder/mmarco-mMiniLMv2-L12-H384-v1"
+)
+ACADEMIC_DENSE_MIN_SCORE = 0.72
+BM25_MIN_SCORE = 0.5
 _logger = logging.getLogger(__name__)
+_ACADEMIC_EMBEDDER = None
+_ACADEMIC_EMBEDDER_FAILED = False
+_EMBEDDER_LOCK = threading.Lock()
+_ACADEMIC_RERANKER = None
+_ACADEMIC_RERANKER_FAILED = False
+_RERANKER_LOCK = threading.Lock()
+_CACHE_LOCK = threading.Lock()
+_INDEX_CACHE: dict[Path, tuple[int, int, list[dict], "BM25Index"]] = {}
 
 
 _EMBED_ABBREVIATIONS: dict[str, str] = {
@@ -193,10 +211,285 @@ def chunk_text(text: str, size: int = CHUNK_CHARS, overlap: int = CHUNK_OVERLAP)
 
 
 @dataclass
+class StructuredChunk:
+    text: str
+    doc_title: str = ""
+    current_section: str = ""
+    section_path: list[str] = field(default_factory=list)
+
+
+_MD_HEADING_RE = re.compile(r"^(#{1,6})\s+(.+?)\s*#*$")
+_LEGAL_L1_RE = re.compile(r"^(?:Chương|CHƯƠNG|Phần|PHẦN)\s+\S+.*$")
+_LEGAL_L2_RE = re.compile(r"^(?:Điều|ĐIỀU|Mục|MỤC|[IVXLCDM]+\.)\s+\S+.*$")
+_DECORATIVE_RUN_RE = re.compile(r"\s*[—–\-_=─━]{4,}\s*")
+
+
+def _is_caps_heading(line: str) -> bool:
+    """true for short standalone uppercase section headings such as 'ƯU ĐIỂM CỦA CHƯƠNG TRÌNH'."""
+    if not (3 <= len(line) <= 90) or line.endswith((".", "!", "?", ";", ":")):
+        return False
+    letters = [ch for ch in line if ch.isalpha()]
+    return len(letters) >= 3 and all(ch.isupper() for ch in letters)
+
+
+def _detect_heading(line: str) -> tuple[int, str] | None:
+    md_m = _MD_HEADING_RE.match(line)
+    if md_m:
+        title = _DECORATIVE_RUN_RE.sub(" - ", md_m.group(2)).strip(" -")
+        return (len(md_m.group(1)), title) if title else None
+    if len(line) <= 120:
+        if _LEGAL_L1_RE.match(line):
+            return (1, line.strip())
+        if _LEGAL_L2_RE.match(line):
+            return (2, line.strip())
+        if _is_caps_heading(line):
+            return (2, line.strip())
+    return None
+
+
+def _build_contextual_header(doc_title: str, section_path: list[str]) -> str:
+    parts: list[str] = []
+    seen_folded: list[str] = []
+    for raw in [doc_title, *section_path]:
+        clean = raw.strip()
+        if not clean:
+            continue
+        c_fold = fold(clean)
+        if any(c_fold == prev or c_fold in prev for prev in seen_folded):
+            continue
+        parts.append(clean)
+        seen_folded.append(c_fold)
+    return " > ".join(parts)
+
+
+def chunk_markdown_structured(
+    raw_text: str,
+    *,
+    doc_title: str = "",
+    section_max_chars: int = SECTION_MAX_CHARS,
+    subchunk_chars: int = SUBCHUNK_CHARS,
+    overlap: int = CHUNK_OVERLAP,
+) -> list[StructuredChunk]:
+    """split academic documents along section boundaries first, then attach contextual headers."""
+    body = raw_text or ""
+    resolved_title = doc_title.strip()
+    fm_match = re.match(r"^---\s*\r?\n(.*?)\r?\n---\s*(?:\r?\n|$)", body, re.DOTALL)
+    if fm_match:
+        if not resolved_title:
+            t_match = re.search(r'^title:\s*["\']?(.*?)["\']?\s*$', fm_match.group(1), re.MULTILINE)
+            if t_match:
+                resolved_title = t_match.group(1).strip()
+        body = body[fm_match.end() :]
+
+    sections: list[tuple[list[str], str]] = []
+    path_stack: list[tuple[int, str]] = []
+    buf: list[str] = []
+    all_headings: list[str] = []
+
+    def _flush() -> None:
+        text_body = "\n".join(buf).strip()
+        buf.clear()
+        if text_body:
+            sections.append(([t for _, t in path_stack], text_body))
+
+    for raw_ln in body.splitlines():
+        ln = raw_ln.strip()
+        if not ln:
+            continue
+        heading = _detect_heading(ln)
+        if heading is not None:
+            _flush()
+            lvl, title = heading
+            all_headings.append(title)
+            while path_stack and path_stack[-1][0] >= lvl:
+                path_stack.pop()
+            path_stack.append((lvl, title))
+            continue
+        cleaned = _DECORATIVE_RUN_RE.sub(" - ", ln)
+        cleaned = re.sub(r"[ \t]{2,}", " ", cleaned).strip(" -")
+        if cleaned:
+            buf.append(cleaned)
+    _flush()
+
+    if not sections and all_headings:
+        # heading-only list page (e.g. research groups or departments index): keep headings as body
+        unique_headings = list(dict.fromkeys(h for h in all_headings if fold(h) != fold(resolved_title)))
+        heading_body = "\n".join(unique_headings or all_headings)
+        sections.append(([], heading_body))
+
+    if not sections:
+        return []
+
+    out: list[StructuredChunk] = []
+    for sec_path, sec_body in sections:
+        header = _build_contextual_header(resolved_title, sec_path)
+        prefix = f"[{header}]\n" if header else ""
+        curr_sec = sec_path[-1] if sec_path else resolved_title
+        if len(sec_body) <= section_max_chars:
+            pieces = [sec_body]
+        else:
+            pieces = chunk_text(sec_body, size=subchunk_chars, overlap=overlap)
+        for piece in pieces:
+            out.append(
+                StructuredChunk(
+                    text=f"{prefix}{piece}",
+                    doc_title=resolved_title,
+                    current_section=curr_sec,
+                    section_path=list(sec_path),
+                )
+            )
+    return out
+
+
+def _bm25_tokens(text: str) -> list[str]:
+    return re.findall(r"\w+", _canonicalize_for_embed(text))
+
+
+class BM25Index:
+    """in-memory Okapi BM25 index built over canonicalised chunk tokens."""
+
+    def __init__(self, texts: list[str], k1: float = 1.5, b: float = 0.75) -> None:
+        self.k1 = k1
+        self.b = b
+        self.n_docs = len(texts)
+        self.doc_lens: list[int] = []
+        self.tfs: list[Counter[str]] = []
+        df: Counter[str] = Counter()
+        total_len = 0
+        for txt in texts:
+            toks = _bm25_tokens(txt)
+            self.doc_lens.append(len(toks))
+            total_len += len(toks)
+            counts = Counter(toks)
+            self.tfs.append(counts)
+            for term in counts:
+                df[term] += 1
+        self.avgdl = (total_len / self.n_docs) if self.n_docs else 1.0
+        self.idf: dict[str, float] = {
+            term: math.log((self.n_docs - freq + 0.5) / (freq + 0.5) + 1.0)
+            for term, freq in df.items()
+        }
+
+    def score_all(self, query: str) -> list[float]:
+        if self.n_docs == 0:
+            return []
+        q_toks = list(dict.fromkeys(_bm25_tokens(query)))
+        if not q_toks:
+            return [0.0] * self.n_docs
+        scores = [0.0] * self.n_docs
+        for idx, counts in enumerate(self.tfs):
+            dl = self.doc_lens[idx]
+            norm_denom = self.k1 * (1.0 - self.b + self.b * (dl / self.avgdl))
+            total = 0.0
+            for term in q_toks:
+                tf = counts.get(term, 0)
+                if tf <= 0:
+                    continue
+                idf = self.idf.get(term, 0.0)
+                total += idf * (tf * (self.k1 + 1.0)) / (tf + norm_denom)
+            scores[idx] = total
+        return scores
+
+
+def _get_academic_embedder():
+    """lazy-load multilingual-e5-small on CPU when installed and enabled; returns None otherwise."""
+    global _ACADEMIC_EMBEDDER, _ACADEMIC_EMBEDDER_FAILED
+    backend = os.getenv("ACADEMIC_EMBED_BACKEND", "").strip().lower()
+    if backend == "hash":
+        return None
+    if os.getenv("PYTEST_CURRENT_TEST") and backend != "e5":
+        return None
+    if _ACADEMIC_EMBEDDER is not None:
+        return _ACADEMIC_EMBEDDER
+    if _ACADEMIC_EMBEDDER_FAILED:
+        return None
+    with _EMBEDDER_LOCK:
+        if _ACADEMIC_EMBEDDER is not None:
+            return _ACADEMIC_EMBEDDER
+        if _ACADEMIC_EMBEDDER_FAILED:
+            return None
+        try:
+            from sentence_transformers import SentenceTransformer  # type: ignore[import-not-found]
+
+            _ACADEMIC_EMBEDDER = SentenceTransformer(ACADEMIC_EMBED_MODEL, device="cpu")
+        except Exception:
+            _ACADEMIC_EMBEDDER_FAILED = True
+            return None
+    return _ACADEMIC_EMBEDDER
+
+
+def _get_academic_reranker():
+    """lazy-load multilingual Cross-Encoder on CPU when installed and enabled; returns None otherwise."""
+    global _ACADEMIC_RERANKER, _ACADEMIC_RERANKER_FAILED
+    backend = os.getenv("ACADEMIC_RERANKER_BACKEND", "").strip().lower()
+    if backend in {"off", "none", "disabled"}:
+        return None
+    if os.getenv("PYTEST_CURRENT_TEST") and backend != "cross-encoder":
+        return None
+    if _ACADEMIC_RERANKER is not None:
+        return _ACADEMIC_RERANKER
+    if _ACADEMIC_RERANKER_FAILED:
+        return None
+    with _RERANKER_LOCK:
+        if _ACADEMIC_RERANKER is not None:
+            return _ACADEMIC_RERANKER
+        if _ACADEMIC_RERANKER_FAILED:
+            return None
+        try:
+            from sentence_transformers import CrossEncoder  # type: ignore[import-not-found]
+
+            _ACADEMIC_RERANKER = CrossEncoder(ACADEMIC_RERANKER_MODEL, device="cpu")
+        except Exception:
+            _ACADEMIC_RERANKER_FAILED = True
+            return None
+    return _ACADEMIC_RERANKER
+
+
+def rerank_academic_pairs(query: str, texts: list[str]) -> list[float] | None:
+    """score (query, chunk) pairs with multilingual Cross-Encoder and normalize logits to (0, 1)."""
+    if not texts:
+        return []
+    reranker = _get_academic_reranker()
+    if reranker is None:
+        return None
+    try:
+        raw_scores = reranker.predict([(query, t) for t in texts])
+        return [
+            1.0 / (1.0 + math.exp(-max(-20.0, min(20.0, float(x)))))
+            for x in raw_scores
+        ]
+    except Exception:
+        return None
+
+
+def embed_academic_batch(texts: list[str], *, is_query: bool = False) -> tuple[list[list[float]], str]:
+    """embed texts with multilingual-e5-small ('query:'/'passage:') or fall back to feature-hash-512."""
+    if not texts:
+        return [], "feature-hash-512"
+    embedder = _get_academic_embedder()
+    if embedder is not None:
+        prefix = "query: " if is_query else "passage: "
+        inputs = [f"{prefix}{t}" for t in texts]
+        try:
+            vecs = embedder.encode(inputs, normalize_embeddings=True)
+            return ([list(map(float, row)) for row in vecs], ACADEMIC_EMBED_MODEL)
+        except Exception:
+            pass
+    return ([embed(t) for t in texts], "feature-hash-512")
+
+
+def embed_academic(text: str, *, is_query: bool = False) -> tuple[list[float], str]:
+    """embed one academic text and return (vector, model_tag)."""
+    vecs, model_tag = embed_academic_batch([text], is_query=is_query)
+    return (vecs[0] if vecs else [0.0] * EMBED_DIM), model_tag
+
+
+@dataclass
 class Hit:
     text: str
     score: float
     source: str
+    section: str = ""
 
 
 @contextmanager
@@ -230,7 +523,7 @@ def _file_lock(lock_path: Path):
 
 
 class VectorIndex:
-    """per-owner vector store persisted as a local utf-8 json file."""
+    """per-owner vector store persisted as a local utf-8 json file with mtime cache and BM25 index."""
 
     _lock = threading.Lock()
 
@@ -238,7 +531,7 @@ class VectorIndex:
         self.owner_id = owner_id
         self.path = (directory or RAG_DIR) / f"owner_{int(owner_id)}.idx"
         self._lock_path = self.path.with_suffix(".idx.lock")
-        self._items: list[dict] = self._load()
+        self._items, self._bm25 = self._load_cached()
 
     def _load(self) -> list[dict]:
         if not self.path.is_file():
@@ -253,6 +546,25 @@ class VectorIndex:
             return []
         return loaded
 
+    def _load_cached(self) -> tuple[list[dict], BM25Index]:
+        if not self.path.is_file():
+            return [], BM25Index([])
+        try:
+            resolved = self.path.resolve()
+            st = self.path.stat()
+            sig = (st.st_mtime_ns, st.st_size)
+        except OSError:
+            return [], BM25Index([])
+        with _CACHE_LOCK:
+            cached = _INDEX_CACHE.get(resolved)
+            if cached is not None and cached[0] == sig[0] and cached[1] == sig[1]:
+                return cached[2], cached[3]
+        loaded = self._load()
+        bm25 = BM25Index([str(i.get("text", "")) for i in loaded])
+        with _CACHE_LOCK:
+            _INDEX_CACHE[resolved] = (sig[0], sig[1], loaded, bm25)
+        return loaded, bm25
+
     def _save(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         payload = json.dumps(self._items, ensure_ascii=False)
@@ -263,12 +575,23 @@ class VectorIndex:
                 fh.flush()
                 os.fsync(fh.fileno())
             os.replace(tmp_path, self.path)
+            self._bm25 = BM25Index([str(i.get("text", "")) for i in self._items])
+            st = self.path.stat()
+            with _CACHE_LOCK:
+                _INDEX_CACHE[self.path.resolve()] = (st.st_mtime_ns, st.st_size, self._items, self._bm25)
         except Exception:
             tmp_path.unlink(missing_ok=True)
             raise
 
     def __len__(self) -> int:
         return len(self._items)
+
+    def uses_dense_model(self) -> bool:
+        """true when stored chunks were embedded with a neural model such as multilingual-e5-small."""
+        return any(
+            "e5" in str(i.get("embed_model", "")).lower() or len(i.get("vec") or ()) != EMBED_DIM
+            for i in self._items[:5]
+        )
 
     def replace_source(self, source: str, chunks: list[str]) -> int:
         """re-import safe: drop all chunks previously indexed from `source`, then add the new ones."""
@@ -287,6 +610,41 @@ class VectorIndex:
                     added += 1
             self._save()
         return added
+
+    def replace_structured_sources_batch(
+        self,
+        source_chunks: list[tuple[str, list[StructuredChunk]]],
+        *,
+        use_academic_embedder: bool = True,
+    ) -> int:
+        """batch replace structure-aware chunks with section metadata and E5/hash embeddings."""
+        target_sources = {src for src, _ in source_chunks}
+        flat_items: list[tuple[str, StructuredChunk]] = [
+            (src, chunk) for src, chunks in source_chunks for chunk in chunks
+        ]
+        texts = [chunk.text for _, chunk in flat_items]
+        if use_academic_embedder:
+            vecs, model_tag = embed_academic_batch(texts, is_query=False)
+        else:
+            vecs, model_tag = [embed(t) for t in texts], "feature-hash-512"
+
+        with self._lock, _file_lock(self._lock_path):
+            self._items = self._load()
+            self._items = [i for i in self._items if i["source"] not in target_sources]
+            for (src, chunk), vec in zip(flat_items, vecs):
+                self._items.append(
+                    {
+                        "source": src,
+                        "doc_title": chunk.doc_title,
+                        "current_section": chunk.current_section,
+                        "section_path": chunk.section_path,
+                        "embed_model": model_tag,
+                        "text": chunk.text,
+                        "vec": vec,
+                    }
+                )
+            self._save()
+        return len(flat_items)
 
     def drop_sources_starting_with(self, prefix: str) -> int:
         """remove every chunk whose source name starts with `prefix`; returns how many were removed."""
@@ -310,11 +668,59 @@ class VectorIndex:
     def clear(self) -> None:
         with self._lock, _file_lock(self._lock_path):
             self._items = []
+            self._bm25 = BM25Index([])
+            try:
+                resolved = self.path.resolve()
+                with _CACHE_LOCK:
+                    _INDEX_CACHE.pop(resolved, None)
+            except OSError:
+                pass
             self.path.unlink(missing_ok=True)
+
+    def search_bm25(self, query: str, k: int = 5) -> list[Hit]:
+        if not self._items:
+            return []
+        scores = self._bm25.score_all(query)
+        hits = [
+            Hit(i["text"], sc, i["source"], section=str(i.get("current_section", "")))
+            for i, sc in zip(self._items, scores)
+            if sc > 0.0
+        ]
+        return sorted(hits, key=lambda h: h.score, reverse=True)[:k]
+
+    def search_dense(self, query: str, k: int = 5) -> list[Hit]:
+        if not self._items:
+            return []
+        if self.uses_dense_model() and _get_academic_embedder() is not None:
+            q, _ = embed_academic(query, is_query=True)
+        else:
+            q = embed(query)
+        q_len = len(q)
+        scored = [
+            Hit(
+                i["text"],
+                sum(a * b for a, b in zip(q, i["vec"])),
+                i["source"],
+                section=str(i.get("current_section", "")),
+            )
+            for i in self._items
+            if len(i.get("vec") or ()) == q_len
+        ]
+        return sorted(scored, key=lambda h: h.score, reverse=True)[:k]
 
     def search(self, query: str, k: int = 3) -> list[Hit]:
         q = embed(query)
-        scored = [Hit(i["text"], sum(a * b for a, b in zip(q, i["vec"])), i["source"]) for i in self._items]
+        q_len = len(q)
+        scored = [
+            Hit(
+                i["text"],
+                sum(a * b for a, b in zip(q, i["vec"])),
+                i["source"],
+                section=str(i.get("current_section", "")),
+            )
+            for i in self._items
+            if len(i.get("vec") or ()) == q_len
+        ]
         return sorted(scored, key=lambda h: h.score, reverse=True)[:k]
 
 
@@ -367,6 +773,52 @@ def index_timetable_rows(owner_id: int, batch_id: str, rows: list, replace_previ
         index.drop_sources_starting_with(TIMETABLE_SOURCE_PREFIX)
     chunks = chunk_text(chr(10).join(describe_timetable_row(r) for r in rows))
     return index.replace_source(f"{TIMETABLE_SOURCE_PREFIX}{batch_id}", chunks) if chunks else 0
+
+
+def is_academic_e5_active(owner_id: int, directory: Path | None = None) -> bool:
+    """true when the academic index stores dense E5 vectors and the local E5 embedder is active."""
+    if _get_academic_embedder() is None:
+        return False
+    return VectorIndex(owner_id, directory).uses_dense_model()
+
+
+def retrieve_bm25(
+    owner_id: int,
+    query: str,
+    k: int = 5,
+    directory: Path | None = None,
+) -> list[Hit]:
+    """top-k BM25 chunks exceeding BM25_MIN_SCORE."""
+    index = VectorIndex(owner_id, directory)
+    if len(index) == 0:
+        return []
+    return [h for h in index.search_bm25(query, k) if h.score >= BM25_MIN_SCORE]
+
+
+def retrieve_dense(
+    owner_id: int,
+    query: str,
+    k: int = 5,
+    directory: Path | None = None,
+    log_misses: bool = True,
+) -> list[Hit]:
+    """top-k dense chunks using E5 (threshold 0.72) when available, else feature-hash-512 (0.22)."""
+    index = VectorIndex(owner_id, directory)
+    if len(index) == 0:
+        return []
+    use_e5 = index.uses_dense_model() and _get_academic_embedder() is not None
+    threshold = ACADEMIC_DENSE_MIN_SCORE if use_e5 else MIN_SCORE
+    hits = [h for h in index.search_dense(query, k) if h.score >= threshold]
+    if not hits and log_misses:
+        best = index.search_dense(query, 1)
+        log_ai_failure(
+            "RAG_LOW_SCORE" if best else "RAG_EMPTY_RETRIEVAL",
+            query,
+            f"best score {best[0].score:.3f} < {threshold}" if best else "empty index",
+            user_id=owner_id,
+            retrieved_context=[b.text for b in best],
+        )
+    return hits
 
 
 def retrieve(owner_id: int, query: str, k: int = 3, directory: Path | None = None,

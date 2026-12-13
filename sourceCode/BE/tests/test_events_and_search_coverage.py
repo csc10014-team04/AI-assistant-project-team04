@@ -1836,6 +1836,181 @@ def test_recurring_events_conflicts_program_lock_and_queue_isolation(client, db_
     assert [t["title"] for t in listed] == ["Backlog Lab Report"]
 
 
+def test_priority_queue_no_ai_infer_and_optional_deadline(client):
+    from datetime import timedelta
+    from database import VN_TZ
+
+    u = _register(client, "prio_dl_user")
+    today = datetime.now(VN_TZ).date()
+    dl_soon = (today + timedelta(days=1)).isoformat()
+    dl_later = (today + timedelta(days=3)).isoformat()
+
+    # 1. omitting priority defaults to 3 (DEFAULT) without AI inference even on urgent wording
+    t_no_dl = client.post(
+        "/api/v1/tasks",
+        headers=u["h"],
+        json={"title": "nộp bài gấp", "duration_minutes": 60},
+    )
+    assert t_no_dl.status_code == 201, t_no_dl.text
+    b_no_dl = t_no_dl.json()
+    assert b_no_dl["priority"] == 3 and b_no_dl["priority_source"] == "DEFAULT"
+    assert b_no_dl["deadline"] is None
+
+    # 2. within same priority, tasks with earlier deadlines precede later/null deadlines
+    t_later = client.post(
+        "/api/v1/tasks",
+        headers=u["h"],
+        json={"title": "Task later", "duration_minutes": 60, "priority": 2, "deadline": dl_later},
+    )
+    t_soon = client.post(
+        "/api/v1/tasks",
+        headers=u["h"],
+        json={"title": "Task soon", "duration_minutes": 60, "priority": 2, "deadline": dl_soon},
+    )
+    assert t_later.status_code == 201 and t_soon.status_code == 201
+    listed = client.get("/api/v1/tasks", headers=u["h"]).json()
+    assert [t["title"] for t in listed] == ["Task soon", "Task later", "nộp bài gấp"]
+
+    # 3. batch scheduling respects task deadline (never places past deadline)
+    sched = client.post(
+        "/api/v1/tasks/schedule",
+        headers=u["h"],
+        json={"window_start": dl_soon, "window_end": dl_later},
+    )
+    assert sched.status_code == 200, sched.text
+    by_title = {p["task_title"]: p for p in sched.json()["proposals"]}
+    assert by_title["Task soon"]["end_time"][:10] <= dl_soon
+    assert by_title["Task later"]["end_time"][:10] <= dl_later
+
+
+def test_academic_structure_chunking_bm25_cache_and_e5_skip_translation(tmp_path, monkeypatch):
+    # 1. structure-aware chunking isolates chapters, keeps short sections whole, and adds contextual headers
+    md = (
+        "---\n"
+        'title: "Quy chế đào tạo HCMUS"\n'
+        "---\n"
+        "## Chương 1: Quy định chung\n"
+        "Đoạn cuối của Chương 1 nói về cảnh báo học vụ và điều kiện dự thi.\n"
+        "## Chương 2: Chuẩn đầu ra\n"
+        + ("Ngành Kỹ thuật phần mềm yêu cầu 138 tín chỉ tích lũy. " * 12)
+    )
+    chunks = rag.chunk_markdown_structured(md, section_max_chars=200, subchunk_chars=180, overlap=40)
+    assert len(chunks) >= 3
+    ch1_chunks = [c for c in chunks if c.current_section == "Chương 1: Quy định chung"]
+    ch2_chunks = [c for c in chunks if c.current_section == "Chương 2: Chuẩn đầu ra"]
+    assert len(ch1_chunks) == 1
+    assert "Chuẩn đầu ra" not in ch1_chunks[0].text and "138 tín chỉ" not in ch1_chunks[0].text
+    assert all("cảnh báo học vụ" not in c.text for c in ch2_chunks)
+    assert all(c.text.startswith("[Quy chế đào tạo HCMUS > Chương 2: Chuẩn đầu ra]\n") for c in ch2_chunks)
+    assert ch2_chunks[-1].section_path == ["Chương 2: Chuẩn đầu ra"]
+
+    # 2. Okapi BM25 scores rare domain token ('baoluu123') higher than ubiquitous filler ('sinh vien')
+    bm = rag.BM25Index([
+        "sinh vien chuong trinh dao tao chung",
+        "sinh vien chuong trinh dao tao bao luu ket qua baoluu123",
+    ])
+    scores = bm.score_all("sinh vien baoluu123")
+    assert scores[1] > scores[0] and scores[1] > 0.0
+
+    # 3. mtime cache hits on repeated reads and invalidates cleanly after replacement
+    rag_dir = tmp_path / "rag"
+    idx = rag.VectorIndex(0, directory=rag_dir)
+    idx.replace_structured_sources_batch([("https://hcmus.edu.vn/qc", chunks)], use_academic_embedder=False)
+    resolved = idx.path.resolve()
+    assert resolved in rag._INDEX_CACHE
+    calls = {"read": 0}
+    orig_load = rag.VectorIndex._load
+
+    def _counting_load(self):
+        calls["read"] += 1
+        return orig_load(self)
+
+    monkeypatch.setattr(rag.VectorIndex, "_load", _counting_load)
+    _ = rag.retrieve_bm25(0, "cảnh báo học vụ", k=3, directory=rag_dir)
+    assert calls["read"] == 0
+    monkeypatch.undo()
+
+    # 4. mocked multilingual-e5-small enforces query/passage prefixes and skips LLM keyword translation
+    recorded_inputs: list[list[str]] = []
+
+    class _FakeE5:
+        def encode(self, texts, normalize_embeddings=True):
+            recorded_inputs.append(list(texts))
+            return [[1.0 if i == 0 else 0.0 for i in range(384)] for _ in texts]
+
+    monkeypatch.setattr(rag, "_get_academic_embedder", lambda: _FakeE5())
+    e5_dir = tmp_path / "rag_e5"
+    idx_e5 = rag.VectorIndex(0, directory=e5_dir)
+    idx_e5.replace_structured_sources_batch(
+        [("https://hcmus.edu.vn/grad", [rag.StructuredChunk(text="[Quy chế]\nĐiều kiện xét tốt nghiệp", doc_title="Quy chế", current_section="Tốt nghiệp", section_path=["Tốt nghiệp"])])],
+        use_academic_embedder=True,
+    )
+    assert recorded_inputs[-1][0].startswith("passage: ")
+    assert rag.is_academic_e5_active(0, directory=e5_dir) is True
+
+    translate_called = {"n": 0}
+    monkeypatch.setattr(
+        search_engine,
+        "_translate_query_to_vietnamese_keywords",
+        lambda *a, **kw: translate_called.__setitem__("n", translate_called["n"] + 1) or "",
+    )
+    res_en = search_engine.ask_academic_knowledge_base(
+        "graduation requirements",
+        db=None,
+        user_id=1,
+        directory=e5_dir,
+        client=httpx.Client(
+            transport=httpx.MockTransport(
+                lambda _req: httpx.Response(200, json={"choices": [{"message": {"content": "Cần đủ điều kiện tốt nghiệp."}}]})
+            )
+        ),
+    )
+    assert translate_called["n"] == 0
+    assert any(inp.startswith("query: ") for batch in recorded_inputs[1:] for inp in batch)
+    assert res_en["citations"]
+    assert res_en["fallback_mode"] is False
+
+    # 5. Union (top-5 per source, max 15 pairs) -> mocked Multilingual Cross-Encoder reranking
+    recorded_pairs: list[tuple[str, str]] = []
+
+    class _FakeCrossEncoder:
+        def predict(self, pairs):
+            recorded_pairs.extend(pairs)
+            return [4.0 if "138 tín chỉ" in doc else -1.0 for _q, doc in pairs]
+
+    monkeypatch.setattr(rag, "_get_academic_reranker", lambda: _FakeCrossEncoder())
+    structured_pool = [
+        rag.Hit(text=f"Bản ghi cấu trúc số {i}", score=0.95 - i * 0.01, source="https://fit.hcmus.edu.vn/s")
+        for i in range(6)
+    ]
+    bm25_pool = [
+        rag.Hit(text=f"Đoạn BM25 số {i}", score=5.0 - i * 0.2, source="https://hcmus.edu.vn/b")
+        for i in range(6)
+    ]
+    dense_pool = [
+        rag.Hit(text=structured_pool[0].text, score=0.88, source="https://fit.hcmus.edu.vn/s"),
+        rag.Hit(text="Đoạn dense số 1", score=0.85, source="https://hcmus.edu.vn/d1"),
+        rag.Hit(text="Đoạn dense số 2", score=0.84, source="https://hcmus.edu.vn/d2"),
+        rag.Hit(text="Đoạn dense số 3", score=0.83, source="https://hcmus.edu.vn/d3"),
+        rag.Hit(text="[Quy chế > Tốt nghiệp]\nNgành KTPM cần đủ 138 tín chỉ tích lũy.", score=0.79, source="https://hcmus.edu.vn/d4"),
+        rag.Hit(text="Đoạn dense vượt top-5", score=0.75, source="https://hcmus.edu.vn/d5"),
+    ]
+    reranked = search_engine._rank_academic_candidates(
+        "điều kiện tốt nghiệp 138 tín chỉ",
+        structured_pool,
+        bm25_pool,
+        dense_pool,
+        top_k=3,
+    )
+    assert len(recorded_pairs) <= 15
+    assert all(q == "điều kiện tốt nghiệp 138 tín chỉ" for q, _ in recorded_pairs)
+    assert len({doc for _, doc in recorded_pairs}) == len(recorded_pairs)
+    assert all("Đoạn dense vượt top-5" not in doc for _, doc in recorded_pairs)
+    assert len(reranked) == 3
+    assert "138 tín chỉ" in reranked[0].text
+    assert reranked[0].score > 0.9
+
+
 
 
 

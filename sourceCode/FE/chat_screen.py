@@ -64,12 +64,13 @@ WEEKDAYS_EN = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
 # WIDGET DÙNG CHUNG
 # ==============================================================================
 class SlotSelectionItem(MDBoxLayout):
-    """Một dòng khung giờ trống cho phép chọn bằng Checkbox"""
+    """one free slot row selectable with checkbox and optional ranking badges"""
     def __init__(self, slot_data, group_name, **kwargs):
         super().__init__(**kwargs)
         self.orientation = 'horizontal'
+        tags = slot_data.get("reason_tags") or []
         self.size_hint_y = None
-        self.height = dp(45)
+        self.height = dp(58) if tags else dp(45)
         self.spacing = dp(10)
         self.slot_data = slot_data
         
@@ -89,11 +90,32 @@ class SlotSelectionItem(MDBoxLayout):
         except Exception:
             time_str = str(slot_data)
         
-        self.lbl = MDLabel(
-            text=time_str, pos_hint={'center_y': .5},
-            font_style="Body", role="medium"
-        )
-        self.add_widget(self.lbl)
+        if tags:
+            text_box = MDBoxLayout(orientation='vertical', size_hint_y=None, height=dp(44), pos_hint={'center_y': .5}, spacing=dp(1))
+            self.lbl = MDLabel(
+                text=time_str,
+                font_style="Body", role="medium",
+                size_hint_y=None, height=dp(24),
+            )
+            badge_lbl = MDLabel(
+                text=" | ".join(tags[:3]),
+                font_style="Label", role="small",
+                theme_text_color="Custom",
+                text_color=BLUE_COLOR if "Best fit" in tags else GRAY_TEXT,
+                halign="left",
+                shorten=True,
+                shorten_from="right",
+                size_hint_y=None, height=dp(18),
+            )
+            text_box.add_widget(self.lbl)
+            text_box.add_widget(badge_lbl)
+            self.add_widget(text_box)
+        else:
+            self.lbl = MDLabel(
+                text=time_str, pos_hint={'center_y': .5},
+                font_style="Body", role="medium"
+            )
+            self.add_widget(self.lbl)
 
 
 class NavTab(ButtonBehavior, MDBoxLayout):
@@ -561,7 +583,7 @@ class ManualFallbackModal(ModalView):
         elif slots:
             self.lbl_slots_header.text = (
                 "CACHED OFFLINE SLOTS (may be outdated):" if offline_cached
-                else "AVAILABLE TIME SLOTS THIS WEEK:"
+                else "RECOMMENDED TIME SLOTS (RANKED):"
             )
             grouped = []
             day_map = {}
@@ -2032,7 +2054,16 @@ class ChatAssistantScreen(MDScreen):
         return card, _mark_closed
 
     def _trigger_fallback_ui(self, title, duration, slots, busy=True, window=None, retry_window=None):
-        slots = slice_slots_to_duration(slots or [], int(duration or 60), requested_window=window)
+        raw_slots = slots or []
+        has_be_ranking = any(
+            isinstance(s, dict) and (s.get("reason_tags") or s.get("score") is not None)
+            for s in raw_slots
+        )
+        slots = (
+            list(raw_slots)
+            if has_be_ranking
+            else slice_slots_to_duration(raw_slots, int(duration or 60), requested_window=window)
+        )
         self.append_ai_message(
             "AI Assistant is busy. Use the card below to pick a free time slot."
             if busy else "Please select a free slot using the card below:"

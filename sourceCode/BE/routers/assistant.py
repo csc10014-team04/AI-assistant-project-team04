@@ -60,6 +60,40 @@ class FallbackSlotOut(BaseModel):
     start_time: str
     end_time: str
     duration_minutes: int
+    score: float | None = None
+    reason_tags: list[str] = Field(default_factory=list)
+
+
+def _build_slot_reason_tags(
+    cand: TimeSlot,
+    gap: TimeSlot,
+    prefer: str | None,
+    avoid: str | None,
+    daily_busy_minutes: dict[date, int] | None,
+    deadline_dt: datetime | None,
+    is_top: bool,
+) -> list[str]:
+    """derive up to 3 plain-language badges from the 35-point scoring criteria."""
+    tags: list[str] = []
+    if is_top:
+        tags.append("Best fit")
+    tod_tier = proposal_svc._score(cand, prefer, avoid)
+    if prefer and tod_tier == 0.0:
+        tags.append(f"Matches {prefer}")
+    elif avoid and tod_tier == 3.0:
+        tags.append(f"Avoided {avoid}")
+    busy = (daily_busy_minutes or {}).get(cand.start.date(), 0)
+    if busy <= 180:
+        tags.append("Light day")
+    elif busy >= 360:
+        tags.append("Busy day")
+    if deadline_dt is not None and (deadline_dt - cand.end).total_seconds() >= 24 * 3600:
+        tags.append("Safe before deadline")
+    left_min = max(0.0, (cand.start - gap.start).total_seconds() / 60.0)
+    right_min = max(0.0, (gap.end - cand.end).total_seconds() / 60.0)
+    if (left_min == 0.0 or left_min >= 60.0) and (right_min == 0.0 or right_min >= 60.0):
+        tags.append("Clean fit")
+    return tags[:3]
 
 
 def _slice_fallback_slots(
@@ -68,11 +102,18 @@ def _slice_fallback_slots(
     requested_start: str | None = None,
     requested_end: str | None = None,
     limit: int = 20,
+    *,
+    prefer: str | None = None,
+    avoid: str | None = None,
+    daily_busy_minutes: dict[date, int] | None = None,
+    deadline_dt: datetime | None = None,
+    reference_date: date | None = None,
 ) -> list[FallbackSlotOut]:
-    """slice whole-day free gaps into concrete blocks matching requested duration (and optional clock window)."""
+    """slice free gaps into duration-matched blocks ranked by the 35-point scorer."""
     dur = max(15, int(duration_minutes or 60))
     dur_td = timedelta(minutes=dur)
-    out: list[FallbackSlotOut] = []
+    candidate_cap = max(limit * 3, 60)
+    candidates: list[tuple[TimeSlot, TimeSlot]] = []
 
     if requested_start and requested_end:
         try:
@@ -80,6 +121,7 @@ def _slice_fallback_slots(
             eh, em = map(int, requested_end.split(":"))
             for slot in raw_slots:
                 gs, ge = from_db_to_vn(slot.start), from_db_to_vn(slot.end)
+                gap_vn = TimeSlot(gs, ge)
                 ws = gs.replace(hour=sh, minute=sm, second=0, microsecond=0)
                 we = gs.replace(hour=eh, minute=em, second=0, microsecond=0)
                 if we <= ws:
@@ -91,32 +133,48 @@ def _slice_fallback_slots(
                 if we <= ws:
                     continue
                 cur, bound = max(gs, ws), min(ge, we)
-                while cur + dur_td <= bound and len(out) < limit:
-                    out.append(
-                        FallbackSlotOut(
-                            start_time=cur.isoformat(),
-                            end_time=(cur + dur_td).isoformat(),
-                            duration_minutes=dur,
-                        )
-                    )
+                while cur + dur_td <= bound and len(candidates) < candidate_cap:
+                    candidates.append((TimeSlot(cur, cur + dur_td), gap_vn))
                     cur += dur_td
         except (ValueError, TypeError):
-            out = []
-        if out:
-            return out
+            candidates = []
 
-    for slot in raw_slots:
-        cur, ge = from_db_to_vn(slot.start), from_db_to_vn(slot.end)
-        while cur + dur_td <= ge and len(out) < limit:
-            out.append(
-                FallbackSlotOut(
-                    start_time=cur.isoformat(),
-                    end_time=(cur + dur_td).isoformat(),
-                    duration_minutes=dur,
-                )
-            )
-            cur += dur_td
-    return out
+    if not candidates:
+        for slot in raw_slots:
+            gs, ge = from_db_to_vn(slot.start), from_db_to_vn(slot.end)
+            gap_vn = TimeSlot(gs, ge)
+            cur = gs
+            while cur + dur_td <= ge and len(candidates) < candidate_cap:
+                candidates.append((TimeSlot(cur, cur + dur_td), gap_vn))
+                cur += dur_td
+
+    scored: list[tuple[float, TimeSlot, TimeSlot]] = []
+    for cand, parent_gap in candidates:
+        val = proposal_svc.score_candidate_35(
+            cand,
+            parent_gap,
+            prefer,
+            avoid,
+            daily_busy_minutes=daily_busy_minutes,
+            deadline_dt=deadline_dt,
+            reference_date=reference_date,
+        )
+        if val > 0.0:
+            scored.append((val, cand, parent_gap))
+
+    scored.sort(key=lambda item: (-item[0], item[1].start.timestamp()))
+    return [
+        FallbackSlotOut(
+            start_time=cand.start.isoformat(),
+            end_time=cand.end.isoformat(),
+            duration_minutes=dur,
+            score=round(val, 2),
+            reason_tags=_build_slot_reason_tags(
+                cand, parent_gap, prefer, avoid, daily_busy_minutes, deadline_dt, is_top=(idx == 0)
+            ),
+        )
+        for idx, (val, cand, parent_gap) in enumerate(scored[:limit])
+    ]
 
 
 _MAX_CLASHES_SHOWN = 3
@@ -648,12 +706,23 @@ def understand(
                         duration_minutes=dur,
                         respect_preferences=True,
                     )
+                    daily_busy = proposal_svc._compute_daily_busy_minutes(db, current_user.id, ws_vn, we_vn)
+                    deadline_dt = (
+                        datetime.combine(result.deadline, time(23, 59, 59), tzinfo=VN_TZ)
+                        if result.deadline is not None
+                        else None
+                    )
                     available_slots = _slice_fallback_slots(
                         raw_slots,
                         dur,
                         requested_start=result.requested_start,
                         requested_end=result.requested_end,
                         limit=20,
+                        prefer=result.preferred_time_of_day,
+                        avoid=result.avoid_time_of_day,
+                        daily_busy_minutes=daily_busy,
+                        deadline_dt=deadline_dt,
+                        reference_date=start_date,
                     )
         elif result.intent == "unknown":
             result.fallback_mode = False
@@ -744,23 +813,3 @@ def reset_assistant_context(
 
 MAX_UPLOAD_BYTES = 10 * 1024 * 1024
 
-
-@router.post("/index-file")
-async def index_file(
-    file: UploadFile = File(...),
-    current_user: User = Depends(get_current_user),
-) -> dict[str, int | str]:
-    """
-    input: authenticated upload of a timetable pdf / image / text file.
-    core logic: extract text (pdf layer or OCR) -> chunk -> embed -> replace this file's chunks in the
-                caller's own encrypted vector index (re-upload of the same filename replaces, never duplicates).
-    output: number of chunks indexed; 422 when nothing readable was found.
-    """
-    data = await file.read(MAX_UPLOAD_BYTES + 1)
-    if len(data) > MAX_UPLOAD_BYTES:
-        raise HTTPException(413, "file too large (max 10 MB)")
-    try:
-        count = await run_in_threadpool(rag.ingest_file, current_user.id, data, file.filename or "upload")
-    except ValueError as exc:
-        raise HTTPException(422, str(exc)) from exc
-    return {"filename": file.filename or "upload", "chunks_indexed": count}
