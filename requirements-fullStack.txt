@@ -37,6 +37,7 @@ PyJWT>=2.8
 
 # --- AI client / RAG ---
 httpx>=0.27,<0.28            # calls to the vLLM server
+sentence-transformers>=3.0   # CPU dense retrieval (intfloat/multilingual-e5-small) for Academic Q&A
 psutil>=5.9                  # RAM telemetry (optional; sampler skips it if missing)
 
 # --- timetable file extraction (optional; parser degrades without them) ---

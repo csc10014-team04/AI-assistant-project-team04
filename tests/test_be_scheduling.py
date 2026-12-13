@@ -77,10 +77,10 @@ def _task(client, acc, title, minutes, **extra):
     return res.json()
 
 
-def test_SC06_priority_is_user_given_inferred_or_default(client, alice):
+def test_SC06_priority_is_user_given_or_default(client, alice):
     assert _task(client, alice, "đọc sách", 60, priority=2)["priority_source"] == "USER"
     urgent = _task(client, alice, "nộp bài gấp", 60)
-    assert urgent["priority"] == 1 and urgent["priority_source"] == "AI"
+    assert urgent["priority"] == 3 and urgent["priority_source"] == "DEFAULT"
     plain = _task(client, alice, "đọc sách", 60)
     assert plain["priority"] == 3 and plain["priority_source"] == "DEFAULT"
 

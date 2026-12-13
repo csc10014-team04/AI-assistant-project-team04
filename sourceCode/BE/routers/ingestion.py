@@ -793,15 +793,6 @@ def commit_import_endpoint(
         replace_previous_imports=payload.replace_previous_imports,
         profile_id=active_profile_id,
     )
-    try:
-        rag.index_timetable_rows(
-            current_user.id,
-            payload.import_batch_id,
-            resolved_domains,
-            replace_previous=payload.replace_previous_imports,
-        )
-    except Exception:
-        _logger.warning("Failed to index timetable batch %s for RAG", payload.import_batch_id, exc_info=True)
     still_active = set(db.scalars(
         select(Event.id).where(Event.owner_id == current_user.id, Event.deleted_at.is_(None),
                                Event.id.in_([row.event_id for row in alarms]))

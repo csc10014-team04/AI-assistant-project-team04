@@ -141,13 +141,13 @@ kèm hệ số suy giảm nhẹ theo số ngày trễ (`-0.5 * day_offset`) đ�
 
 ---
 
-## Phần 3: Kỹ thuật Xử lý trong Tính năng Tìm kiếm Thông tin (`Information Searching`) `[PIC: Khôi]`
+## Phần 3: Kỹ thuật Xử lý trong Tính năng Tìm kiếm Thông tin (`Information Searching` - `[Nhánh 1: Personal Schedule Query]`) `[PIC: Khôi]`
 
-### 3.1. Tìm kiếm Lai (Hybrid SQL + Vector Search) và Tư duy Không dùng LLM
+### 3.1. Tìm kiếm Lai (Hybrid SQL + Vector Search) và Tư duy Không dùng LLM (`[Nhánh 1]`)
 
-* **Vì sao Tra cứu Lịch cá nhân không gọi LLM?** Câu trả lời cho *"tuần sau mình thi môn gì"* phải chính xác tuyệt đối 100% theo dữ liệu thực trong DB. Nếu đưa cho LLM tự tóm tắt danh sách lịch, LLM có thể bỏ sót hoặc nhìn nhầm giờ/phòng. Vì vậy luồng Schedule Search dừng hẳn ở bước xếp hạng Vector rồi trả thẻ sự kiện có cấu trúc từ MySQL.
-* **Thứ tự 2 pha ([services/search_engine.py](services/search_engine.py#L538-L646)):**
-  1. **Pha SQL (Lọc cứng trước):** Truy vấn ngay những sự kiện thuộc đúng `owner_id`, chưa bị xóa mềm (`deleted_at IS NULL`), nằm trong khung thời gian, đúng `kind` và `room` (**CẦN CHÚ Ý**: nếu không mention đến `kind` hay `room` thì sao). Mục tiêu là vừa bảo mật chống xem chéo dữ liệu người khác (anti-IDOR), vừa thu hẹp tập candidates về đúng phạm vi cấu trúc.
+* **Vì sao `[Nhánh 1: Personal Schedule Query]` không gọi LLM?** Câu trả lời cho *"tuần sau mình thi môn gì"* phải chính xác tuyệt đối 100% theo dữ liệu thực trong DB. Nếu đưa cho LLM tự tóm tắt danh sách lịch, LLM có thể bỏ sót hoặc nhìn nhầm giờ/phòng. Vì vậy luồng Schedule Search dừng hẳn ở bước xếp hạng Vector rồi trả thẻ sự kiện có cấu trúc từ MySQL.
+* **Thứ tự 2 pha ([services/search_engine.py](services/search_engine.py)):**
+  1. **Pha SQL (Lọc cứng trước):** Truy vấn ngay những sự kiện thuộc đúng `owner_id`, chưa bị xóa mềm (`deleted_at IS NULL`), nằm trong khung thời gian; nếu người dùng có đề cập hoặc truyền `kind`/`room` thì gắn thêm điều kiện lọc tương ứng, còn không truyền thì bỏ qua ràng buộc đó. Mục tiêu là vừa bảo mật chống xem chéo dữ liệu người khác (anti-IDOR), vừa thu hẹp tập candidates về đúng phạm vi cấu trúc.
   2. **Pha Vector & Từ vựng (Xếp hạng ngữ nghĩa sau):** Nếu người dùng có từ khóa chủ đề (`keywords`), hệ thống tính điểm tương đồng giữa truy vấn và từng sự kiện ứng viên rồi sắp xếp giảm dần theo điểm và tăng dần theo thời gian.
 
 ### 3.2. Độ tương đồng Cosine & Cơ chế Vector 2 Tầng
@@ -168,62 +168,107 @@ kèm hệ số suy giảm nhẹ theo số ngày trễ (`-0.5 * day_offset`) đ�
 
 ---
 
-## Phần 4: Chuyên sâu về RAG - Tham chiếu Học liệu và Sổ tay Chẩn đoán `[PIC: Khôi]`
+## Phần 4: Chuyên sâu về RAG - `[Nhánh 2: Academic Affairs Q&A]` và Sổ tay Chẩn đoán `[PIC: Khôi]`
 
-### 4.1. Bản chất của RAG ("Bài thi mở sách" - Lab 6 CSC10014)
+### 4.1. Bản chất của RAG ("Bài thi mở sách" - Lab 6 CSC10014) & Đầu vào thực tế (`[Nhánh 2]`)
 
 Theo tài liệu thực hành *Lab 6 - Adding AI to the Assistant, Safely* của giảng viên TS. Lê Thanh Tùng:
 * Hỏi trực tiếp LLM giống như bắt sinh viên **thi đóng sách**: AI trả lời từ trí nhớ huấn luyện tổng quát nên không hề biết quy chế riêng của khoa/trường và có xu hướng **bịa thông tin mạch lạc** (hallucination).
-* **RAG (Retrieval-Augmented Generation)** biến bài toán thành **thi mở sách**: tìm đúng đoạn văn bản quy định liên quan trước, rồi đưa đoạn đó cho AI và buộc AI chỉ được tổng hợp câu trả lời từ nguồn vừa tìm thấy (hoặc nói *"không biết / tài liệu không đề cập"* nếu không có căn cứ).
-* Trong quy trình 4 khâu của RAG, **3 khâu là lập trình tất định** (tìm kiếm/truy xuất đoạn liên quan, kiểm tra ngưỡng để dừng sớm khi không có kết quả, và hậu kiểm trích dẫn/fallback) và **chỉ duy nhất khâu diễn đạt lại văn bản** là giao cho LLM.
+* **RAG (Retrieval-Augmented Generation)** biến bài toán thành **thi mở sách**: tìm đúng đoạn văn bản quy định liên quan trước, rồi đưa đoạn đó cho AI và buộc AI chỉ được tổng hợp câu trả lời từ nguồn vừa tìm thấy (hoặc dừng/nói *"không biết / chưa tìm thấy trong kho học vụ"* nếu không có căn cứ).
+* Trong quy trình 4 khâu của RAG, **3 khâu là lập trình tất định** (chuẩn bị/truy xuất đoạn liên quan, kiểm tra ngưỡng để dừng sớm khi không có kết quả, và hậu kiểm trích dẫn/fallback) và **chỉ duy nhất khâu diễn đạt lại văn bản** là giao cho LLM.
 
-### 4.2. Chia đoạn (Chunking) & Tìm kiếm Lai Học vụ trong Hệ thống
+**Phân tích đầu vào & Quy trình Tiền xử lý Offline trước khi `[Nhánh 2: Academic Affairs Q&A]` chạy (`database/UniInfo`):**
+* **Kho văn bản Markdown (`kb_crawler.py` -> `197` trang):** Thu thập công khai từ 7 website của HCMUS (`fit`: 47, `math`: 44, `fbb`: 43, `hcmus`: 23, `stsv`: 20, `ctda`: 10, `tuyensinh`: 10), tổng cộng **1,299,449 ký tự** với phân bố rất lệch: trung vị **2,635 ký tự/trang**, trang lớn nhất **508,078 ký tự**, và có 3 trang danh mục ngắn chỉ chứa các dòng tiêu đề. Các tệp PDF trên website bị bỏ qua.
+* **Tách tự động thành 2 nhóm bằng quy tắc tất định (`kb_extract.py` + `kb_load.py` song song `load_into_backend_kb.py`):**
+  * **Nhóm 1 -> `database/UniInfo/structured/*.json` -> MySQL `kb_*`:** [`kb_extract.py`](../Database/knowledgebase/crawler/kb_extract.py) dùng luật khớp URL và mẫu cấu trúc Markdown cố định để bóc tách 5 tệp JSON thực thể: trang giới thiệu chỉ định (`gioi-thieu-chung`, `gioi-thieu`, `ve-khoa-sinh-hoc-cong-nghe-sinh-hoc.html`) -> `faculties.json` (3); trang nhân sự (`thong-tin-doi-ngu`, `sau-dai-hoc/.../giang-vien`, `gioi-thieu/bcn-khoa`, `/gioi-thieu/doi-ngu-chuyen-mon`) dùng `TITLE_RE`, `HEAD_ROLE_RE`, `### Bộ môn`, `#### <title> <name>`, `###### <Họ tên>` -> `departments.json` (13) và `lecturers.json` (340); regex URL ngành cụ thể của `fit`/`math` -> `programs.json` (17); `nghien-cuu/nhom-nghien-cuu` (`###### <Tên nhóm>`) và `cong-bo-khoa-hoc` (heading năm + dòng `- ...`) -> `achievements.json` (454). [`kb_load.py`](../Database/knowledgebase/crawler/kb_load.py) nạp `index.json` (197 nguồn) vào `kb_sources` và 5 tệp JSON vào 5 bảng thực thể với `PENDING` mặc định (hoặc `APPROVED` khi chạy `--approve` / lúc `_bootstrap_academic_kb_if_empty` trong [`main.py`](main.py) gọi `approve=True`, còn `KbLecturer.is_active` mặc định `True`). Bảng `kb_courses` và `kb_course_lecturers` hiện có **0 dòng** vì danh sách môn học của trường nằm trong PDF (bị crawler HTML bỏ qua).
+  * **Nhóm 2 -> Kho văn bản `owner_0.idx` (`load_into_backend_kb.py`):** Toàn bộ **197 trang** Markdown được giữ nguyên phạm vi và đưa qua phân đoạn cấu trúc + đánh chỉ mục BM25/Dense vào `owner_0.idx` để trả lời câu hỏi quy chế, tuyển sinh, học phần, học phí.
+* **Biên giới bài toán (*Moderate Vocabulary Mismatch*):** Cài đặt hiện tại được thiết kế để giải quyết các câu hỏi học vụ có **độ lệch từ vựng vừa phải**: (1) lệch hình thức tiếng Việt (không dấu, teencode, mã môn tách khoảng trắng, viết tắt học vụ `dkhp`, `ctdt`, `clc`, `kltn`, `drl`...), (2) diễn đạt đồng nghĩa phổ thông hoặc song ngữ Anh-Việt nằm trong năng lực biểu diễn của `intfloat/multilingual-e5-small`, và (3) tra cứu thực thể chuẩn hóa trên `kb_*`.
 
-* **Chiến lược `chunk_text` hiện tại ([services/rag.py](services/rag.py#L132-L197)):**
-  * Đọc văn bản theo từng dòng không rỗng để **không bao giờ cắt ngang một dòng thời khóa biểu hoặc một dòng quy định ngắn**. Với các dòng dài vượt quá `CHUNK_CHARS = 400`, hàm `_split_long_line` chia theo ranh giới câu trước rồi mới chia theo khoảng trắng.
-  * Gom các đơn vị vào từng đoạn dài tối đa `CHUNK_CHARS = 400` ký tự; phần gối đầu `CHUNK_OVERLAP = 80` ký tự chỉ giữ lại trọn vẹn các đơn vị cuối cùng nằm gọn trong `80` ký tự để tránh cắt ngang giữa từ hoặc giữa câu.
-  * Mỗi chunk được lưu kèm tên nguồn (`source`) và vector 512 chiều trong tệp chỉ mục vector cục bộ (`VectorIndex`, tệp `owner_0.idx` hoặc thư mục `data/rag/academic_kb`).
-* **So sánh với chiến lược gắn siêu dữ liệu theo mục (`H26#5.3` trong Lab 6):** Trong Lab 6, tài liệu Markdown học vụ được chia **mỗi mục là một chunk** kèm metadata (`doc_id`, `title`, `version`, `owner`) để khi truy xuất có thể chỉ đích danh số hiệu văn bản, phiên bản và điều khoản gốc.
-* **Cách Hệ thống thực thi Hybrid RAG 6 bước ([services/search_engine.py](services/search_engine.py)):**
-  1. **Chốt chặn đầu vào:** Loại trừ lệnh xếp lịch (`is_scheduling_command` điều hướng sang `AI Assistant`) và câu hỏi lịch cá nhân gõ nhầm tab (`_is_personal_schedule_query` nhắc chuyển sang `My Schedule`, 0 gọi LLM).
-  2. **Bước 1 (Chuẩn hóa & Mở rộng câu hỏi):** Làm sạch chuỗi (`NFC`, bỏ ký tự điều khiển, cắt `500` ký tự), chuẩn hóa teencode, ghép mã môn tách chữ-số (`csc 10008 -> CSC10008`), bung viết tắt môn học và thuật ngữ học vụ/song ngữ (`_expand_kb_abbreviations`, bao gồm `dkhp`, `ctda`, `tcta`, `clc`, `kltn`, `drl`, `graduation`, `credits`, `cntt`...). Nếu câu hỏi là tiếng Anh thuần (`_is_english_academic_query`), gọi LLM dịch từ khóa ngắn với timeout `<= 4.0s`, kết nối TCP `<= 2.5s`, `max_tokens = 64` (ghi log tác vụ `academic_rag_translate`), hoặc rơi an toàn về từ điển tĩnh nếu lỗi/quá hạn.
-  3. **Bước 2-3 (Truy xuất Lai có cấu trúc + Vector & Lọc nhiễu có điều kiện):** Kho tri thức học vụ được tự nạp khi khởi động qua `_academic_seed_dirs()` trong [`main.py`](main.py) (hỗ trợ `ACADEMIC_KB_DATA_DIR` / `ACADEMIC_KB_CRAWLER_DIR` trong Docker cùng volume bền vững `backend_rag` / `backend_logs`). Hệ thống quét đồng thời 7 trong 8 bảng SQL `kb_*` (`KbSource`, `KbFaculty`, `KbDepartment`, `KbLecturer`, `KbProgram`, `KbCourse`, `KbAchievement`; trừ bảng nối `KbCourseLecturer`, các bảng nội dung lọc `APPROVED` và `KbLecturer` kiểm tra thêm `is_active`, còn `KbFaculty`/`KbSource` không có cột `review_status`) qua `_retrieve_structured_kb_hits` (khớp từ nguyên vẹn `_token_set`, ranh giới cụm từ `_contains_whole_phrase`, hỗ trợ tên một phần/đảo thứ tự và ưu tiên chức vụ theo bộ môn/khoa ở mức `0.96`) và kho vector học vụ cục bộ (`rag.retrieve(..., log_misses=True)` với `MIN_SCORE = 0.22`). Riêng với tra cứu thực thể trực tiếp ngắn (`_is_direct_entity_lookup`), hệ thống thu hẹp ngữ cảnh quanh `direct_entity_hits` (`>= 0.90`, tiền tố `"Giảng viên:"`/`"Học phần:"`) và giữ đoạn vector `>= 0.70` hoặc khớp đủ `sig_tokens`; kết quả hai nguồn được đan xen để lấy tối đa `top_k` trích dẫn, và dừng trước LLM nếu rỗng.
-  4. **Bước 4 (Đóng gói Ngữ cảnh giới hạn & Khóa phạm vi HCMUS):** Hàm `_pack_rag_context` ([services/search_engine.py#L992-L1007](services/search_engine.py#L992-L1007)) đánh số `[1], [2]...` trong giới hạn `MAX_RAG_CONTEXT_CHARS = 2400` ký tự ([services/search_engine.py#L812](services/search_engine.py#L812)); `ACADEMIC_RAG_SYSTEM_PROMPT` khóa phạm vi HCMUS, cấm nêu tên trường khác và yêu cầu gắn rõ khoa/chương trình khi trích dẫn con số.
-  5. **Bước 5-6 (Sinh câu trả lời qua vLLM & Hậu kiểm Từ chối/Fallback):** Gửi qua hàng đợi FIFO với `temperature = 0.1`. Bộ phát hiện `_is_academic_rag_refusal` phân biệt từ chối toàn phần (xóa `citations` để tránh lộ nguồn nhiễu) với trả lời bán phần có nội dung thực chất; nếu LLM từ chối sai trên tra cứu thực thể trực tiếp (`is_direct_lookup`), hệ thống trả thẳng dữ liệu `direct_entity_hits` đã xác thực. Nếu `vLLM` quá hạn hoặc sập, hệ thống bật `fallback_mode = True` với `answer` chỉ chứa thông báo trạng thái ngắn gọn (+ `ENGLISH_QUERY_VN_OUTPUT_NOTE` nếu hỏi tiếng Anh), còn trích đoạn gốc chỉ nằm một lần trong danh sách `citations` bên dưới.
+### 4.2. Phân rã Bài toán & Lý do Chọn Kỹ thuật cho `[Nhánh 2: Academic Affairs Q&A]`
 
-### 4.3. Sổ tay Chẩn đoán 2 Bước khi RAG Trả lời Dở (Theo Ghi chú Giảng viên)
+#### 1) Vì sao nâng cấp từ cắt cứng `400` ký tự sang `Structure-aware Chunking + Contextual Header`?
+* **Vấn đề khi dùng Fixed-size chunking thuần túy:** Với tài liệu dài tới `508,078` ký tự có cấu trúc phân cấp `Chương -> Điều -> Khoản`, việc đếm ký tự mù quáng tạo ra lỗi kinh điển *"300 ký tự cuối Chương 1 dính với 180 ký tự đầu Chương 2"*, làm nhiễu vector lẫn điểm BM25 và khiến LLM ghép nhầm điều kiện giữa hai chương.
+* **Cách giải quyết trong [`chunk_markdown_structured`](services/rag.py):**
+  1. Tách tài liệu theo ranh giới tiêu đề phân cấp (Markdown `#..######`, `Chương`, `Phần`, `Điều`, `Mục`, `I.`, hoặc tiêu đề viết hoa ngắn), giữ ngăn xếp đường dẫn mục `section_path` -> **tuyệt đối không gộp chéo nội dung hai section khác nhau**.
+  2. Nếu cả section `<= SECTION_MAX_CHARS (900)` ký tự -> giữ nguyên cả section thành **1 chunk trọn vẹn**. Nếu dài hơn -> mới gọi `chunk_text` chia nội bộ theo dòng/câu ở kích thước `SUBCHUNK_CHARS = 500` ký tự, gối đầu `CHUNK_OVERLAP = 80` ký tự.
+  3. Gắn **Contextual Header** `[<doc_title> > <current_section>]\n` vào đầu mọi chunk trước khi tính BM25 và vector. Nhờ vậy dù Chương 3 dài bị tách thành nhiều đoạn con, đoạn cuối vẫn giữ nguyên từ khóa tiêu đề chương trong cả vector lẫn chỉ mục từ khóa. (Với 3 trang danh mục chỉ có heading trong `fbb`/`fit`, hệ thống gộp danh sách heading duy nhất làm nội dung thay vì bỏ rỗng).
 
-Khi kiểm thử thấy hệ thống RAG trả lời sai, thiếu ý hoặc lạc đề, ta tuyệt đối không đoán mò mà kiểm tra tuần tự đúng **2 tầng** sau:
+#### 2) Vì sao kết hợp 3 luồng truy xuất (`MySQL kb_*` + `BM25Index` + `intfloat/multilingual-e5-small`)?
+* **Luồng A - MySQL `kb_*` (Exact Structured Entity Lookup):** Dùng cho thực thể ngắn (tên giảng viên trong 340 người, tên khoa/bộ môn/CTĐT) để trả kết quả chính xác với độ tin cậy cao (`>= 0.90`), tránh trộn lẫn thông tin giữa hai giảng viên cùng họ hoặc gần tên.
+* **Luồng B - Sparse `BM25Index` ($k_1 = 1.5, b = 0.75$):** Theo Robertson & Zaragoza (2009), BM25 tính trọng số IDF (từ hiếm như mã môn `CSC10008`, `"Điều 18"`, `"học bổng Lê Văn Thới"` được nhân trọng số rất cao, còn từ phổ biến như `"sinh viên"`, `"quy chế"` bị giảm nhiễu) và chuẩn hóa theo độ dài chunk ($b=0.75$). Điểm chuẩn `BM25_MIN_SCORE = 0.5`.
+* **Luồng C - Dense `intfloat/multilingual-e5-small` (Wang et al., 2024):** Vector 384 chiều có chuẩn hóa L2, dùng đúng tiền tố bất đối xứng của họ mô hình E5 (`"passage: "` khi nạp chỉ mục, `"query: "` khi tìm kiếm), ngưỡng `ACADEMIC_DENSE_MIN_SCORE = 0.72`.
+  * **Lợi ích kiến trúc trực tiếp:** Vì E5 đa ngữ căn chỉnh ngữ nghĩa tiếng Việt và tiếng Anh vào cùng không gian vector, hàm [`ask_academic_knowledge_base`](services/search_engine.py) kiểm tra `rag.is_academic_e5_active(...)` và **bỏ qua hoàn toàn bước gọi `vLLM` dịch từ khóa `EN->VN`** (`_translate_query_to_vietnamese_keywords`), triệt tiêu độ trễ `2.5-4s` và rủi ro dịch sai thuật ngữ học vụ.
+  * **Fallback an toàn theo môi trường:** Khi triển khai trên máy chưa cài `sentence-transformers` / PyTorch, `embed_academic_batch` tự động hạ cấp về `embed_model = "feature-hash-512"` (`MIN_SCORE = 0.22`) và giữ nguyên bước dịch `EN->VN` để hệ thống không bị sập lúc khởi động hoặc chạy test nhẹ.
 
-#### Bước 1: Kiểm tra Tầng Truy xuất (Retrieval Quality)
+#### 3) Bài toán Hợp nhất & Tái xếp hạng (`_rank_academic_candidates`: `Union -> Cross-Encoder`)
+* **Tại sao KHÔNG cộng tuyến tính thô $\alpha \cdot \text{BM25} + \beta \cdot \text{Cosine}$?** Điểm BM25 chạy trên miền không bị chặn `[0, +inf)` còn Cosine E5 nằm trong `[-1, 1]` (thực tế thường tập trung ở `[0.72, 0.90]`). Cộng hai đại lượng lệch thang đo (incommensurable scales) khiến một nguồn dễ áp đảo hoàn toàn nguồn kia khi đổi câu hỏi.
+* **Tại sao KHÔNG dùng RRF mà chốt `Union (Top-5/nguồn, max 15 cặp) -> Multilingual Cross-Encoder`?**
+  * **Hạn chế của RRF ($1/(k_0 + r)$):** RRF chỉ thực hiện phép cộng thứ hạng một cách cơ học dựa trên vị trí trong từng danh sách trả về, hoàn toàn không đọc nội dung câu hỏi hay nội dung đoạn văn bản, nên không phân biệt được sự khác nhau tinh tế về điều kiện, đối tượng áp dụng hoặc phủ định giữa các ứng viên ngang thứ hạng.
+  * **Cơ chế đã chốt trong [`_rank_academic_candidates`](services/search_engine.py) & [`rerank_academic_pairs`](services/rag.py) (Nogueira & Cho, 2019):**
+    1. Lấy hợp (Union) tối đa **Top-5 ứng viên** từ mỗi nguồn (`MySQL kb_*`, `BM25`, `Dense E5`) và khử trùng lặp thành tối đa **15 cặp `(query, chunk)`**.
+    2. Đưa tối đa 15 cặp này qua mô hình **`cross-encoder/mmarco-mMiniLMv2-L12-H384-v1`** (chạy CPU, chuẩn hóa logit qua hàm sigmoid về `(0, 1)`). Nhờ cơ chế full self-attention đọc chéo trực tiếp từng từ giữa câu hỏi và đoạn văn bản trong tập giới hạn $\le 15$ cặp, Cross-Encoder nâng độ chính xác xếp hạng vượt trội so với RRF mà vẫn kiểm soát được chi phí $O(K \cdot L^2)$ ($K \le 15$).
+    3. Nếu máy chưa cài `sentence-transformers`, hệ thống tự động hạ cấp an toàn về thứ tự xen kẽ tất định giữa các nguồn (không dùng RRF cơ học).
 
-Trước hết, thử truy xuất với `top_k` nhỏ (ví dụ **`top_k = 2`**) và kiểm tra danh sách trích dẫn trả về (qua `citations` trong response, trường `retrieved_context` trong `logs/ai_errors.jsonl`, hoặc in log kiểm thử trong terminal):
+### 4.3. Thực thi Pipeline & Sổ tay Chẩn đoán 2 Bước (`[Nhánh 2: Academic Affairs Q&A]`)
 
-1. **Tình huống 1A - Top-2 hoàn toàn KHÔNG liên quan đến câu hỏi ban đầu:**
-   * **Kiểm tra đồng nhất không gian Vector DB và Query:** Vector lưu trong DB (`.idx`) lúc nạp tài liệu và vector của câu hỏi lúc truy vấn bắt buộc phải được tạo bởi **cùng một hàm `embed`**, cùng chuẩn hóa `fold()`, cùng từ điển viết tắt `_EMBED_ABBREVIATIONS` và cùng số chiều (`512`).
-   * **Lỗi hay gặp trong dự án:** Nếu lập trình viên bổ sung từ viết tắt mới vào `_EMBED_ABBREVIATIONS` hoặc chỉnh `_WEEKDAY_CANONICAL_PATTERNS` trong [services/rag.py](services/rag.py#L40-L92) nhưng lại **quên nạp lại (re-index)** các tệp `.idx` cũ, vector câu hỏi lúc search sẽ lệch hệ quy chiếu so với vector đã lưu trong DB, dẫn đến điểm Cosine thấp hoặc trượt kết quả.
-   * **Kiểm tra ngưỡng lọc:** Nếu `best score < MIN_SCORE (0.22)`, `rag.retrieve` ghi nhận mã `RAG_LOW_SCORE` vào `logs/ai_errors.jsonl` kèm nội dung đoạn có điểm cao nhất để người phát triển soi lại xem tại sao điểm lại thấp.
+1. **Tóm tắt luồng chạy hiện hành ([`services/search_engine.py`](services/search_engine.py)):**
+   * Chốt chặn đầu vào: `is_scheduling_command` (chuyển sang `AI Assistant`) và `_is_personal_schedule_query` (nhắc chuyển sang `My Schedule`, 0 LLM).
+   * Chuẩn hóa & mở rộng từ viết tắt (`_expand_kb_abbreviations`, ghép mã môn `_SPLIT_COURSE_CODE_RE`). Bỏ dịch `EN->VN` nếu `is_academic_e5_active` bật.
+   * Quét 3 luồng: `_retrieve_structured_kb_hits` (7/8 bảng `kb_*`), `rag.retrieve_bm25` (`BM25_MIN_SCORE = 0.5`), `rag.retrieve_dense` (`ACADEMIC_DENSE_MIN_SCORE = 0.72` cho E5 hoặc `MIN_SCORE = 0.22` cho fallback hash).
+   * Lọc tra cứu thực thể trực tiếp (`_is_direct_entity_lookup`, `direct_entity_hits >= 0.90`) + hợp nhất qua `_rank_academic_candidates` -> chọn tối đa `top_k` `citations`. Nếu rỗng -> dừng ngay trước LLM.
+   * `_pack_rag_context` đóng gói tối đa `MAX_RAG_CONTEXT_CHARS = 2400` ký tự -> `broker` FIFO 1-slot -> `Llama 3.1` (`temperature = 0.1`, `connect <= 3.0s`, timeout mặc định `8.0s`). Kiểm tra `_is_academic_rag_refusal` (kèm chốt trả thẳng `kb_*` nếu từ chối nhầm) và `fallback_mode = True` khi `vLLM` lỗi/quá hạn.
 
-2. **Tình huống 1B - Top-2 có chữ liên quan thật, nhưng nội dung lấy ra lại SAI hoặc LỖI THỜI so với bản chất câu hỏi:**
-   * **Ví dụ kinh điển:** Trong bộ quy chế có *Luật 264 nội dung "sửa đổi, bổ sung Luật 263"*, nên văn bản Luật 264 vẫn nhắc tên cụm từ của Luật 263, còn Luật 263 gốc lại chứa toàn bộ đoạn mô tả chi tiết khớp rất nhiều từ khóa của câu hỏi. Khi người dùng hỏi về quy định đó, bộ tìm kiếm có thể kéo nhầm **chunk của Luật 263 cũ** lên Top 1 vì mật độ từ khớp bề mặt cao hơn.
-   * **Nguyên nhân gốc nằm ở Kỹ thuật Tách Chunk và Siêu dữ liệu (Chunking & Metadata):**
-     * Nếu chỉ cắt đều `400` ký tự thuần túy theo số ký tự (`CHUNK_CHARS = 400`), tiêu đề điều khoản cha hoặc ghi chú *"được sửa đổi bởi Luật 264"* có thể bị rớt ở chunk trước đó, làm chunk chứa điều khoản mất ngữ cảnh hiệu lực.
-     * Kho vector hiện tại xếp hạng thuần túy theo điểm tương đồng văn bản, chưa có trường trạng thái hiệu lực (`superseded_by`) hay trọng số ưu tiên phiên bản mới.
-   * **Hướng xử lý triệt để khi gặp lỗi này:**
-     1. **Section-aware Chunking (như gợi ý trong Lab 6):** Chia chunk theo ranh giới Điều/Khoản/Mục và **gắn kèm tiêu đề cha + metadata phiên bản/ngày hiệu lực** vào đầu mỗi chunk trước khi `embed`.
-     2. **Hợp nhất văn bản trước khi nạp (Consolidation):** Với văn bản sửa đổi bổ sung, hợp nhất phần sửa đổi vào văn bản gốc (hoặc gắn cờ loại bỏ chunk cũ đã hết hiệu lực khỏi chỉ mục) ngay ở khâu chuẩn bị dữ liệu DB/Admin.
-     3. **Tăng cường Metadata Filtering / Re-ranking:** Lọc hoặc cộng điểm ưu tiên cho tài liệu có phiên bản/năm ban hành mới hơn khi hai đoạn có cùng chủ đề.
+2. **Sổ tay Chẩn đoán 2 Bước khi RAG Trả lời Dở:**
+   * **Bước 1 - Kiểm tra Tầng Truy xuất (thử với `top_k = 2`):**
+     * **Nếu Top-2 lệch hoàn toàn chủ đề:** Kiểm tra trường `embed_model` trong `owner_0.idx` có khớp với mô hình runtime của `is_academic_e5_active` không (tránh trường hợp DB nạp bằng `feature-hash-512` nhưng server truy vấn bằng `intfloat/multilingual-e5-small` hoặc ngược lại -> phải chạy `load_into_backend_kb.py --rebuild`). Kiểm tra log `RAG_LOW_SCORE` trong `logs/ai_errors.jsonl`.
+     * **Nếu Top-2 có từ khóa nhưng sai quy chế/sai chương:** Kiểm tra trường `doc_title`, `current_section`, `section_path` và phần `[<doc_title> > <current_section>]` ở đầu `text` xem tài liệu nguồn Markdown gốc có phân cấp heading chuẩn không, hoặc có văn bản mới hơn sửa đổi văn bản cũ cần hợp nhất/loại bỏ trước khi `--rebuild` không.
+   * **Bước 2 - Kiểm tra Tầng Đẩy Ngữ cảnh vào LLM:**
+     * Kiểm tra `_pack_rag_context` xem 2400 ký tự đầu có bị chiếm hết bởi đoạn đứng rank 1 hoặc bảng `kb_*` làm cắt mất đoạn chứa đáp án ở rank 2 không.
+     * Mở `logs/ai_calls.jsonl` (hoặc `GET /api/v1/debug/logs` với `ENABLE_DEBUG_API=1`) để xem `academic_rag` đạt `OK` hay `FALLBACK`, và xem `logs/ai_errors.jsonl` nếu xảy ra `TIMEOUT` (`> 8.0s`) hay `INFRA_CRASH`.
 
-#### Bước 2: Kiểm tra Tầng Đẩy Ngữ cảnh vào LLM (Context Injection & Generation)
+### 4.4. Kiến trúc Kho Vector Cục bộ (`VectorIndex`), So sánh Vector DB & Bộ Câu hỏi Phản biện `[Nhánh 2]`
 
-Nếu Bước 1 đã xác nhận Top-2 chứa đúng đoạn tài liệu trả lời hoàn hảo cho câu hỏi nhưng câu trả lời cuối cùng của AI vẫn dở, ta kiểm tra ngay xem **context có thực sự được đẩy đủ vào LLM hay không**:
+#### 1) Cấu trúc lưu trữ thực tế trên đĩa (`services/rag.py`)
+* **Vị trí tệp thực tế:**
+  * Kho tri thức học vụ dùng chung (`ACADEMIC_KB_OWNER_ID = 0`): [`sourceCode/BE/data/rag/academic_kb/owner_0.idx`](data/rag/academic_kb/owner_0.idx) (hiện có **3,845 chunks** từ **197 trang**, dung lượng **35,936,136 bytes** ~ `35.94 MB` khi nhúng bằng `intfloat/multilingual-e5-small` 384 chiều).
+  * Chỉ mục riêng theo tài khoản (`owner_<id>.idx`): Đã **ngừng tạo hoàn toàn** (gỡ bỏ lời gọi `rag.index_timetable_rows` khi import thời khóa biểu tại [`routers/ingestion.py`](routers/ingestion.py) và gỡ endpoint `POST /api/v1/assistant/index-file` tại [`routers/assistant.py`](routers/assistant.py)), đồng thời chỉ giữ `VectorIndex(uid).clear()` trong [`routers/auth.py`](routers/auth.py) để dọn tệp cũ nếu còn tồn tại khi xóa tài khoản. `[Nhánh 1]` truy vấn trực tiếp MySQL `events`/`courses`, còn `[Nhánh 2]` chỉ đọc duy nhất `owner_0.idx`.
+* **Thành phần bên trong mỗi phần tử JSON của `owner_0.idx`:**
+  ```json
+  {
+    "source": "https://...",
+    "doc_title": "Tiêu đề tài liệu",
+    "current_section": "Tên mục / điều khoản",
+    "section_path": ["Cấp 1", "Cấp 2"],
+    "embed_model": "intfloat/multilingual-e5-small",
+    "text": "[Tiêu đề tài liệu > Tên mục / điều khoản]\nNội dung đoạn văn bản...",
+    "vec": [0.0441, -0.0, ...]
+  }
+  ```
+* **Cơ chế đọc và ghi thực tế:**
+  * **Ghi offline (`replace_structured_sources_batch`):** Khóa luồng (`threading.Lock`) + khóa tệp liên tiến trình (`.idx.lock` qua `fcntl`/`msvcrt`), thay thế toàn bộ chunk của các `source` cần cập nhật, tính vector hàng loạt (`embed_academic_batch`), ghi `.tmp` kèm `flush` + `os.fsync`, hoán đổi nguyên tử bằng `os.replace` và xóa cache RAM tương ứng.
+  * **Đọc online (`VectorIndex` + `_INDEX_CACHE`):** Kiểm tra `os.stat(path).st_mtime_ns` và kích thước tệp; nếu không đổi so với bản đã nạp trong `_INDEX_CACHE` thì tái sử dụng trực tiếp danh sách chunk cùng `BM25Index` đã dựng sẵn trên RAM (không phải `json.loads` lặp lại 26+ MB mỗi request).
 
-1. **Kiểm tra quá trình đóng gói `_pack_rag_context`:**
-   * Tổng dung lượng ngữ cảnh bị giới hạn bởi `MAX_RAG_CONTEXT_CHARS = 2400` ([services/search_engine.py#L812](services/search_engine.py#L812), [services/search_engine.py#L992-L1007](services/search_engine.py#L992-L1007)). Nếu đoạn đứng đầu hoặc các dòng `kb_*` quá dài, đoạn chứa đáp án nằm ở vị trí sau có thể bị cắt bớt dấu `...` hoặc bị loại khỏi `context_block` trước khi gửi tới LLM.
-   * Ngược lại, trong cửa sổ tối đa `2048` token của `vLLM`, nếu câu hỏi cộng ngữ cảnh cộng `300` token đầu ra vượt ngân sách token, `vLLM` sẽ từ chối hoặc cắt bớt phần đầu ngữ cảnh.
-2. **Cách tự kiểm tra trực tiếp trên máy chủ BE:**
-   * Mở `logs/ai_calls.jsonl` (hoặc bật `ENABLE_DEBUG_API=1` cùng `DEBUG_API_KEY` để gọi `GET /api/v1/debug/logs` kèm header `X-Debug-Key`, xem [`main.py`](main.py); lưu ý endpoint này mặc định trả `404` và tự che `user_id`, `prompt`, `raw_output` khi trả về) để kiểm tra bản ghi cuộc gọi `academic_rag`: xem `status` (`OK` hay `FALLBACK`), `latency_ms` và `usage`.
-   * Kiểm tra `logs/ai_errors.jsonl` nếu `fallback_mode = True`: xem AI bị ngắt vì `TIMEOUT` (vượt `8.0s`) hay `INFRA_CRASH` (sai endpoint/vLLM chưa bật/bị chặn allowlist `LLM_ALLOWED_HOSTS`).
+#### 2) Đối chiếu: Kho Vector Cục bộ (`VectorIndex`) vs. Vector DB chuyên biệt (Qdrant, Milvus, ChromaDB, FAISS)
+
+| Tiêu chí | `VectorIndex` cục bộ (`.idx` JSON + `_INDEX_CACHE` + `BM25Index`) | Vector DB chuyên biệt (Qdrant / Milvus / Chroma / FAISS) |
+| :--- | :--- | :--- |
+| **Thuật toán & độ phức tạp tìm kiếm** | Quét tuyến tính chính xác trên mảng đã cache RAM ($O(N \cdot D)$), đủ nhanh cho ~3,845 chunks; BM25 dùng inverted index trong RAM. | Chỉ mục xấp xỉ **ANN** (HNSW, IVF-PQ) đạt $O(\log N)$ khi quy mô lên hàng trăm nghìn đến hàng triệu vector. |
+| **Lưu trữ & tiêu thụ đĩa/RAM** | Lưu `vec` dưới dạng ASCII JSON (~7-10 KB/chunk); nhờ `_INDEX_CACHE` chỉ `json.loads` 1 lần sau mỗi đợt `--rebuild`. | Lưu nhị phân (`float32` / `int8`) kèm `mmap`, tiết kiệm hơn 4-8 lần dung lượng đĩa và RAM. |
+| **Lọc siêu dữ liệu & Tìm kiếm lai** | Lưu `doc_title`, `current_section`, `section_path`, `embed_model`; truy vấn quan hệ sâu (giảng viên, khoa) tách sang MySQL `kb_*` rồi hợp nhất qua `_rank_academic_candidates`. | Hỗ trợ pre-filtering phức hợp và hybrid dense + sparse vector ngay trong cùng một engine dịch vụ. |
+| **Vận hành & chi phí host** | Không cần cài thêm container/service ngoài, phù hợp single host ưu tiên VRAM cho `vLLM` và kho dữ liệu cập nhật offline định kỳ. | Tốn thêm tiến trình/container riêng, cấu hình giám sát và RAM nền thường trực. |
+
+#### 3) Bộ câu hỏi phản biện chuyên sâu về `[Nhánh 2: Academic Affairs Q&A]`
+
+1. **Hỏi: "Tại sao không dùng Vector DB có sẵn (Qdrant/ChromaDB), và vì sao không gộp hết vào JSON mà vẫn giữ 7-8 bảng `kb_*` trong MySQL?"**
+   * **Đáp:** Kho văn bản học vụ của nhóm chỉ gồm `197` trang (`3,845` chunks), được cập nhật offline định kỳ theo năm học chứ không có tải ghi đồng thời từ user. Việc dùng `VectorIndex` + `_INDEX_CACHE` (theo `mtime`) loại bỏ hoàn toàn một dịch vụ Vector DB rời trên single host. Tuy nhiên, tra cứu thực thể có cấu trúc (340 giảng viên, 17 CTĐT, 13 bộ môn) vẫn cần MySQL `kb_*` để lọc `review_status == "APPROVED"`, `is_active == True`, khớp chức vụ theo đơn vị (`0.96`) và chống trộn nhầm thuộc tính giữa các giảng viên trùng tên.
+2. **Hỏi: "Nếu đã dùng `intfloat/multilingual-e5-small` thì còn cần `BM25Index` làm gì, và vì sao bỏ bước gọi LLM dịch câu hỏi tiếng Anh?"**
+   * **Đáp:** Neural Embedding mạnh ở đồng nghĩa và ngữ nghĩa đa ngữ (*Moderate Vocabulary Mismatch*), nhưng vẫn có thể mờ nhạt ở mã môn chính xác (`CSC10008`), số hiệu điều khoản (`Điều 18`) hoặc tên riêng hiếm; ngược lại `BM25` giữ chính xác trọng số IDF cho các từ hiếm đó. Nhờ `multilingual-e5-small` map sẵn tiếng Anh và tiếng Việt vào chung một không gian vector, nhóm bỏ được lượt gọi `vLLM` dịch `EN->VN` (`2.5-4s`), vừa giảm độ trễ vừa tránh lỗi LLM dịch sai thuật ngữ hành chính trước khi tìm kiếm; bước dịch chỉ giữ lại làm lưới an toàn khi chạy ở chế độ fallback `feature-hash-512`.
+3. **Hỏi: "Tại sao chọn Structure-aware Chunking (`900` / `500` ký tự) thay vì cắt đều `400` ký tự như trước?"**
+   * **Đáp:** Khảo sát `database/UniInfo` cho thấy độ dài trang trải từ trang ngắn vài trăm ký tự đến trang `508,078` ký tự. Cắt đều 400 ký tự làm gãy ngang và dính phần cuối mục này vào đầu mục sau. Chia theo cấu trúc giữ trọn các mục `<= 900` ký tự và chỉ tách nội bộ `<= 500` ký tự cho mục quá dài, kèm `[<doc_title> > <current_section>]` ở đầu mỗi chunk nên cả BM25 lẫn E5 luôn nhận diện đúng ngữ cảnh chương/điều mà vẫn nằm gọn trong ngân sách `MAX_RAG_CONTEXT_CHARS = 2400` khi đẩy vào `Llama 3.1`.
+4. **Hỏi: "Sao không lấy thẳng `alpha * BM25 + beta * Cosine`, và vì sao lại chọn `Union -> Cross-Encoder` thay cho RRF?"**
+   * **Đáp:** Điểm BM25 chạy trên miền không bị chặn `[0, +inf)` còn Cosine E5 nằm trong `[-1, 1]` (thực tế `[0.72, 0.90]`), nên tổ hợp tuyến tính dễ lệch theo từng câu hỏi. RRF lại chỉ cộng thứ hạng một cách cơ học mà không đọc nội dung câu hỏi hay đoạn văn. Do đó hệ thống chốt lấy **Union tối đa Top-5 từ mỗi nguồn (`<= 15` cặp duy nhất)** rồi đưa qua **Multilingual Cross-Encoder (`cross-encoder/mmarco-mMiniLMv2-L12-H384-v1`)** để chấm tương tác ngữ nghĩa trực tiếp giữa câu hỏi và từng đoạn trước khi chọn `top_k`.
+5. **Hỏi: "Vì sao phải định nghĩa biên giới *Moderate Vocabulary Mismatch* thay vì tuyên bố trả lời mọi câu hỏi?"**
+   * **Đáp:** Với giới hạn ngữ cảnh `2400` ký tự trên `Llama 3.1 8B INT4` và kho chỉ mục `197` trang công khai, hệ thống bảo đảm độ chính xác cao và 0% bịa đặt cho các câu hỏi học vụ khớp cấu trúc hoặc lệch từ vựng vừa phải (thiếu dấu, viết tắt chuẩn hóa, đồng nghĩa phổ thông, Anh-Việt), và chủ động từ chối/dừng sớm trước LLM đối với câu hỏi nằm ngoài ngữ liệu hoặc yêu cầu suy luận tổng hợp nhiều văn bản vượt khung ngữ cảnh.
 
 ---
 
@@ -256,6 +301,9 @@ Nếu Bước 1 đã xác nhận Top-2 chứa đúng đoạn tài liệu trả l
 1. **Học liệu môn học CSC10014 - Thực hành Tuần 6:** Dr. Lê Thanh Tùng, *Lab 6: Adding AI to the Assistant, Safely (LLM, Inverted Index, BM25, Open-book RAG, Structured Output & Grounding Check)*, Khoa Công nghệ Thông tin, Trường Đại học Khoa học Tự nhiên, ĐHQG-HCM (FIT-HCMUS, 2026).
 2. **Retrieval-Augmented Generation (RAG):** Patrick Lewis et al., *Retrieval-Augmented Generation for Knowledge-Intensive NLP Tasks*, Advances in Neural Information Processing Systems (NeurIPS 2020), arXiv:2005.11401.
 3. **Feature Hashing (Signed Vector Projection dùng trong `rag.embed`):** Kilian Q. Weinberger, Anirban Dasgupta, John Langford, Alex Smola, Josh Attenberg, *Feature Hashing for Large Scale Multitask Learning*, ICML 2009.
-4. **BM25 Ranking Function (đối chiếu tìm kiếm văn bản học liệu Lab 6):** Stephen Robertson và Hugo Zaragoza, *The Probabilistic Relevance Framework: BM25 and Beyond*, Foundations and Trends in Information Retrieval, 2009.
-5. **JSON Web Token (JWT):**
+4. **BM25 Ranking Function (`BM25Index` trong `services/rag.py` và đối chiếu Lab 6):** Stephen Robertson và Hugo Zaragoza, *The Probabilistic Relevance Framework: BM25 and Beyond*, Foundations and Trends in Information Retrieval, 2009.
+5. **Multilingual E5 Embedding (`intfloat/multilingual-e5-small`):** Liang Wang, Nan Yang, Xiaolong Huang, Linjun Yang, Rangan Majumder, Furu Wei, *Multilingual E5 Text Embeddings: A Technical Report*, arXiv:2402.05672 (2024).
+6. **Reciprocal Rank Fusion (RRF - phương án đã loại bỏ để thay bằng Cross-Encoder):** Gordon V. Cormack, Charles L. A. Clarke, Stefan Buettcher, *Reciprocal Rank Fusion Outperforms Condorcet and Individual Rank Learning Methods*, SIGIR 2009.
+7. **Cross-Encoder Reranking (`cross-encoder/mmarco-mMiniLMv2-L12-H384-v1` trong `_rank_academic_candidates`):** Rodrigo Nogueira và Kyunghyun Cho, *Passage Re-ranking with BERT*, arXiv:1901.04085 (2019).
+8. **JSON Web Token (JWT):**
    * M. Jones, J. Bradley, N. Sakimura, *JSON Web Token (JWT)*, IETF RFC 7519 (2015).

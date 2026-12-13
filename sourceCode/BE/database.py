@@ -138,6 +138,15 @@ def ensure_schema_compatibility(bind_engine: Engine | None = None) -> list[str]:
             with target_engine.begin() as conn:
                 conn.execute(text(ddl))
             applied.append("tasks.is_queued")
+        if "deadline" not in tcols:
+            ddl = (
+                "ALTER TABLE tasks ADD COLUMN deadline DATE NULL DEFAULT NULL AFTER is_queued"
+                if dialect == "mysql"
+                else "ALTER TABLE tasks ADD COLUMN deadline DATE NULL DEFAULT NULL"
+            )
+            with target_engine.begin() as conn:
+                conn.execute(text(ddl))
+            applied.append("tasks.deadline")
     return applied
 
 

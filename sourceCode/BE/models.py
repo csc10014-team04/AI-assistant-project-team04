@@ -9,6 +9,7 @@ from sqlalchemy import (
     BigInteger,
     Boolean,
     CheckConstraint,
+    Date,
     DateTime,
     Double,
     Enum as SqlEnum,
@@ -399,6 +400,9 @@ class Task(Base):
     )
     is_queued: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=True, server_default="1"
+    )
+    deadline: Mapped[Optional[date]] = mapped_column(
+        Date, nullable=True, default=None
     )
     created_at: Mapped[datetime] = mapped_column(
         DateTime, nullable=False, server_default=func.now()

@@ -228,6 +228,14 @@ def slice_slots_to_duration(
     dur = max(15, int(duration_minutes or 60))
     dur_td = timedelta(minutes=dur)
 
+    def _with_meta(item: dict, src: dict) -> dict:
+        if isinstance(src, dict):
+            if src.get("score") is not None:
+                item["score"] = src["score"]
+            if src.get("reason_tags"):
+                item["reason_tags"] = list(src["reason_tags"])
+        return item
+
     if requested_window and len(requested_window) == 2 and requested_window[0] and requested_window[1]:
         try:
             sh, sm = map(int, requested_window[0].split(":"))
@@ -245,11 +253,11 @@ def slice_slots_to_duration(
                     we += timedelta(days=1)
                 cur, bound = _ceil_15m(max(gs, ws)), min(ge, we)
                 while cur + dur_td <= bound and len(windowed) < max_slots:
-                    windowed.append({
+                    windowed.append(_with_meta({
                         "start_time": cur.isoformat(),
                         "end_time": (cur + dur_td).isoformat(),
                         "duration_minutes": dur,
-                    })
+                    }, s))
                     cur += dur_td
             if windowed:
                 return windowed
@@ -264,11 +272,11 @@ def slice_slots_to_duration(
         except (KeyError, TypeError, ValueError):
             continue
         while cur + dur_td <= ge and len(out) < max_slots:
-            out.append({
+            out.append(_with_meta({
                 "start_time": cur.isoformat(),
                 "end_time": (cur + dur_td).isoformat(),
                 "duration_minutes": dur,
-            })
+            }, s))
             cur += dur_td
     return out
 

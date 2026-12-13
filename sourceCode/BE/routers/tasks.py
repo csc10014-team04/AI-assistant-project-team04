@@ -10,7 +10,6 @@ from database import UTC_TZ, abandon_pending_proposals, active_tasks_stmt, get_d
 from models import PrioritySource, Task, TaskStatus, User
 from routers.proposals import ProposalOut, proposal_out
 from services import proposals as svc
-from services.nlu import rule_based_understand
 from services.security import get_current_user
 
 router = APIRouter(prefix="/api/v1/tasks", tags=["tasks"])
@@ -19,8 +18,9 @@ router = APIRouter(prefix="/api/v1/tasks", tags=["tasks"])
 class TaskCreate(BaseModel):
     title: str = Field(min_length=1, max_length=255)
     duration_minutes: int = Field(ge=15, le=720)
-    priority: int | None = Field(default=None, ge=1, le=3, description="1 = highest; omit to let the server infer it")
+    priority: int | None = Field(default=None, ge=1, le=3, description="1 = High, 2 = Medium, 3 = Low; defaults to 3 (Low) when omitted")
     description: str | None = Field(default=None, max_length=2000)
+    deadline: date | None = Field(default=None, description="Optional due date (YYYY-MM-DD); scheduled blocks must finish on or before this date")
 
 
 class PriorityUpdate(BaseModel):
@@ -34,6 +34,7 @@ class TaskOut(BaseModel):
     priority: int
     priority_source: str
     status: str
+    deadline: date | None = None
 
 
 class ScheduleRequest(BaseModel):
@@ -60,7 +61,7 @@ class ScheduleResponse(BaseModel):
 
 def task_out(t: Task) -> TaskOut:
     return TaskOut(id=t.id, title=t.title, duration_minutes=t.duration_minutes, priority=t.priority,
-                   priority_source=t.priority_source.value, status=t.status.value)
+                   priority_source=t.priority_source.value, status=t.status.value, deadline=t.deadline)
 
 
 def _own_task(db: Session, user_id: int, task_id: int) -> Task:
@@ -72,15 +73,14 @@ def _own_task(db: Session, user_id: int, task_id: int) -> Task:
 
 @router.post("", response_model=TaskOut, status_code=201)
 def create_task(body: TaskCreate, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
-    """create a flexible task. Priority: the user's value, else inferred from words like 'gấp'/'thi', else 3."""
+    """create a flexible task. Priority defaults to 3 (Low) when omitted; optional deadline constrains scheduling."""
     if body.priority is not None:
         priority, source = body.priority, PrioritySource.USER
     else:
-        inferred = rule_based_understand(body.title).priority
-        priority, source = (inferred, PrioritySource.AI) if inferred else (3, PrioritySource.DEFAULT)
+        priority, source = 3, PrioritySource.DEFAULT
     task = Task(owner_id=user.id, title=body.title.strip(), description=body.description,
                 duration_minutes=body.duration_minutes, priority=priority, priority_source=source,
-                status=TaskStatus.PENDING, is_queued=True)
+                status=TaskStatus.PENDING, is_queued=True, deadline=body.deadline)
     db.add(task)
     db.commit()
     return task_out(task)

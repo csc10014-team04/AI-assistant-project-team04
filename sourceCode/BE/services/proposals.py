@@ -1009,12 +1009,19 @@ PRIORITY_LABEL = {1: "high", 2: "medium", 3: "low"}
 
 
 def sort_queue(tasks: list[Task]) -> list[Task]:
-    """Input: task rows. Output: stable priority order. Edge Cases: missing or naive creation timestamps."""
-    def sort_key(task: Task) -> tuple[int, bool, datetime, int]:
-        """Input: one task. Output: comparable queue key. Edge Cases: database-naive timestamps."""
+    """Input: task rows. Output: stable priority + EDF deadline order. Edge Cases: missing deadlines or naive timestamps."""
+    def sort_key(task: Task) -> tuple[int, bool, date, bool, datetime, int]:
+        """Input: one task. Output: comparable queue key. Edge Cases: optional deadline and database-naive timestamps."""
         created = from_db_to_vn(task.created_at) if task.created_at is not None else None
         fallback = datetime.max.replace(tzinfo=VN_TZ)
-        return (task.priority, created is None, created or fallback, task.id or 0)
+        return (
+            task.priority,
+            task.deadline is None,
+            task.deadline or date.max,
+            created is None,
+            created or fallback,
+            task.id or 0,
+        )
 
     return sorted(tasks, key=sort_key)
 
@@ -1068,7 +1075,7 @@ def schedule_pending_tasks(
     for task in queue:
         nlu = NluResult(
             intent="schedule_task", title=task.title, duration_minutes=task.duration_minutes,
-            priority=task.priority, window_start=window_start, window_end=window_end,
+            priority=task.priority, window_start=window_start, window_end=window_end, deadline=task.deadline,
         )
         created = create_proposal(db, owner_id, nlu, task.title, now, task=task, extra_excluded=promised)
         if created is None:

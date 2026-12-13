@@ -258,6 +258,7 @@ SEMANTIC_CONCEPT_CLUSTERS: dict[str, tuple[str, ...]] = {
         "hoi thao",
         "seminar",
         "workshop",
+        "caravan",
     ),
 }
 
@@ -1354,6 +1355,88 @@ def _translate_query_to_vietnamese_keywords(
         return ""
 
 
+def _rank_academic_candidates(
+    query: str,
+    structured_hits: list[rag.Hit],
+    bm25_hits: list[rag.Hit],
+    dense_hits: list[rag.Hit],
+    *,
+    top_k: int,
+    is_direct_lookup: bool = False,
+    sig_tokens: list[str] | None = None,
+) -> list[rag.Hit]:
+    """
+    build a deduplicated Union (up to top-5 per source, max 15 pairs) and rerank via Multilingual Cross-Encoder.
+    falls back to deterministic interleaved priority order when the local Cross-Encoder is unavailable.
+    """
+    toks = sig_tokens or []
+    filtered_bm25 = bm25_hits
+    filtered_dense = dense_hits
+    if is_direct_lookup and toks:
+        filtered_bm25 = [
+            h for h in bm25_hits
+            if all(tok in _token_set(rag.fold(h.text)) for tok in toks)
+        ]
+        filtered_dense = [
+            h for h in dense_hits
+            if h.score >= 0.70 or all(tok in _token_set(rag.fold(h.text)) for tok in toks)
+        ]
+
+    per_source = max(top_k, 5)
+    max_union = max(15, 3 * top_k)
+    union_hits: list[rag.Hit] = []
+    seen_texts: set[str] = set()
+    for hit_list in (
+        structured_hits[:per_source],
+        filtered_bm25[:per_source],
+        filtered_dense[:per_source],
+    ):
+        for h in hit_list:
+            if h.text in seen_texts:
+                continue
+            seen_texts.add(h.text)
+            union_hits.append(h)
+            if len(union_hits) >= max_union:
+                break
+        if len(union_hits) >= max_union:
+            break
+
+    if not union_hits:
+        return []
+
+    ce_scores = rag.rerank_academic_pairs(query, [h.text for h in union_hits])
+    if ce_scores is not None and len(ce_scores) == len(union_hits):
+        ranked = [
+            rag.Hit(
+                text=h.text,
+                score=round(sc, 4),
+                source=h.source,
+                section=h.section,
+            )
+            for h, sc in zip(union_hits, ce_scores)
+        ]
+        ranked.sort(key=lambda item: item.score, reverse=True)
+        return ranked[:top_k]
+
+    # deterministic interleaved fallback without mechanical RRF when Cross-Encoder is unavailable
+    interleaved: list[rag.Hit] = []
+    seen_fallback: set[str] = set()
+    lists = (structured_hits, filtered_bm25, filtered_dense)
+    max_len = max((len(lst) for lst in lists), default=0)
+    for idx in range(max_len):
+        for lst in lists:
+            if idx >= len(lst):
+                continue
+            h = lst[idx]
+            if h.text in seen_fallback:
+                continue
+            seen_fallback.add(h.text)
+            interleaved.append(h)
+            if len(interleaved) >= top_k:
+                return interleaved
+    return interleaved[:top_k]
+
+
 def ask_academic_knowledge_base(
     raw_query: str,
     *,
@@ -1365,11 +1448,11 @@ def ask_academic_knowledge_base(
 ) -> dict[str, Any]:
     """
     input: raw_query (str), top_k (int), optional db/user_id for ai error logging, optional httpx client.
-    core logic: run rag (if English query: translate keywords to Vietnamese with static-dict fallback ->
-                retrieve structured kb_* + vector chunks -> pack Vietnamese prompt -> vllm -> Vietnamese answer
-                + English accuracy note; if Vietnamese query: zero translation LLM -> Vietnamese answer).
+    core logic: run hybrid RAG over structured kb_* tables, Okapi BM25, and dense vectors (multilingual-e5-small
+                with native EN->VN matching or feature-hash fallback) -> Union (top-5 per source, max 15 pairs)
+                -> Multilingual Cross-Encoder reranking -> Llama 3.1 synthesis.
     output: dict with query, normalized_query, answer, citations, and fallback_mode.
-    typical flow: hits found -> vllm synthesizes grounded Vietnamese answer; vllm down -> fallback returns citations.
+    typical flow: hits found -> llm synthesizes grounded Vietnamese answer; llm down -> fallback returns citations.
     """
     started = perf_time.monotonic()
     clean_query = sanitize_prompt(raw_query or "", max_chars=1000)
@@ -1417,28 +1500,40 @@ def ask_academic_knowledge_base(
         }
 
     is_english_query = _is_english_academic_query(clean_query, normalized_plain)
+    kb_dir = _get_academic_kb_dir(directory)
+    e5_active = rag.is_academic_e5_active(ACADEMIC_KB_OWNER_ID, kb_dir)
 
-    # steps 1, 2, 3: retrieve from structured kb_* sql tables + academic vector store, and collect top-k chunks
+    # steps 1, 2, 3: expand abbreviations; skip LLM translation when multilingual-e5-small handles cross-lingual dense search
     kb_query = _expand_kb_abbreviations(normalized_query)
-    vector_query = kb_query if kb_query == normalized_query else f"{normalized_query} {kb_query}"
+    bm25_query = kb_query if kb_query == normalized_query else f"{normalized_query} {kb_query}"
     translated_vi = (
-        _translate_query_to_vietnamese_keywords(
+        ""
+        if e5_active or not is_english_query
+        else _translate_query_to_vietnamese_keywords(
             clean_query,
             client=client,
             user_id=user_id,
             normalized_plain=normalized_plain,
         )
-        if is_english_query
-        else ""
     )
     if translated_vi:
         translated_norm = _expand_course_abbreviations(normalize_text(translated_vi).text)
         if translated_norm:
             kb_query = f"{kb_query} {translated_norm}"
-            vector_query = f"{vector_query} {translated_norm}"
-    kb_dir = _get_academic_kb_dir(directory)
-    structured_hits = _retrieve_structured_kb_hits(db, kb_query, top_k=top_k)
-    vector_hits = rag.retrieve(ACADEMIC_KB_OWNER_ID, vector_query, k=top_k, directory=kb_dir)
+            bm25_query = f"{bm25_query} {translated_norm}"
+
+    pool_k = max(top_k, 5)
+    structured_hits = _retrieve_structured_kb_hits(db, kb_query, top_k=pool_k)
+    bm25_hits = rag.retrieve_bm25(ACADEMIC_KB_OWNER_ID, bm25_query, k=pool_k, directory=kb_dir)
+    dense_query = clean_query if e5_active else bm25_query
+    dense_hits = rag.retrieve_dense(
+        ACADEMIC_KB_OWNER_ID,
+        dense_query,
+        k=pool_k,
+        directory=kb_dir,
+        log_misses=(not bm25_hits and not structured_hits),
+    )
+
     kb_q_fold = rag.fold(kb_query).strip()
     sig_tokens = [
         tok for tok in re.findall(r"\w+", kb_q_fold)
@@ -1449,28 +1544,15 @@ def ask_academic_knowledge_base(
         if h.score >= 0.90 and h.text.startswith(("Giảng viên:", "Học phần:"))
     ]
     is_direct_lookup = bool(direct_entity_hits) and _is_direct_entity_lookup(kb_q_fold, sig_tokens)
-    if is_direct_lookup:
-        # prune unrelated partial matches and noisy low-overlap chunks only for short direct entity lookups
-        structured_hits = direct_entity_hits
-        vector_hits = [
-            v_hit for v_hit in vector_hits
-            if v_hit.score >= 0.70 or all(tok in _token_set(rag.fold(v_hit.text)) for tok in sig_tokens)
-        ]
-    # interleave best structured rows and vector chunks so high sql scores never starve vector docs
-    interleaved: list[rag.Hit] = []
-    for s_hit, v_hit in zip_longest(structured_hits, vector_hits):
-        if s_hit is not None:
-            interleaved.append(s_hit)
-        if v_hit is not None:
-            interleaved.append(v_hit)
-    hits: list[rag.Hit] = []
-    seen_texts: set[str] = set()
-    for h in interleaved:
-        if h.text not in seen_texts:
-            seen_texts.add(h.text)
-            hits.append(h)
-            if len(hits) >= top_k:
-                break
+    hits = _rank_academic_candidates(
+        clean_query,
+        direct_entity_hits if is_direct_lookup else structured_hits,
+        bm25_hits,
+        dense_hits,
+        top_k=top_k,
+        is_direct_lookup=is_direct_lookup,
+        sig_tokens=sig_tokens,
+    )
     citations = [
         {"source": h.source, "text": h.text, "score": round(h.score, 4)}
         for h in hits
