@@ -11,6 +11,7 @@ from kivy.metrics import dp
 from kivy.uix.label import Label
 from kivy.utils import platform
 from kivymd.app import MDApp
+Config.set('graphics', 'window_state', 'maximized')
 
 if platform == "android":
     # KivyMD 2.0.0 M3CommonRipple creates and renders an Fbo + custom GLSL shader,
@@ -122,6 +123,6 @@ class MainApp(MDApp):
 if __name__ == "__main__":
     # Phiên bản PC luôn khởi động ở chế độ toàn màn hình; Android tự dùng kích thước thiết bị thật
     if platform in ("win", "linux", "macosx"):
-        Window.fullscreen = "auto"
+        Window.maximize()
 
     MainApp().run()

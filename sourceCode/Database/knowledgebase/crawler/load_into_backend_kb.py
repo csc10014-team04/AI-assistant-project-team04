@@ -63,6 +63,25 @@ def _parse_uniinfo_markdown(raw_text: str, site_id: str) -> tuple[str, str]:
     return source_url, "\n".join(cleaned_lines)
 
 
+def _extract_uniinfo_document(raw_text: str, site_id: str) -> tuple[str, str, str]:
+    """extract public source_url, doc_title, and body preserving markdown section headings."""
+    default_url = _SITE_HOME_URLS.get(site_id, "https://hcmus.edu.vn/")
+    source_url = default_url
+    doc_title = ""
+    body = raw_text
+    fm_match = re.match(r"^---\s*\r?\n(.*?)\r?\n---\s*(?:\r?\n|$)", raw_text, re.DOTALL)
+    if fm_match:
+        fm_block = fm_match.group(1)
+        url_match = re.search(r'^source_url:\s*["\']?(https?://[^\s"\']+)["\']?', fm_block, re.MULTILINE)
+        if url_match:
+            source_url = url_match.group(1).strip()
+        title_match = re.search(r'^title:\s*["\']?(.*?)["\']?\s*$', fm_block, re.MULTILINE)
+        if title_match:
+            doc_title = title_match.group(1).strip()
+        body = raw_text[fm_match.end() :]
+    return source_url, doc_title, body
+
+
 def _is_legacy_md_source(source: str) -> bool:
     """return True for old internal '<site>__<file>.md' source labels that should be purged."""
     return not source.startswith(("http://", "https://")) and source.endswith(".md")
@@ -78,11 +97,11 @@ def load(
     """returns {"pages": n, "chunks": n, "failed": [(file, reason)]}"""
     if str(BE_DIR) not in sys.path:
         sys.path.insert(0, str(BE_DIR))
-    from services.rag import VectorIndex, chunk_text  # imported late: needs the backend packages
+    from services.rag import VectorIndex, chunk_markdown_structured  # imported late: needs the backend packages
     from services.search_engine import ACADEMIC_KB_OWNER_ID, _get_academic_kb_dir
 
     result = {"pages": 0, "chunks": 0, "failed": []}
-    by_source: dict[str, list[str]] = {}
+    by_source: dict[str, list] = {}
     for md in sorted(data_dir.glob("*/*.md")):
         if site and md.parent.name != site:
             continue
@@ -90,8 +109,8 @@ def load(
             result["pages"] += 1
             continue
         raw_text = md.read_text(encoding="utf-8-sig", errors="ignore").strip()
-        source_url, cleaned_body = _parse_uniinfo_markdown(raw_text, md.parent.name)
-        chunks = chunk_text(cleaned_body) if cleaned_body else []
+        source_url, doc_title, body = _extract_uniinfo_document(raw_text, md.parent.name)
+        chunks = chunk_markdown_structured(body, doc_title=doc_title) if body.strip() else []
         if not chunks:
             result["failed"].append((f"{md.parent.name}/{md.name}", "no text extracted from document"))
             continue
@@ -104,7 +123,7 @@ def load(
             idx.clear()
         else:
             idx.drop_sources_matching(_is_legacy_md_source)
-        result["chunks"] = idx.replace_sources_batch(list(by_source.items()))
+        result["chunks"] = idx.replace_structured_sources_batch(list(by_source.items()), use_academic_embedder=True)
     return result
 
 

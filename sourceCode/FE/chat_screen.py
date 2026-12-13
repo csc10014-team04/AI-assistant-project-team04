@@ -1,7 +1,7 @@
 import json
 import uuid
+import os
 from datetime import date, datetime, timedelta
-from pathlib import Path
 
 from kivy.core.window import Window
 from kivy.core.clipboard import Clipboard
@@ -38,6 +38,7 @@ from fallback import (
 )
 from notifier import VN_TZ, reminder_scheduler
 from event_store import store
+import app_paths
 import secure_store
 from event_modals import ClickableTextField, DatePickerModal, Time30mPickerModal
 
@@ -45,7 +46,7 @@ from event_modals import ClickableTextField, DatePickerModal, Time30mPickerModal
 from side_bar_menu import SideBarMenu
 from chat_history_sidebar import ChatHistorySideBar
 
-FE_DIR = Path(__file__).resolve().parent
+FE_DIR = app_paths.get_resource_dir()
 
 # ==============================================================================
 # HẰNG SỐ MÀU SẮC
@@ -63,12 +64,13 @@ WEEKDAYS_EN = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
 # WIDGET DÙNG CHUNG
 # ==============================================================================
 class SlotSelectionItem(MDBoxLayout):
-    """Một dòng khung giờ trống cho phép chọn bằng Checkbox"""
+    """one free slot row selectable with checkbox and optional ranking badges"""
     def __init__(self, slot_data, group_name, **kwargs):
         super().__init__(**kwargs)
         self.orientation = 'horizontal'
+        tags = slot_data.get("reason_tags") or []
         self.size_hint_y = None
-        self.height = dp(45)
+        self.height = dp(58) if tags else dp(45)
         self.spacing = dp(10)
         self.slot_data = slot_data
         
@@ -88,11 +90,32 @@ class SlotSelectionItem(MDBoxLayout):
         except Exception:
             time_str = str(slot_data)
         
-        self.lbl = MDLabel(
-            text=time_str, pos_hint={'center_y': .5},
-            font_style="Body", role="medium"
-        )
-        self.add_widget(self.lbl)
+        if tags:
+            text_box = MDBoxLayout(orientation='vertical', size_hint_y=None, height=dp(44), pos_hint={'center_y': .5}, spacing=dp(1))
+            self.lbl = MDLabel(
+                text=time_str,
+                font_style="Body", role="medium",
+                size_hint_y=None, height=dp(24),
+            )
+            badge_lbl = MDLabel(
+                text=" | ".join(tags[:3]),
+                font_style="Label", role="small",
+                theme_text_color="Custom",
+                text_color=BLUE_COLOR if "Best fit" in tags else GRAY_TEXT,
+                halign="left",
+                shorten=True,
+                shorten_from="right",
+                size_hint_y=None, height=dp(18),
+            )
+            text_box.add_widget(self.lbl)
+            text_box.add_widget(badge_lbl)
+            self.add_widget(text_box)
+        else:
+            self.lbl = MDLabel(
+                text=time_str, pos_hint={'center_y': .5},
+                font_style="Body", role="medium"
+            )
+            self.add_widget(self.lbl)
 
 
 class NavTab(ButtonBehavior, MDBoxLayout):
@@ -560,7 +583,7 @@ class ManualFallbackModal(ModalView):
         elif slots:
             self.lbl_slots_header.text = (
                 "CACHED OFFLINE SLOTS (may be outdated):" if offline_cached
-                else "AVAILABLE TIME SLOTS THIS WEEK:"
+                else "RECOMMENDED TIME SLOTS (RANKED):"
             )
             grouped = []
             day_map = {}
@@ -801,7 +824,7 @@ class ManualFallbackModal(ModalView):
 
 
 class ProposalCard(MDBoxLayout):
-    def __init__(self, proposal_data, chat_screen, **kwargs):
+    def __init__(self, proposal_data, chat_screen, ai_busy=False, **kwargs):
         super().__init__(**kwargs)
         self.orientation = 'vertical'
         self.size_hint_x = 0.95
@@ -812,6 +835,7 @@ class ProposalCard(MDBoxLayout):
         
         self.proposal = proposal_data
         self.chat_screen = chat_screen
+        self._ai_busy = bool(ai_busy)
         self.buttons = []
         self._in_flight = False
         self._permanently_disabled = False
@@ -1346,9 +1370,9 @@ class ProposalCard(MDBoxLayout):
         )
         btn_ask_ai = MDButton(
             MDButtonText(
-                text="Describe Time in Chat (Ask AI)",
+                text="Describe Time in Chat (AI Unavailable)" if self._ai_busy else "Describe Time in Chat (Ask AI)",
                 theme_text_color="Custom",
-                text_color=BLUE_COLOR,
+                text_color=(0.45, 0.48, 0.52, 1) if self._ai_busy else BLUE_COLOR,
                 bold=True,
                 font_style="Label",
                 role="large",
@@ -1356,12 +1380,15 @@ class ProposalCard(MDBoxLayout):
             ),
             style="tonal",
             theme_bg_color="Custom",
-            md_bg_color=[0.91, 0.94, 1.0, 1],
+            md_bg_color=[0.93, 0.94, 0.96, 1] if self._ai_busy else [0.91, 0.94, 1.0, 1],
             theme_width="Custom",
             size_hint_x=1,
             size_hint_y=None,
             height=dp(40),
+            disabled=self._ai_busy,
         )
+        if self._ai_busy:
+            btn_ask_ai.opacity = 0.55
 
         active_baseline = {
             "date": tf_date.text.strip(),
@@ -1415,23 +1442,28 @@ class ProposalCard(MDBoxLayout):
                 if multi_slot_hint_lbl is not None:
                     multi_slot_hint_lbl.text = ""
                     multi_slot_hint_lbl.opacity = 0
-                btn_ask_ai.disabled = False
+                btn_ask_ai.disabled = self._ai_busy
             else:
-                tf_date.text = "Use Ask AI below (multi-slot)" if len(sel) > 1 else "--"
+                tf_date.text = "Pick 1 slot above to edit time" if self._ai_busy else ("Use Ask AI below (multi-slot)" if len(sel) > 1 else "--")
                 tf_start.text = "--:--"
                 tf_end.text = "--:--"
                 for field in (tf_date, tf_start, tf_end):
                     field.disabled = True
                     field.opacity = 0.45
                 if multi_slot_hint_lbl is not None:
-                    multi_slot_hint_lbl.text = (
-                        "Multiple slots checked: tap 'Describe Time in Chat (Ask AI)' to reschedule them together, "
-                        "or tick 1 slot to pick an exact time."
-                        if len(sel) > 1
-                        else "No slot checked: you can edit the Title, or tick slot(s) to reschedule."
-                    )
+                    if len(sel) > 1 and self._ai_busy:
+                        multi_slot_hint_lbl.text = (
+                            "AI is currently busy: tick 1 slot at a time to pick an exact time manually."
+                        )
+                    elif len(sel) > 1:
+                        multi_slot_hint_lbl.text = (
+                            "Multiple slots checked: tap 'Describe Time in Chat (Ask AI)' to reschedule them together, "
+                            "or tick 1 slot to pick an exact time."
+                        )
+                    else:
+                        multi_slot_hint_lbl.text = "No slot checked: you can edit the Title, or tick slot(s) to reschedule."
                     multi_slot_hint_lbl.opacity = 1
-                btn_ask_ai.disabled = (len(sel) == 0)
+                btn_ask_ai.disabled = self._ai_busy or (len(sel) == 0)
             _sync_primary_btn()
 
         sync_mode_fn[0] = _sync_selection_mode
@@ -1654,7 +1686,7 @@ class ChatAssistantScreen(MDScreen):
         self._last_text = None
         
         # c. Quản lý trạng thái chat và lưu dữ liệu vào database cục bộ JsonStore
-        self.chat_db = JsonStore(str(FE_DIR / "chat_history_db.json"))
+        self.chat_db = JsonStore(os.getenv("FE_CHAT_DB_FILE") or str(app_paths.data_path("chat_history_db.json")))
         try:
             secure_store.seal_plaintext_history(self.chat_db)  # history written by an older version
         except Exception as e:
@@ -2008,6 +2040,8 @@ class ChatAssistantScreen(MDScreen):
         def _mark_closed(msg):
             btn_open.disabled = True
             btn_discard.disabled = True
+            btn_row.opacity = 0
+            btn_row.height = 0
             status_lbl.text = msg
             status_lbl.opacity = 1
 
@@ -2020,7 +2054,16 @@ class ChatAssistantScreen(MDScreen):
         return card, _mark_closed
 
     def _trigger_fallback_ui(self, title, duration, slots, busy=True, window=None, retry_window=None):
-        slots = slice_slots_to_duration(slots or [], int(duration or 60), requested_window=window)
+        raw_slots = slots or []
+        has_be_ranking = any(
+            isinstance(s, dict) and (s.get("reason_tags") or s.get("score") is not None)
+            for s in raw_slots
+        )
+        slots = (
+            list(raw_slots)
+            if has_be_ranking
+            else slice_slots_to_duration(raw_slots, int(duration or 60), requested_window=window)
+        )
         self.append_ai_message(
             "AI Assistant is busy. Use the card below to pick a free time slot."
             if busy else "Please select a free slot using the card below:"
@@ -2056,11 +2099,11 @@ class ChatAssistantScreen(MDScreen):
         if getattr(api, "access_token", None):
             store.refresh_suggestions(api)
 
-    def append_proposal_card(self, proposal, message=None):
+    def append_proposal_card(self, proposal, message=None, ai_busy=False):
         """render a new proposal card in chat and persist it to the current thread."""
         self.append_ai_message(message or "I propose this time slot:")
-        msg_entry = {"type": "proposal", "proposal": dict(proposal), "disabled": False, "status": ""}
-        new_card = ProposalCard(proposal_data=proposal, chat_screen=self)
+        msg_entry = {"type": "proposal", "proposal": dict(proposal), "disabled": False, "status": "", "ai_busy": bool(ai_busy)}
+        new_card = ProposalCard(proposal_data=proposal, chat_screen=self, ai_busy=ai_busy)
         new_card._session_msg = msg_entry
         self.current_session_messages.append(msg_entry)
         self.chat_history.add_widget(new_card)
@@ -2120,6 +2163,7 @@ class ChatAssistantScreen(MDScreen):
             self.append_proposal_card(
                 proposal,
                 message=result.get("message") or "I propose this time slot:",
+                ai_busy=bool(nlu.get("fallback_mode")),
             )
             return
 
@@ -2316,7 +2360,7 @@ class ChatAssistantScreen(MDScreen):
             active_cards_to_sync = []
             for msg in self.current_session_messages:
                 if msg.get("type") == "proposal" and isinstance(msg.get("proposal"), dict):
-                    card = ProposalCard(proposal_data=msg["proposal"], chat_screen=self)
+                    card = ProposalCard(proposal_data=msg["proposal"], chat_screen=self, ai_busy=bool(msg.get("ai_busy")))
                     card._session_msg = msg
                     self.chat_history.add_widget(card)
                     if msg.get("disabled"):
