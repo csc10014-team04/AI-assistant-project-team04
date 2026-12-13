@@ -1,0 +1,24 @@
+﻿........................................................................ [  7%]
+........................................................................ [ 15%]
+........................................................................ [ 23%]
+........................................................................ [ 31%]
+........................................................................ [ 38%]
+........................................................................ [ 46%]
+........................................................................ [ 54%]
+........................................................................ [ 62%]
+........................................................................ [ 69%]
+............................s........................................... [ 77%]
+........................................................................ [ 85%]
+........................................................................ [ 93%]
+.............................................................s           [100%]
+============================== warnings summary ===============================
+.venv\Lib\site-packages\starlette\testclient.py:37
+  C:\Users\LOQ\Downloads\HarryLearnCoding-86\University team\AI-assistant-project-team04\.venv\Lib\site-packages\starlette\testclient.py:37: DeprecationWarning: The anyio.abc.BlockingPortal alias is deprecated, use anyio.from_thread.BlockingPortal instead.
+    _PortalFactoryType = typing.Callable[[], typing.ContextManager[anyio.abc.BlockingPortal]]
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+SKIPPED [1] tests\test_release_blockers.py:66: row locks need real MySQL (set TEST_DATABASE_URL to a scratch schema)
+SKIPPED [1] tests\test_user_data_db.py:148: needs a scratch MySQL in TEST_DATABASE_URL
+924 passed, 2 skipped, 1 warning in 163.23s (0:02:43)
+

@@ -113,7 +113,7 @@ def log_ai_call(
 ) -> dict:
     """
     input: feature name, status ("OK" | "FALLBACK"), endpoint, model, sanitized prompt, and response metadata.
-    core logic: redact PII in prompt/output, record structured proof of AI invocation to ai_calls.jsonl and logger.
+    core logic: record structured proof of AI invocation to ai_calls.jsonl and logger.
     output: dict record written to the AI call audit log.
     """
     safe_endpoint = sanitize_endpoint_url(endpoint)

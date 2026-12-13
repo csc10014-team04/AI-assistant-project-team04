@@ -683,7 +683,7 @@ def test_E2E34_reminder_on_nonexistent_event_is_404(client, alice):
 
 
 # ---------------------------------------------------------------------------
-# E2E-35: AI prompt sanitizes PII before sending to LLM
+# E2E-35: AI prompt strips control characters before sending to LLM
 # ---------------------------------------------------------------------------
 def test_E2E35_control_characters_are_stripped_before_llm(client, alice, monkeypatch):
     """Contract: control characters in a prompt never reach the LLM."""

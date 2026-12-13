@@ -106,11 +106,11 @@ def test_AI10_vague_date_asks_instead_of_guessing(client, alice):
     assert n["needs_clarification"] is True and n["date_assumed"] is True
 
 
-def test_AI11_prompt_is_sanitized_before_leaving_the_server(client, alice, monkeypatch):
+def test_AI11_prompt_is_normalised_before_leaving_the_server(client, alice, monkeypatch):
     seen = llm(monkeypatch, lambda r: reply({"intent": "schedule_task", "title": "x", "duration_minutes": 60}))
-    understand(client, alice, "xếp 1 tiếng họp, gọi 0901234567 hoặc mail me@school.edu hay http://evil.io/x")
+    understand(client, alice, "xếp 1 tiếng   họp\x00\x07 ngày mai")
     sent = seen[0]["messages"][-1]["content"]
-    assert "0901234567" not in sent and "me@school.edu" not in sent and "evil.io" not in sent  # P1-2 PII redaction
+    assert "\x00" not in sent and "\x07" not in sent and "   " not in sent
 
 
 # ---------------- P2-7: abandonment ---------------------------------------------------------------

@@ -111,7 +111,7 @@ Live checks on the host (need Docker, Llama, MySQL): follow Guide 4 (smoke test)
 | Duty | Status |
 |---|---|
 | P1-1 calendar UI | Kivy screens exist (teammates); Android packaging defined (`buildozer.spec`), **not built or run on a phone** |
-| P1-2 privacy | auth-only API, PII redaction, private-endpoint guard, encrypted RAG index. **Open:** MySQL data at rest and the token file on the phone are not encrypted |
+| P1-2 privacy | auth-only API, private-endpoint guard. **Open:** MySQL data at rest and the token file on the phone are not encrypted |
 | P1-3 login | done |
 | P1-4 RAG of structured timetable | done (this work); PDFs/images need Tesseract installed |
 | P1-5 availability engine | done (sort-and-sweep, tested under 200 ms; no interval tree needed) |
