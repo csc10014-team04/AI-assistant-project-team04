@@ -685,17 +685,14 @@ def test_E2E34_reminder_on_nonexistent_event_is_404(client, alice):
 # ---------------------------------------------------------------------------
 # E2E-35: AI prompt sanitizes PII before sending to LLM
 # ---------------------------------------------------------------------------
-def test_E2E35_pii_removed_before_llm(client, alice, monkeypatch):
-    """Contract: phone/email/URL are redacted from the LLM prompt (privacy rule)."""
+def test_E2E35_control_characters_are_stripped_before_llm(client, alice, monkeypatch):
+    """Contract: control characters in a prompt never reach the LLM."""
     seen = llm(monkeypatch, lambda r: reply({
         "intent": "schedule_task",
         "title": "meeting",
         "duration_minutes": 60,
     }))
-    understand(client, alice,
-               "xếp 1 tiếng họp với 0912345678 hoặc email@school.edu hay http://evil.io")
-    if seen:
-        content = seen[0]["messages"][-1]["content"]
-        assert "0912345678" not in content
-        assert "email@school.edu" not in content
-        assert "evil.io" not in content
+    understand(client, alice, "xếp 1 tiếng họp\x00\x07 nhóm")
+    assert seen, "the LLM was not called, so nothing was checked"
+    content = seen[0]["messages"][-1]["content"]
+    assert "\x00" not in content and "\x07" not in content

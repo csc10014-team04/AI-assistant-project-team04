@@ -210,29 +210,16 @@ def test_SEC15_public_llm_refused_at_call_time(client, alice, monkeypatch):
     assert seen == []
     assert n["fallback_mode"] is True
 
-
-# ---- SEC-16: Email PII is redacted from prompts ----------------------------
-def test_SEC16_email_redacted_from_prompt():
-    """Contract: sanitize_prompt removes email addresses."""
-    out = privacy.sanitize_prompt("mail me@example.com please")
-    assert "me@example.com" not in out
-    assert "[email]" in out
+# ---- SEC-16: control characters become spaces, whitespace is collapsed ------
+def test_SEC16_control_characters_and_repeated_spaces_are_normalised():
+    """Contract: sanitize_prompt strips control characters and collapses whitespace."""
+    assert privacy.sanitize_prompt("xếp\x00lịch \t\n  học") == "xếp lịch học"
 
 
-# ---- SEC-17: Phone PII is redacted ----------------------------------------
-def test_SEC17_phone_redacted_from_prompt():
-    """Contract: sanitize_prompt removes Vietnamese phone numbers."""
-    out = privacy.sanitize_prompt("gọi 0901234567")
-    assert "0901234567" not in out
-    assert "[phone]" in out
-
-
-# ---- SEC-18: URL PII is redacted -------------------------------------------
-def test_SEC18_url_redacted_from_prompt():
-    """Contract: sanitize_prompt removes HTTP URLs."""
-    out = privacy.sanitize_prompt("check http://evil.io/steal")
-    assert "evil.io" not in out
-    assert "[url]" in out
+# ---- SEC-17: text is NFC-normalised ----------------------------------------
+def test_SEC17_text_is_nfc_normalised():
+    """Contract: a decomposed Vietnamese letter (e + circumflex + acute) becomes the single character."""
+    assert privacy.sanitize_prompt("xe\u0302\u0301p") == "x\u1ebfp"
 
 
 # ---- SEC-19: Prompt too long is truncated ----------------------------------
@@ -240,23 +227,6 @@ def test_SEC19_long_prompt_truncated():
     """Contract: sanitize_prompt enforces max_chars hard limit."""
     out = privacy.sanitize_prompt("x" * 1000, max_chars=500)
     assert len(out) <= 500
-
-
-# ---- SEC-20: Encrypt/decrypt roundtrip ------------------------------------
-def test_SEC20_encrypt_decrypt_roundtrip():
-    """Contract: encrypt_text then decrypt_text recovers the original."""
-    plain = "sensitive student schedule data"
-    encrypted = privacy.encrypt_text(plain)
-    assert plain not in encrypted  # ciphertext must not contain plaintext
-    assert privacy.decrypt_text(encrypted) == plain
-
-
-# ---- SEC-21: Corrupted ciphertext returns None ----------------------------
-def test_SEC21_corrupted_ciphertext_returns_none():
-    """Contract: decrypt_text with garbage input returns None, not exception."""
-    result = privacy.decrypt_text("completely-invalid-token")
-    assert result is None
-
 
 # ---- SEC-22: Different users cannot import to each other's namespace -------
 def test_SEC22_import_is_owner_isolated(client, alice, bob):

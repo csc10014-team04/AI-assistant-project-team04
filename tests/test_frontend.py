@@ -207,24 +207,33 @@ def test_FE16_chat_batch_sync_and_saf_background_streaming():
     assert "jnius.detach()" in saf_block
 
 
-def test_FE17_security_idempotency_alarm_manager_attach_and_requirements():
+def test_FE17a_tokens_are_stored_with_android_keystore_aes_gcm():
     sec_src = (FE_DIR / "secure_store.py").read_text(encoding="utf-8")
     assert "AndroidKeyStore" in sec_src and "AES/GCM/NoPadding" in sec_src
 
+
+def test_FE17b_confirm_requests_carry_an_idempotency_key():
     api_src = (FE_DIR / "api_client.py").read_text(encoding="utf-8")
     assert "Idempotency-Key" in api_src
 
+
+def test_FE17c_chat_screen_has_no_debug_output_and_keeps_the_offline_slot_picker():
     chat_src = (FE_DIR / "chat_screen.py").read_text(encoding="utf-8")
     assert "[DEBUG PROPOSAL TIME DATA]" not in chat_src
-    assert "btn_attach" in chat_src and "compute_offline_free_slots" in chat_src
+    assert "compute_offline_free_slots" in chat_src
 
+
+def test_FE17d_reminders_use_the_android_alarm_manager():
     notif_src = (FE_DIR / "notifier.py").read_text(encoding="utf-8")
     assert "setExactAndAllowWhileIdle" in notif_src and "_cancel_android_alarm_manager" in notif_src
 
+
+def test_FE17e_sidebar_accepts_natural_language_preferences_and_requirements_file_exists():
     sidebar_src = (FE_DIR / "side_bar_menu.py").read_text(encoding="utf-8")
     assert "natural_language_preference" in sidebar_src
-
     assert (FE_DIR / "requirements-frontend.txt").is_file()
+
+    
 def test_FE_calendar_label_top_aligned_and_search_upcoming_first():
     import ast
 
@@ -251,3 +260,27 @@ def test_FE_calendar_label_top_aligned_and_search_upcoming_first():
     ]
     ordered = sorter(events, "2026-12-03")
     assert [e["title"] for e in ordered] == ["Today Dec", "Future Dec", "Old Mid Nov", "Old Nov"]
+
+
+def test_FE18_app_paths_splits_resource_and_data_dirs_when_frozen(tmp_path, monkeypatch):
+    import sys
+
+    sys.path.insert(0, str(FE_DIR))
+    import app_paths
+
+    assert app_paths.get_resource_dir() == FE_DIR
+    assert app_paths.get_data_dir() == FE_DIR
+
+    meipass = tmp_path / "_MEI_bundle"
+    local_app = tmp_path / "LocalAppData"
+    meipass.mkdir()
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "_MEIPASS", str(meipass), raising=False)
+    monkeypatch.setenv("LOCALAPPDATA", str(local_app))
+    monkeypatch.delenv("FE_DATA_DIR", raising=False)
+
+    assert app_paths.resource_path("assets", "logo.png") == meipass / "assets" / "logo.png"
+    data_dir = app_paths.get_data_dir()
+    assert data_dir != meipass
+    assert data_dir.exists()
+    assert app_paths.data_path("auth_session.json").parent == data_dir

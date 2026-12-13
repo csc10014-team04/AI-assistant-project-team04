@@ -543,15 +543,14 @@ class Event(Base):
 
 
 class Reminder(Base):
-    """at most 1 reminder per event/deadline enforced by unique event_id"""
+    """at most 1 reminder per event/deadline: event_id is the primary key"""
     __tablename__ = "reminders"
-
-    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    __table_args__ = (CheckConstraint("offset_minutes BETWEEN 0 AND 10080", name="chk_reminder_offset"),)
     owner_id: Mapped[int] = mapped_column(
         Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False
     )
     event_id: Mapped[int] = mapped_column(
-        Integer, ForeignKey("events.id", ondelete="CASCADE"), nullable=False, unique=True
+        Integer, ForeignKey("events.id", ondelete="CASCADE"), primary_key=True
     )
     offset_minutes: Mapped[int] = mapped_column(Integer, nullable=False, default=30)
     scheduled_on_device_at: Mapped[Optional[datetime]] = mapped_column(
@@ -564,7 +563,6 @@ class Reminder(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime, nullable=False, server_default=func.now(), onupdate=func.now()
     )
-
     event: Mapped[Event] = relationship(back_populates="reminder")
 
 

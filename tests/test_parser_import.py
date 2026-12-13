@@ -239,7 +239,7 @@ class TestFuzz:
 
 
 class TestKnownDefects:
-    """Reproductions of defects found by fuzzing. strict xfail: the test turns red (XPASS) the day the bug is fixed."""
+    """Reproductions of defects found by fuzzing."""
 
     @pytest.mark.parametrize("start,end", [("08:00Z", "10:00"), ("08:00", "10:00Z"), ("08:00+07:00", "10:00")])
     def test_mixed_timezone_suffix_must_not_crash(self, start, end):
