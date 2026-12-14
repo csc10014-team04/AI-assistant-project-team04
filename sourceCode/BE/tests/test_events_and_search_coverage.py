@@ -1,20 +1,29 @@
 import json
 import time as py_time
 import uuid
-from datetime import date, datetime, time, timezone
+from datetime import date, datetime, time
 from pathlib import Path
 
 import httpx
 import pytest
-from sqlalchemy import select
-
 from database import VN_TZ
-from models import CsvRowKind, Event, EventDomain, EventKind, EventSource, ParsedCsvRow, Proposal, ProposalStatus, Reminder, Weekday
+from models import (
+    CsvRowKind,
+    Event,
+    EventDomain,
+    EventKind,
+    EventSource,
+    ParsedCsvRow,
+    Proposal,
+    ProposalStatus,
+    Reminder,
+    Weekday,
+)
 from routers import assistant as assistant_router
-from services import nlu, parser, privacy, rag, search_engine, security, validator
+from services import nlu, parser, rag, search_engine, security, validator
 from services.normalizer import normalize_text
 from services.temporal import resolve_date_hint
-
+from sqlalchemy import select
 
 REAL_HTTPX_CLIENT = httpx.Client
 
@@ -24,19 +33,29 @@ def _register(client, prefix: str = "cov") -> dict:
     uname = f"{prefix}_{uuid.uuid4().hex[:8]}"
     res = client.post(
         "/api/v1/auth/register",
-        json={"username": uname, "password": "StrongPass@2026", "display_name": "Coverage User"},
+        json={
+            "username": uname,
+            "password": "StrongPass@2026",
+            "display_name": "Coverage User",
+        },
     )
     assert res.status_code == 201, res.text
     body = res.json()
-    return {"id": body["user_id"], "h": {"Authorization": f"Bearer {body['access_token']}"}}
+    return {
+        "id": body["user_id"],
+        "h": {"Authorization": f"Bearer {body['access_token']}"},
+    }
 
 
 def _mock_llm(monkeypatch, answer_text: str) -> None:
     """route outbound httpx calls in search_engine to an in-memory mock response."""
+
     def _factory(*args, **kwargs):
         return REAL_HTTPX_CLIENT(
             transport=httpx.MockTransport(
-                lambda req: httpx.Response(200, json={"choices": [{"message": {"content": answer_text}}]})
+                lambda req: httpx.Response(
+                    200, json={"choices": [{"message": {"content": answer_text}}]}
+                )
             )
         )
 
@@ -94,17 +113,23 @@ def test_events_edge_cases_and_preferences_bounds(client):
     assert res_task.status_code == 201
     ev_id = res_task.json()["id"]
 
-    assert client.patch(
-        f"/api/v1/events/{ev_id}",
-        headers=u["h"],
-        json={"title": "Doc sach chieu", "room": "Thu vien"},
-    ).json()["room"] == "Thu vien"
+    assert (
+        client.patch(
+            f"/api/v1/events/{ev_id}",
+            headers=u["h"],
+            json={"title": "Doc sach chieu", "room": "Thu vien"},
+        ).json()["room"]
+        == "Thu vien"
+    )
 
-    assert client.patch(
-        f"/api/v1/events/{ev_id}",
-        headers=u["h"],
-        json={"start_time": "invalid-dt"},
-    ).status_code == 422
+    assert (
+        client.patch(
+            f"/api/v1/events/{ev_id}",
+            headers=u["h"],
+            json={"start_time": "invalid-dt"},
+        ).status_code
+        == 422
+    )
 
     # deadline patch preserves zero duration whether only start or only end is supplied
     dl = client.post(
@@ -132,8 +157,16 @@ def test_events_edge_cases_and_preferences_bounds(client):
     assert p2["start_time"] == p2["end_time"] == "2026-10-29T22:00:00+07:00"
 
     # reminder-audit creates then updates existing reminder record
-    r1 = client.post(f"/api/v1/events/{ev_id}/reminder-audit", headers=u["h"], json={"offset_minutes": 15})
-    r2 = client.post(f"/api/v1/events/{ev_id}/reminder-audit", headers=u["h"], json={"offset_minutes": 45})
+    r1 = client.post(
+        f"/api/v1/events/{ev_id}/reminder-audit",
+        headers=u["h"],
+        json={"offset_minutes": 15},
+    )
+    r2 = client.post(
+        f"/api/v1/events/{ev_id}/reminder-audit",
+        headers=u["h"],
+        json={"offset_minutes": 45},
+    )
     assert r1.status_code == 200 and r2.status_code == 200
     assert r2.json()["offset_minutes"] == 45
 
@@ -156,11 +189,14 @@ def test_events_edge_cases_and_preferences_bounds(client):
     assert pref_body["max_block_minutes"] == 720
 
     # run end<=start rejection last so dirty orm time mutation in shared test session stays isolated
-    assert client.patch(
-        f"/api/v1/events/{ev_id}",
-        headers=u["h"],
-        json={"start_time": "2026-10-26T16:00:00+07:00"},
-    ).status_code == 400
+    assert (
+        client.patch(
+            f"/api/v1/events/{ev_id}",
+            headers=u["h"],
+            json={"start_time": "2026-10-26T16:00:00+07:00"},
+        ).status_code
+        == 400
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -173,7 +209,9 @@ def test_search_events_filters_semantic_and_b16_redirect(client):
 
     # check query parser features
     now_ref = datetime(2026, 10, 19, 8, 0, tzinfo=VN_TZ)
-    q_meta = search_engine.optimize_search_query("lịch thi xstk chiều mai phòng B1.02", now_ref)
+    q_meta = search_engine.optimize_search_query(
+        "lịch thi xstk chiều mai phòng B1.02", now_ref
+    )
     assert q_meta["kind"] == EventKind.EXAM
     assert q_meta["time_of_day"] == "afternoon"
     assert q_meta["room_hint"] == "B1.02"
@@ -203,7 +241,10 @@ def test_search_events_filters_semantic_and_b16_redirect(client):
             "room": "Hoi truong",
         },
     ]:
-        assert client.post("/api/v1/events", headers=u["h"], json=payload).status_code == 201
+        assert (
+            client.post("/api/v1/events", headers=u["h"], json=payload).status_code
+            == 201
+        )
 
     # empty query returns seeded events via sql path
     all_res = client.get("/api/v1/search/events", headers=u["h"], params={"q": ""})
@@ -213,20 +254,32 @@ def test_search_events_filters_semantic_and_b16_redirect(client):
     bad_range = client.get(
         "/api/v1/search/events",
         headers=u["h"],
-        params={"q": "xstk", "start_from": "2026-10-22T10:00:00+07:00", "end_until": "2026-10-20T10:00:00+07:00"},
+        params={
+            "q": "xstk",
+            "start_from": "2026-10-22T10:00:00+07:00",
+            "end_until": "2026-10-20T10:00:00+07:00",
+        },
     )
     assert bad_range.status_code == 422
 
     # abbreviation & semantic concept matching + room/kind filter
-    math_res = client.get("/api/v1/search/events", headers=u["h"], params={"q": "toan", "room": "B1"})
+    math_res = client.get(
+        "/api/v1/search/events", headers=u["h"], params={"q": "toan", "room": "B1"}
+    )
     assert math_res.status_code == 200
     assert any("Xác suất thống kê" in ev["title"] for ev in math_res.json()["events"])
 
-    exam_res = client.get("/api/v1/search/events", headers=u["h"], params={"q": "ctdl", "kind": "EXAM"})
+    exam_res = client.get(
+        "/api/v1/search/events", headers=u["h"], params={"q": "ctdl", "kind": "EXAM"}
+    )
     assert exam_res.status_code == 200 and exam_res.json()["total"] == 1
 
     # b-16: scheduling commands in search tab must redirect to chat_home
-    for cmd in ("xếp 2 tiếng học bài", "lên lịch học bài ngày mai", "schedule 2 hours study"):
+    for cmd in (
+        "xếp 2 tiếng học bài",
+        "lên lịch học bài ngày mai",
+        "schedule 2 hours study",
+    ):
         redir = client.get("/api/v1/search/events", headers=u["h"], params={"q": cmd})
         assert redir.status_code == 200
         body = redir.json()
@@ -262,7 +315,9 @@ def test_search_events_filters_semantic_and_b16_redirect(client):
     assert bad_free.status_code == 422
 
 
-def test_academic_rag_b17_refusal_clears_citations_and_upload_validation(client, monkeypatch, tmp_path):
+def test_academic_rag_b17_refusal_clears_citations_and_upload_validation(
+    client, monkeypatch, tmp_path
+):
     u = _register(client, "rag_cov")
     monkeypatch.setattr(rag, "RAG_DIR", tmp_path)
 
@@ -277,7 +332,7 @@ def test_academic_rag_b17_refusal_clears_citations_and_upload_validation(client,
         search_engine.ingest_academic_document(b"dummy", "sheet.xlsx")
 
     # seed academic doc so retrieval returns hits
-    handbook = "Quy chế đào tạo đại học KHTN: sinh viên cần tích lũy đủ 138 tín chỉ để tốt nghiệp.\n".encode("utf-8")
+    handbook = "Quy chế đào tạo đại học KHTN: sinh viên cần tích lũy đủ 138 tín chỉ để tốt nghiệp.\n".encode()
     assert search_engine.ingest_academic_document(handbook, "quy_che.txt") >= 1
 
     # empty whitespace query -> english validation prompt
@@ -303,17 +358,33 @@ def test_academic_rag_b17_refusal_clears_citations_and_upload_validation(client,
 
 
 def test_b02_b03_b04_parser_timezone_and_bom_regressions():
-    header = "course_code,title,weekday,start_time,end_time,room,first_date,last_date,kind\n"
+    header = (
+        "course_code,title,weekday,start_time,end_time,room,first_date,last_date,kind\n"
+    )
     # b-02 + b-04: timezone suffixes on start/end must be isolated without crashing
-    for s_t, e_t in (("08:00Z", "10:00"), ("08:00", "10:00Z"), ("08:00+07:00", "10:00"), ("08:00Z", "10:00Z")):
-        content = f"{header}CSC101,Intro,MON,{s_t},{e_t},A1,2026-09-07,2026-12-14,CLASS\n"
+    for s_t, e_t in (
+        ("08:00Z", "10:00"),
+        ("08:00", "10:00Z"),
+        ("08:00+07:00", "10:00"),
+        ("08:00Z", "10:00Z"),
+    ):
+        content = (
+            f"{header}CSC101,Intro,MON,{s_t},{e_t},A1,2026-09-07,2026-12-14,CLASS\n"
+        )
         res = parser.parse_timetable_content(content, "tz.csv")
         assert len(res.valid_rows) == 0
         assert len(res.invalid_rows) == 1
-        assert res.invalid_rows[0].error_code in {"INVALID_START_TIME", "INVALID_END_TIME"}
+        assert res.invalid_rows[0].error_code in {
+            "INVALID_START_TIME",
+            "INVALID_END_TIME",
+        }
 
     # b-03: utf-8 bom header parses cleanly
-    bom_bytes = ("\ufeff" + header + "CSC101,Intro,MON,08:00,10:00,A1,2026-09-07,2026-12-14,CLASS\n").encode("utf-8")
+    bom_bytes = (
+        "\ufeff"
+        + header
+        + "CSC101,Intro,MON,08:00,10:00,A1,2026-09-07,2026-12-14,CLASS\n"
+    ).encode("utf-8")
     res_bom = parser.parse_timetable_file(bom_bytes, "excel_bom.csv")
     assert len(res_bom.valid_rows) == 1
     assert res_bom.invalid_rows == []
@@ -322,9 +393,18 @@ def test_b02_b03_b04_parser_timezone_and_bom_regressions():
 def test_b05_b06_nlu_delete_variants_and_english_queries():
     assert nlu.rule_based_understand("xoá buổi gym hôm nay").intent == "delete_event"
     assert nlu.rule_based_understand("huỷ lịch học nhóm").intent == "delete_event"
-    assert nlu.rule_based_understand("what is on my schedule today").intent == "query_schedule"
-    assert nlu.rule_based_understand("show my schedule for tomorrow").intent == "query_schedule"
-    assert nlu.rule_based_understand("schedule 2 hours study tomorrow").intent == "schedule_task"
+    assert (
+        nlu.rule_based_understand("what is on my schedule today").intent
+        == "query_schedule"
+    )
+    assert (
+        nlu.rule_based_understand("show my schedule for tomorrow").intent
+        == "query_schedule"
+    )
+    assert (
+        nlu.rule_based_understand("schedule 2 hours study tomorrow").intent
+        == "schedule_task"
+    )
 
 
 def test_b07_validator_sweep_line_equivalence_and_speed():
@@ -372,20 +452,30 @@ def test_b08_b09_b12_b15_security_rag_and_deadlock_fixes(monkeypatch, tmp_path):
     with pytest.raises(RuntimeError):
         security.validate_security_config()
 
-    # b-09: plain json VectorIndex persists chunks and resets cleanly on corrupted file
+        # b-09: VectorIndex preserves plaintext format and refuses destructive recovery
     monkeypatch.setenv("APP_ENV", "development")
+
     idx = rag.VectorIndex(11, tmp_path)
     idx.replace_source("doc1", ["Cau truc du lieu va giai thuat thu 2"])
+
     reloaded = rag.VectorIndex(11, tmp_path)
     assert len(reloaded) == 1
     assert json.loads(idx.path.read_text(encoding="utf-8"))[0]["source"] == "doc1"
+
+    original_bytes = idx.path.read_bytes()
     idx.path.write_text("not-valid-json", encoding="utf-8")
-    corrupted = rag.VectorIndex(11, tmp_path)
-    assert len(corrupted) == 0
-    corrupted.replace_source("doc2", ["new payload"])
-    assert len(rag.VectorIndex(11, tmp_path)) == 1
-    corrupted.clear()
-    assert not corrupted.path.exists()
+    corrupted_bytes = idx.path.read_bytes()
+
+    with pytest.raises(rag.IndexDecryptionError):
+        rag.VectorIndex(11, tmp_path)
+
+    with pytest.raises(rag.IndexDecryptionError):
+        idx.replace_source("doc2", ["new payload"])
+
+    assert idx.path.read_bytes() == corrupted_bytes
+
+    idx.clear()
+    assert not idx.path.exists()
 
     # b-12: weekday separation & abbreviation matching while keeping accent invariance
     assert rag.embed("đồ án") == rag.embed("do an")
@@ -402,20 +492,39 @@ def test_b08_b09_b12_b15_security_rag_and_deadlock_fixes(monkeypatch, tmp_path):
     assert not hasattr(assistant_router, "_ensure_clarification_table")
 
 
-def test_reschedule_afternoon_not_redirected_and_query_does_not_mutate_parent(client, db_session, monkeypatch):
+def test_reschedule_afternoon_not_redirected_and_query_does_not_mutate_parent(
+    client, db_session, monkeypatch
+):
     u = _register(client, "resched_guard")
-    replies = iter([
-        {"intent": "schedule_task", "title": "play basketball", "duration_minutes": 60, "date_hint": "tomorrow"},
-        {"intent": "query_schedule", "preferred_time_of_day": "afternoon"},
-        {"intent": "schedule_task", "title": "play basketball", "duration_minutes": 60, "date_hint": "tomorrow"},
-        {"intent": "query_schedule"},
-    ])
+    replies = iter(
+        [
+            {
+                "intent": "schedule_task",
+                "title": "play basketball",
+                "duration_minutes": 60,
+                "date_hint": "tomorrow",
+            },
+            {"intent": "query_schedule", "preferred_time_of_day": "afternoon"},
+            {
+                "intent": "schedule_task",
+                "title": "play basketball",
+                "duration_minutes": 60,
+                "date_hint": "tomorrow",
+            },
+            {"intent": "query_schedule"},
+        ]
+    )
     monkeypatch.setattr(
         nlu.httpx,
         "Client",
         lambda *a, **kw: REAL_HTTPX_CLIENT(
             transport=httpx.MockTransport(
-                lambda req: httpx.Response(200, json={"choices": [{"message": {"content": json.dumps(next(replies))}}]})
+                lambda req: httpx.Response(
+                    200,
+                    json={
+                        "choices": [{"message": {"content": json.dumps(next(replies))}}]
+                    },
+                )
             )
         ),
     )
@@ -471,7 +580,7 @@ def test_parse_preview_prefill_and_resolve_preview_batch_dates(client):
         "Mã MH,Tên MH,Học Kỳ,Lịch LT,Lịch TH\n"
         'CSC10008,Mạng máy tính,1/29-30,"T4 07:30-09:10 (C.45)\nT6 07:30-09:10 (I.44)",\n'
         "BAA00030,Giáo dục quốc phòng - An ninh,1/29-30,,\n"
-    ).encode("utf-8")
+    ).encode()
 
     prev = client.post(
         "/api/v1/ingestion/parse-preview",
@@ -532,20 +641,38 @@ def test_event_patch_atomic_deadline_and_reminder_cleanup(client, db_session):
     ev_id = ev["id"]
 
     # arm and deliver reminder, then verify invalid range rolls back atomically
-    assert client.post(f"/api/v1/events/{ev_id}/reminder-audit", headers=u["h"], json={"offset_minutes": 30}).status_code == 200
-    assert client.post(f"/api/v1/reminders/{ev_id}/delivered", headers=u["h"], json={}).status_code == 200
+    assert (
+        client.post(
+            f"/api/v1/events/{ev_id}/reminder-audit",
+            headers=u["h"],
+            json={"offset_minutes": 30},
+        ).status_code
+        == 200
+    )
+    assert (
+        client.post(
+            f"/api/v1/reminders/{ev_id}/delivered", headers=u["h"], json={}
+        ).status_code
+        == 200
+    )
 
     bad = client.patch(
         f"/api/v1/events/{ev_id}",
         headers=u["h"],
-        json={"start_time": "2026-11-28T15:00:00+07:00", "end_time": "2026-11-28T14:00:00+07:00", "title": "ShouldRollback"},
+        json={
+            "start_time": "2026-11-28T15:00:00+07:00",
+            "end_time": "2026-11-28T14:00:00+07:00",
+            "title": "ShouldRollback",
+        },
     )
     assert bad.status_code == 400
     ev_row = db_session.get(Event, ev_id)
     assert ev_row is not None and ev_row.title == "Study Session"
 
     # disabling importance deletes delivered reminders too
-    off = client.patch(f"/api/v1/events/{ev_id}", headers=u["h"], json={"is_important": False})
+    off = client.patch(
+        f"/api/v1/events/{ev_id}", headers=u["h"], json={"is_important": False}
+    )
     assert off.status_code == 200
     assert db_session.scalar(select(Reminder).where(Reminder.event_id == ev_id)) is None
 
@@ -563,7 +690,10 @@ def test_event_patch_atomic_deadline_and_reminder_cleanup(client, db_session):
     dl_edit = client.patch(
         f"/api/v1/events/{dl['id']}",
         headers=u["h"],
-        json={"start_time": "2026-11-29T21:00:00+07:00", "end_time": "2026-11-29T21:00:00+07:00"},
+        json={
+            "start_time": "2026-11-29T21:00:00+07:00",
+            "end_time": "2026-11-29T21:00:00+07:00",
+        },
     )
     assert dl_edit.status_code == 200
 
@@ -585,8 +715,18 @@ def test_reminder_scheduled_auto_creates_missing_and_preserves_idor(client):
     ev_id = ev["id"]
 
     # /delivered still returns 404 before any reminder exists, while /scheduled auto-creates for owner
-    assert client.post(f"/api/v1/reminders/{ev_id}/delivered", headers=u1["h"], json={}).status_code == 404
-    assert client.post(f"/api/v1/reminders/{ev_id}/scheduled", headers=u2["h"], json={}).status_code == 404
+    assert (
+        client.post(
+            f"/api/v1/reminders/{ev_id}/delivered", headers=u1["h"], json={}
+        ).status_code
+        == 404
+    )
+    assert (
+        client.post(
+            f"/api/v1/reminders/{ev_id}/scheduled", headers=u2["h"], json={}
+        ).status_code
+        == 404
+    )
     ok = client.post(f"/api/v1/reminders/{ev_id}/scheduled", headers=u1["h"], json={})
     assert ok.status_code == 200 and ok.json()["event_id"] == ev_id
 
@@ -596,33 +736,79 @@ def test_assistant_reset_wide_window_english_dates_and_normalizer(client, monkey
 
     # pure english tokens must not be rewritten into vietnamese diacritics
     assert "gap" in normalize_text("Mind the gap vs other").text.lower()
-    assert nlu.rule_based_understand("play soccer on Friday from 2pm to 5pm for 1 hour").title == "play soccer"
-    assert nlu.rule_based_understand("I want to play Identity V morning at 9am, schedule it").title == "play Identity V"
-    assert nlu.rule_based_understand("I want to play Identity V in the morning, help me schedule it").title == "play Identity V"
-    assert nlu.rule_based_understand("I also have a conference on Sunday, help me schedule it").title == "conference"
+    assert (
+        nlu.rule_based_understand(
+            "play soccer on Friday from 2pm to 5pm for 1 hour"
+        ).title
+        == "play soccer"
+    )
+    assert (
+        nlu.rule_based_understand(
+            "I want to play Identity V morning at 9am, schedule it"
+        ).title
+        == "play Identity V"
+    )
+    assert (
+        nlu.rule_based_understand(
+            "I want to play Identity V in the morning, help me schedule it"
+        ).title
+        == "play Identity V"
+    )
+    assert (
+        nlu.rule_based_understand(
+            "I also have a conference on Sunday, help me schedule it"
+        ).title
+        == "conference"
+    )
 
     # english weekday & iso date resolution
     ref = datetime(2026, 11, 24, 9, 0, tzinfo=VN_TZ)  # tuesday
     assert resolve_date_hint("Friday", ref).start == date(2026, 11, 27)
     assert resolve_date_hint("2026-12-18", ref).start == date(2026, 12, 18)
 
-    replies = iter([
-        {"intent": "schedule_task", "title": "học bài", "duration_minutes": None, "date_hint": "tomorrow"},
-        {"intent": "schedule_task", "title": "play soccer", "duration_minutes": 60, "date_hint": "Friday"},
-        {"intent": "schedule_task", "title": None, "duration_minutes": 120, "date_hint": None},
-    ])
+    replies = iter(
+        [
+            {
+                "intent": "schedule_task",
+                "title": "học bài",
+                "duration_minutes": None,
+                "date_hint": "tomorrow",
+            },
+            {
+                "intent": "schedule_task",
+                "title": "play soccer",
+                "duration_minutes": 60,
+                "date_hint": "Friday",
+            },
+            {
+                "intent": "schedule_task",
+                "title": None,
+                "duration_minutes": 120,
+                "date_hint": None,
+            },
+        ]
+    )
     monkeypatch.setattr(
         nlu.httpx,
         "Client",
         lambda *a, **kw: REAL_HTTPX_CLIENT(
             transport=httpx.MockTransport(
-                lambda req: httpx.Response(200, json={"choices": [{"message": {"content": json.dumps(next(replies))}}]})
+                lambda req: httpx.Response(
+                    200,
+                    json={
+                        "choices": [{"message": {"content": json.dumps(next(replies))}}]
+                    },
+                )
             )
         ),
     )
 
     # 1. ask without duration -> pending clarification, then wide clock window (3h for 1h task -> 60m slot)
-    r1 = client.post("/api/v1/assistant/understand", headers=u["h"], json={"prompt": "Xếp lịch học bài ngày mai"})
+    r1 = client.post(
+        "/api/v1/assistant/understand",
+        headers=u["h"],
+        json={"prompt": "Xếp lịch học bài ngày mai"},
+    )
     assert r1.status_code == 200 and r1.json()["nlu"]["needs_clarification"] is True
 
     rst = client.post("/api/v1/assistant/reset", headers=u["h"])
@@ -636,16 +822,29 @@ def test_assistant_reset_wide_window_english_dates_and_normalizer(client, monkey
     assert r_wide.status_code == 200
     prop = r_wide.json()["proposal"]
     assert prop is not None
-    mins = (datetime.fromisoformat(prop["end_time"]) - datetime.fromisoformat(prop["start_time"])).total_seconds() / 60
+    mins = (
+        datetime.fromisoformat(prop["end_time"])
+        - datetime.fromisoformat(prop["start_time"])
+    ).total_seconds() / 60
     assert mins == 60
 
     # reset_context=True discards any leftover clarification before a new request
-    r_dur = client.post("/api/v1/assistant/understand", headers=u["h"], json={"prompt": "2 hours", "reset_context": True})
-    assert r_dur.status_code == 200 and r_dur.json()["proposal"] is None and r_dur.json()["nlu"]["needs_clarification"] is True
+    r_dur = client.post(
+        "/api/v1/assistant/understand",
+        headers=u["h"],
+        json={"prompt": "2 hours", "reset_context": True},
+    )
+    assert (
+        r_dur.status_code == 200
+        and r_dur.json()["proposal"] is None
+        and r_dur.json()["nlu"]["needs_clarification"] is True
+    )
 
 
 def test_search_date_word_boundary_ctdl_not_thursday():
-    meta = search_engine.optimize_search_query("ctdl", datetime(2026, 11, 24, 9, 0, tzinfo=VN_TZ))
+    meta = search_engine.optimize_search_query(
+        "ctdl", datetime(2026, 11, 24, 9, 0, tzinfo=VN_TZ)
+    )
     assert meta["date_hint"] is None and meta["window_start"] is None
 
 
@@ -682,7 +881,10 @@ def test_casual_durations_and_one_sided_clock_bounds():
     assert titled_res.title == "play basketball"
 
     # one-sided clock bounds must constrain requested_start/end without inventing fake duration
-    assert nlu.parse_clock_constraint("i want to play on dec 26, after 3pm") == (900, 1380)
+    assert nlu.parse_clock_constraint("i want to play on dec 26, after 3pm") == (
+        900,
+        1380,
+    )
     assert nlu.extract_time_range_minutes("i want to play on dec 26, after 3pm") is None
     assert nlu.parse_clock_constraint("before 5pm") == (360, 1020)
     assert nlu.parse_clock_constraint("sau 3h") == (900, 1380)
@@ -698,18 +900,45 @@ def test_reschedule_after_3pm_does_not_redirect_to_search(client, monkeypatch):
     target_day_2 = target_day + timedelta(days=2)
     day_hint_2 = target_day_2.strftime("%b %d").lower()
 
-    replies = iter([
-        {"intent": "schedule_task", "title": "play basketball", "duration_minutes": 90, "date_hint": None},
-        {"intent": "reschedule", "title": None, "duration_minutes": None, "date_hint": day_hint},
-        {"intent": "reschedule", "title": None, "duration_minutes": None, "date_hint": day_hint_2},
-        {"intent": "query_schedule", "title": None, "duration_minutes": None, "date_hint": None},
-    ])
+    replies = iter(
+        [
+            {
+                "intent": "schedule_task",
+                "title": "play basketball",
+                "duration_minutes": 90,
+                "date_hint": None,
+            },
+            {
+                "intent": "reschedule",
+                "title": None,
+                "duration_minutes": None,
+                "date_hint": day_hint,
+            },
+            {
+                "intent": "reschedule",
+                "title": None,
+                "duration_minutes": None,
+                "date_hint": day_hint_2,
+            },
+            {
+                "intent": "query_schedule",
+                "title": None,
+                "duration_minutes": None,
+                "date_hint": None,
+            },
+        ]
+    )
     monkeypatch.setattr(
         nlu.httpx,
         "Client",
         lambda *a, **kw: REAL_HTTPX_CLIENT(
             transport=httpx.MockTransport(
-                lambda req: httpx.Response(200, json={"choices": [{"message": {"content": json.dumps(next(replies))}}]})
+                lambda req: httpx.Response(
+                    200,
+                    json={
+                        "choices": [{"message": {"content": json.dumps(next(replies))}}]
+                    },
+                )
             )
         ),
     )
@@ -728,7 +957,10 @@ def test_reschedule_after_3pm_does_not_redirect_to_search(client, monkeypatch):
     r2 = client.post(
         "/api/v1/assistant/understand",
         headers=u["h"],
-        json={"prompt": f"i want to play on {day_hint}, after 3pm", "reschedule_proposal_id": p1["id"]},
+        json={
+            "prompt": f"i want to play on {day_hint}, after 3pm",
+            "reschedule_proposal_id": p1["id"],
+        },
     )
     assert r2.status_code == 200
     body2 = r2.json()
@@ -744,7 +976,10 @@ def test_reschedule_after_3pm_does_not_redirect_to_search(client, monkeypatch):
     r3 = client.post(
         "/api/v1/assistant/understand",
         headers=u["h"],
-        json={"prompt": f"i want to play on {day_hint_2}", "reschedule_proposal_id": p2["id"]},
+        json={
+            "prompt": f"i want to play on {day_hint_2}",
+            "reschedule_proposal_id": p2["id"],
+        },
     )
     assert r3.status_code == 200 and r3.json()["proposal"] is not None
     p3 = r3.json()["proposal"]
@@ -764,23 +999,38 @@ def test_reschedule_after_3pm_does_not_redirect_to_search(client, monkeypatch):
     assert p4_start.hour >= 15
 
 
-def test_academic_rag_vietnamese_vs_english_bilingual_policy(client, monkeypatch, tmp_path):
+def test_academic_rag_vietnamese_vs_english_bilingual_policy(
+    client, monkeypatch, tmp_path
+):
     u = _register(client, "rag_bilingual")
     monkeypatch.setattr(rag, "RAG_DIR", tmp_path)
 
     handbook = (
         "Quy chế học vụ ngành Công nghệ Thông tin (CNTT): Sinh viên cần tích lũy tối thiểu 138 tín chỉ "
         "và đạt chuẩn ngoại ngữ đầu ra để xét tốt nghiệp.\n"
-    ).encode("utf-8")
+    ).encode()
     assert search_engine.ingest_academic_document(handbook, "quy_che_cntt.txt") >= 1
 
     # language detector must skip accented Vietnamese, unaccented Vietnamese, and course codes
-    assert search_engine._is_english_academic_query("Điều kiện tốt nghiệp ngành CNTT?") is False
-    assert search_engine._is_english_academic_query("hoc phi mot tin chi bao nhieu") is False
-    assert search_engine._is_english_academic_query("dieu kien tot nghiep cntt") is False
+    assert (
+        search_engine._is_english_academic_query("Điều kiện tốt nghiệp ngành CNTT?")
+        is False
+    )
+    assert (
+        search_engine._is_english_academic_query("hoc phi mot tin chi bao nhieu")
+        is False
+    )
+    assert (
+        search_engine._is_english_academic_query("dieu kien tot nghiep cntt") is False
+    )
     assert search_engine._is_english_academic_query("giang vien le hoai bac") is False
     assert search_engine._is_english_academic_query("CSC10004") is False
-    assert search_engine._is_english_academic_query("How many credits are required to graduate in CNTT?") is True
+    assert (
+        search_engine._is_english_academic_query(
+            "How many credits are required to graduate in CNTT?"
+        )
+        is True
+    )
 
     prompts_seen: list[list[dict]] = []
 
@@ -790,8 +1040,30 @@ def test_academic_rag_vietnamese_vs_english_bilingual_policy(client, monkeypatch
         prompts_seen.append(msgs)
         sys_msg = msgs[0]["content"] if msgs else ""
         if "concise Vietnamese search keywords" in sys_msg:
-            return httpx.Response(200, json={"choices": [{"message": {"content": "điều kiện tốt nghiệp tín chỉ công nghệ thông tin"}}]})
-        return httpx.Response(200, json={"choices": [{"message": {"content": "Sinh viên ngành CNTT cần tích lũy tối thiểu 138 tín chỉ để xét tốt nghiệp."}}]})
+            return httpx.Response(
+                200,
+                json={
+                    "choices": [
+                        {
+                            "message": {
+                                "content": "điều kiện tốt nghiệp tín chỉ công nghệ thông tin"
+                            }
+                        }
+                    ]
+                },
+            )
+        return httpx.Response(
+            200,
+            json={
+                "choices": [
+                    {
+                        "message": {
+                            "content": "Sinh viên ngành CNTT cần tích lũy tối thiểu 138 tín chỉ để xét tốt nghiệp."
+                        }
+                    }
+                ]
+            },
+        )
 
     monkeypatch.setattr(
         search_engine.httpx,
@@ -816,7 +1088,9 @@ def test_academic_rag_vietnamese_vs_english_bilingual_policy(client, monkeypatch
     res_en = client.post(
         "/api/v1/search/academic/ask",
         headers=u["h"],
-        json={"query": "What is the minimum credit requirement for graduation in CNTT?"},
+        json={
+            "query": "What is the minimum credit requirement for graduation in CNTT?"
+        },
     )
     assert res_en.status_code == 200
     b_en = res_en.json()
@@ -832,12 +1106,25 @@ def test_academic_rag_vietnamese_vs_english_bilingual_policy(client, monkeypatch
         sys_msg = msgs[0]["content"] if msgs else ""
         if "concise Vietnamese search keywords" in sys_msg:
             raise httpx.ReadTimeout("translation timed out")
-        return httpx.Response(200, json={"choices": [{"message": {"content": "Theo quy chế, cần tối thiểu 138 tín chỉ để xét tốt nghiệp."}}]})
+        return httpx.Response(
+            200,
+            json={
+                "choices": [
+                    {
+                        "message": {
+                            "content": "Theo quy chế, cần tối thiểu 138 tín chỉ để xét tốt nghiệp."
+                        }
+                    }
+                ]
+            },
+        )
 
     monkeypatch.setattr(
         search_engine.httpx,
         "Client",
-        lambda *a, **kw: REAL_HTTPX_CLIENT(transport=httpx.MockTransport(trans_timeout_rag_ok)),
+        lambda *a, **kw: REAL_HTTPX_CLIENT(
+            transport=httpx.MockTransport(trans_timeout_rag_ok)
+        ),
     )
     res_en_dict_fb = client.post(
         "/api/v1/search/academic/ask",
@@ -851,12 +1138,21 @@ def test_academic_rag_vietnamese_vs_english_bilingual_policy(client, monkeypatch
     assert "138 tín chỉ" in b_en_fb["answer"]
 
 
-def test_academic_fallback_dedup_language_urls_and_sentence_chunking(client, monkeypatch, tmp_path):
+def test_academic_fallback_dedup_language_urls_and_sentence_chunking(
+    client, monkeypatch, tmp_path
+):
     # 1. ambiguous Vietnamese phrases must NOT trigger English detection or English note
-    for vn_phrase in ("mang may tinh", "may tinh mang", "diem ren luyen", "dinh ba tien"):
+    for vn_phrase in (
+        "mang may tinh",
+        "may tinh mang",
+        "diem ren luyen",
+        "dinh ba tien",
+    ):
         assert search_engine._is_english_academic_query(vn_phrase) is False
     assert search_engine._is_english_academic_query("computer network") is True
-    assert "originally written in Vietnamese" in search_engine.ENGLISH_QUERY_VN_OUTPUT_NOTE
+    assert (
+        "originally written in Vietnamese" in search_engine.ENGLISH_QUERY_VN_OUTPUT_NOTE
+    )
 
     # 2. sentence-aware chunk_text must never split mid-word/mid-sentence on overlap or discard tail text
     long_doc = (
@@ -872,15 +1168,22 @@ def test_academic_fallback_dedup_language_urls_and_sentence_chunking(client, mon
     assert "thi cử tại trường." in chunks[-1]
 
     # 3. _parse_uniinfo_markdown extracts public source_url and strips frontmatter + decorative runs
-    crawler_path = Path(__file__).resolve().parents[2] / "Database" / "knowledgebase" / "crawler" / "load_into_backend_kb.py"
+    crawler_path = (
+        Path(__file__).resolve().parents[2]
+        / "Database"
+        / "knowledgebase"
+        / "crawler"
+        / "load_into_backend_kb.py"
+    )
     import importlib.util
+
     spec = importlib.util.spec_from_file_location("_test_kb_loader", crawler_path)
     loader_mod = importlib.util.module_from_spec(spec)
     assert spec.loader is not None
     spec.loader.exec_module(loader_mod)
     sample_md = (
         "---\n"
-        "title: \"Thong bao diem ren luyen\"\n"
+        'title: "Thong bao diem ren luyen"\n'
         "source_url: https://hcmus.edu.vn/diem-ren-luyen-hk2/\n"
         "---\n\n"
         "## Điểm rèn luyện sinh viên\n"
@@ -892,11 +1195,12 @@ def test_academic_fallback_dedup_language_urls_and_sentence_chunking(client, mon
 
     # 4. offline LLM fallback answer must stay concise (zero duplicated excerpt or internal .md refs)
     rag_dir = tmp_path / "rag"
-    rag.VectorIndex(search_engine.ACADEMIC_KB_OWNER_ID, directory=rag_dir).replace_source(
-        src_url, [body] + chunks
-    )
+    rag.VectorIndex(
+        search_engine.ACADEMIC_KB_OWNER_ID, directory=rag_dir
+    ).replace_source(src_url, [body] + chunks)
     monkeypatch.setenv("RAG_DATA_DIR", str(rag_dir))
     u = _register(client, "fb_dedup")
+
     def _offline(_req: httpx.Request) -> httpx.Response:
         raise httpx.ConnectTimeout("ai offline")
 
@@ -945,27 +1249,31 @@ def test_structured_kb_excludes_pending_rows(db_session):
     )
     db_session.add(fac)
     db_session.flush()
-    db_session.add_all([
-        KbLecturer(
-            faculty_id=fac.id,
-            source_id=src.id,
-            full_name="Giảng Viên Chờ Duyệt S17",
-            name_folded="giang vien cho duyet s17",
-            review_status="PENDING",
-            is_active=True,
-        ),
-        KbLecturer(
-            faculty_id=fac.id,
-            source_id=src.id,
-            full_name="Giảng Viên Đã Duyệt S17",
-            name_folded="giang vien da duyet s17",
-            review_status="APPROVED",
-            is_active=True,
-        ),
-    ])
+    db_session.add_all(
+        [
+            KbLecturer(
+                faculty_id=fac.id,
+                source_id=src.id,
+                full_name="Giảng Viên Chờ Duyệt S17",
+                name_folded="giang vien cho duyet s17",
+                review_status="PENDING",
+                is_active=True,
+            ),
+            KbLecturer(
+                faculty_id=fac.id,
+                source_id=src.id,
+                full_name="Giảng Viên Đã Duyệt S17",
+                name_folded="giang vien da duyet s17",
+                review_status="APPROVED",
+                is_active=True,
+            ),
+        ]
+    )
     db_session.flush()
 
-    hits = search_engine._retrieve_structured_kb_hits(db_session, "giang vien duyet s17", top_k=5)
+    hits = search_engine._retrieve_structured_kb_hits(
+        db_session, "giang vien duyet s17", top_k=5
+    )
     joined = " ".join(h.text for h in hits)
     assert "Giảng Viên Đã Duyệt S17" in joined
     assert "Giảng Viên Chờ Duyệt S17" not in joined
@@ -981,7 +1289,9 @@ def test_ocr_line_band_sorting_and_image_upscaling():
         (13, 88, 19, "đại"),
         (11, 125, 21, "cương"),
     ]
-    assert parser._sort_cell_words_by_line(line1_scrambled_by_top) == "Kinh tế đại cương"
+    assert (
+        parser._sort_cell_words_by_line(line1_scrambled_by_top) == "Kinh tế đại cương"
+    )
 
     # 2. multi-line cell keeps line 1 before line 2 and sorts left-to-right within each line
     multiline_words = [
@@ -990,7 +1300,10 @@ def test_ocr_line_band_sorting_and_image_upscaling():
         (10, 42, 20, "07:30-09:10"),
         (43, 12, 19, "Phòng"),
     ]
-    assert parser._sort_cell_words_by_line(multiline_words) == "T4 07:30-09:10 Phòng (C.45)"
+    assert (
+        parser._sort_cell_words_by_line(multiline_words)
+        == "T4 07:30-09:10 Phòng (C.45)"
+    )
 
     # 3. small web screenshot is upscaled, while already-large image keeps original size
     small_img = Image.new("L", (1024, 345), 255)
@@ -1003,10 +1316,12 @@ def test_ocr_line_band_sorting_and_image_upscaling():
     assert prepared_large.size == (2400, 1200)
 
 
-def test_structured_kb_whole_token_partial_name_and_false_refusal_guard(db_session, tmp_path):
+def test_structured_kb_whole_token_partial_name_and_false_refusal_guard(
+    db_session, tmp_path
+):
+    import httpx
     from database import UTC_TZ
     from services.kb_models import KbFaculty, KbLecturer, KbSource
-    import httpx
 
     suffix = uuid.uuid4().hex[:6]
     src = KbSource(
@@ -1027,55 +1342,70 @@ def test_structured_kb_whole_token_partial_name_and_false_refusal_guard(db_sessi
     )
     db_session.add(fac)
     db_session.flush()
-    db_session.add_all([
-        KbLecturer(
-            faculty_id=fac.id,
-            source_id=src.id,
-            full_name="Đinh Bá Tiến",
-            name_folded="dinh ba tien",
-            academic_title="TS.",
-            position="Trưởng khoa",
-            review_status="APPROVED",
-            is_active=True,
-        ),
-        KbLecturer(
-            faculty_id=fac.id,
-            source_id=src.id,
-            full_name="Lê Hoài Bắc",
-            name_folded="le hoai bac",
-            academic_title="GS.TS.",
-            review_status="APPROVED",
-            is_active=True,
-        ),
-        KbLecturer(
-            faculty_id=fac.id,
-            source_id=src.id,
-            full_name="Trần Hoàng Quân",
-            name_folded="tran hoang quan",
-            academic_title="ThS.",
-            review_status="APPROVED",
-            is_active=True,
-        ),
-    ])
+    db_session.add_all(
+        [
+            KbLecturer(
+                faculty_id=fac.id,
+                source_id=src.id,
+                full_name="Đinh Bá Tiến",
+                name_folded="dinh ba tien",
+                academic_title="TS.",
+                position="Trưởng khoa",
+                review_status="APPROVED",
+                is_active=True,
+            ),
+            KbLecturer(
+                faculty_id=fac.id,
+                source_id=src.id,
+                full_name="Lê Hoài Bắc",
+                name_folded="le hoai bac",
+                academic_title="GS.TS.",
+                review_status="APPROVED",
+                is_active=True,
+            ),
+            KbLecturer(
+                faculty_id=fac.id,
+                source_id=src.id,
+                full_name="Trần Hoàng Quân",
+                name_folded="tran hoang quan",
+                academic_title="ThS.",
+                review_status="APPROVED",
+                is_active=True,
+            ),
+        ]
+    )
     db_session.flush()
 
     # partial name 'ba tien' must match 'Đinh Bá Tiến' (>=0.90) without matching 'ba' inside 'bac'
-    ba_tien_hits = search_engine._retrieve_structured_kb_hits(db_session, "ba tien", top_k=5)
+    ba_tien_hits = search_engine._retrieve_structured_kb_hits(
+        db_session, "ba tien", top_k=5
+    )
     assert ba_tien_hits
     assert "Đinh Bá Tiến" in ba_tien_hits[0].text
     assert ba_tien_hits[0].score >= 0.90
     assert all("Lê Hoài Bắc" not in h.text for h in ba_tien_hits)
 
     # refusal detector covers 'khong the tim thay' phrasings
-    assert search_engine._is_academic_rag_refusal(
-        "Tôi xin lỗi, nhưng tôi không thể tìm thấy thông tin về ba tien."
-    ) is True
+    assert (
+        search_engine._is_academic_rag_refusal(
+            "Tôi xin lỗi, nhưng tôi không thể tìm thấy thông tin về ba tien."
+        )
+        is True
+    )
 
     # false refusal guard returns structured facts + citations when brief exact match exists
     def _mock_handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(
             200,
-            json={"choices": [{"message": {"content": "Tôi không tìm thấy thông tin về tran hoang quan."}}]},
+            json={
+                "choices": [
+                    {
+                        "message": {
+                            "content": "Tôi không tìm thấy thông tin về tran hoang quan."
+                        }
+                    }
+                ]
+            },
         )
 
     mock_client = httpx.Client(transport=httpx.MockTransport(_mock_handler))
@@ -1093,9 +1423,9 @@ def test_structured_kb_whole_token_partial_name_and_false_refusal_guard(db_sessi
 
 
 def test_academic_qna_group1_hardening(db_session, tmp_path):
+    import httpx
     from database import UTC_TZ
     from services.kb_models import KbDepartment, KbFaculty, KbLecturer, KbSource
-    import httpx
 
     suffix = uuid.uuid4().hex[:6]
     src = KbSource(
@@ -1127,35 +1457,39 @@ def test_academic_qna_group1_hardening(db_session, tmp_path):
     )
     db_session.add(dept)
     db_session.flush()
-    db_session.add_all([
-        KbLecturer(
-            faculty_id=fac.id,
-            department_id=dept.id,
-            source_id=src.id,
-            full_name="Đinh Bá Tiến",
-            name_folded="dinh ba tien",
-            academic_title="TS.",
-            position="Trưởng khoa",
-            review_status="APPROVED",
-            is_active=True,
-        ),
-        KbLecturer(
-            faculty_id=fac.id,
-            department_id=dept.id,
-            source_id=src.id,
-            full_name="Lê Hoài Bắc",
-            name_folded="le hoai bac",
-            academic_title="GS.TS.",
-            position="Trưởng bộ môn",
-            bio="GS.TS. Lê Hoài Bắc hiện là Trưởng Bộ môn Khoa học Máy tính.",
-            review_status="APPROVED",
-            is_active=True,
-        ),
-    ])
+    db_session.add_all(
+        [
+            KbLecturer(
+                faculty_id=fac.id,
+                department_id=dept.id,
+                source_id=src.id,
+                full_name="Đinh Bá Tiến",
+                name_folded="dinh ba tien",
+                academic_title="TS.",
+                position="Trưởng khoa",
+                review_status="APPROVED",
+                is_active=True,
+            ),
+            KbLecturer(
+                faculty_id=fac.id,
+                department_id=dept.id,
+                source_id=src.id,
+                full_name="Lê Hoài Bắc",
+                name_folded="le hoai bac",
+                academic_title="GS.TS.",
+                position="Trưởng bộ môn",
+                bio="GS.TS. Lê Hoài Bắc hiện là Trưởng Bộ môn Khoa học Máy tính.",
+                review_status="APPROVED",
+                is_active=True,
+            ),
+        ]
+    )
     db_session.flush()
 
     # 1. split course code join and new abbreviations
-    expanded = search_engine._expand_kb_abbreviations("dkhp mon csc 10008 ctda kltn drl")
+    expanded = search_engine._expand_kb_abbreviations(
+        "dkhp mon csc 10008 ctda kltn drl"
+    )
     assert "CSC10008" in expanded
     assert "đăng ký học phần" in expanded
     assert "khóa luận tốt nghiệp" in expanded
@@ -1165,9 +1499,7 @@ def test_academic_qna_group1_hardening(db_session, tmp_path):
     glued_hits = search_engine._retrieve_structured_kb_hits(
         db_session, "giá vàng bao nhiêuđinh bá tiến", top_k=5
     )
-    assert all(
-        not ("Đinh Bá Tiến" in h.text and h.score >= 0.98) for h in glued_hits
-    )
+    assert all(not ("Đinh Bá Tiến" in h.text and h.score >= 0.98) for h in glued_hits)
 
     # 3. role + department ranks department head above department row
     role_hits = search_engine._retrieve_structured_kb_hits(
@@ -1179,24 +1511,40 @@ def test_academic_qna_group1_hardening(db_session, tmp_path):
 
     # 4. _is_direct_entity_lookup distinguishes name/code lookups from rule/role/negation queries
     assert search_engine._is_direct_entity_lookup("ba tien", ["ba", "tien"]) is True
-    assert search_engine._is_direct_entity_lookup(
-        "truong bo mon khoa hoc may tinh", ["bo", "mon", "khoa", "may", "tinh"]
-    ) is False
-    assert search_engine._is_direct_entity_lookup(
-        "khoa cong nghe thong tin khong co bo mon nao", ["cong", "nghe", "thong", "tin", "bo", "mon"]
-    ) is False
+    assert (
+        search_engine._is_direct_entity_lookup(
+            "truong bo mon khoa hoc may tinh", ["bo", "mon", "khoa", "may", "tinh"]
+        )
+        is False
+    )
+    assert (
+        search_engine._is_direct_entity_lookup(
+            "khoa cong nghe thong tin khong co bo mon nao",
+            ["cong", "nghe", "thong", "tin", "bo", "mon"],
+        )
+        is False
+    )
 
     # 5. refusal detector separates full refusals from substantiated partial answers
-    assert search_engine._is_academic_rag_refusal(
-        "Xin lỗi, nhưng tôi không thể giúp bạn với câu hỏi này."
-    ) is True
-    assert search_engine._is_academic_rag_refusal(
-        "Tôi không hiểu rõ câu hỏi của bạn. Tuy nhiên, tôi có thể cung cấp thông tin về Tiên tiến."
-    ) is True
-    assert search_engine._is_academic_rag_refusal(
-        "Xin lỗi, tôi không thể cung cấp giá vàng. Tuy nhiên, theo nguồn Khoa Toán - Tin học, "
-        "học phí Chương trình Tăng cường tiếng Anh là 40,5 triệu đồng/năm học."
-    ) is False
+    assert (
+        search_engine._is_academic_rag_refusal(
+            "Xin lỗi, nhưng tôi không thể giúp bạn với câu hỏi này."
+        )
+        is True
+    )
+    assert (
+        search_engine._is_academic_rag_refusal(
+            "Tôi không hiểu rõ câu hỏi của bạn. Tuy nhiên, tôi có thể cung cấp thông tin về Tiên tiến."
+        )
+        is True
+    )
+    assert (
+        search_engine._is_academic_rag_refusal(
+            "Xin lỗi, tôi không thể cung cấp giá vàng. Tuy nhiên, theo nguồn Khoa Toán - Tin học, "
+            "học phí Chương trình Tăng cường tiếng Anh là 40,5 triệu đồng/năm học."
+        )
+        is False
+    )
 
     # 6. personal schedule query misrouted to Academic Q&A returns My Schedule guidance without calling LLM
     llm_calls = 0
@@ -1341,10 +1689,16 @@ def test_reschedule_title_change_and_patch_proposal(client, db_session):
     assert req_body["duration_minutes"] == 90
     assert req_body["start_time"].startswith("2026-12-10T18:30:00")
     assert "no conflicts" in req_body["rationale"]
-    assert client.get(f"/api/v1/proposals/{child.id}", headers=u["h"]).json()["status"] == "RESCHEDULED"
+    assert (
+        client.get(f"/api/v1/proposals/{child.id}", headers=u["h"]).json()["status"]
+        == "RESCHEDULED"
+    )
 
     from models import Proposal, ProposalStatus
-    db_session.query(Proposal).filter(Proposal.id == req_body["id"]).update({"status": ProposalStatus.ABANDONED})
+
+    db_session.query(Proposal).filter(Proposal.id == req_body["id"]).update(
+        {"status": ProposalStatus.ABANDONED}
+    )
     db_session.commit()
     abandoned_req = client.post(
         f"/api/v1/proposals/{req_body['id']}/request-slot",
@@ -1384,7 +1738,11 @@ def test_event_priority_is_hard_and_allow_hard_edit_contract(client):
     meta = client.patch(
         f"/api/v1/events/{ev['id']}",
         headers=u["h"],
-        json={"title": "Operating Systems (Room Change)", "room": "I.44", "priority": 2},
+        json={
+            "title": "Operating Systems (Room Change)",
+            "room": "I.44",
+            "priority": 2,
+        },
     )
     assert meta.status_code == 200, meta.text
     assert meta.json()["title"] == "Operating Systems (Room Change)"
@@ -1395,7 +1753,10 @@ def test_event_priority_is_hard_and_allow_hard_edit_contract(client):
     blocked = client.patch(
         f"/api/v1/events/{ev['id']}",
         headers=u["h"],
-        json={"start_time": "2026-12-15T09:30:00+07:00", "end_time": "2026-12-15T11:30:00+07:00"},
+        json={
+            "start_time": "2026-12-15T09:30:00+07:00",
+            "end_time": "2026-12-15T11:30:00+07:00",
+        },
     )
     assert blocked.status_code == 400
 
@@ -1416,22 +1777,31 @@ def test_event_priority_is_hard_and_allow_hard_edit_contract(client):
     unhard = client.patch(
         f"/api/v1/events/{ev['id']}",
         headers=u["h"],
-        json={"is_hard": False, "start_time": "2026-12-15T13:30:00+07:00", "end_time": "2026-12-15T15:30:00+07:00"},
+        json={
+            "is_hard": False,
+            "start_time": "2026-12-15T13:30:00+07:00",
+            "end_time": "2026-12-15T15:30:00+07:00",
+        },
     )
     assert unhard.status_code == 200 and unhard.json()["is_hard"] is False
 
 
-def test_single_worker_dockerfile_clarification_race_guards_and_gpu_warning(db_session, monkeypatch, caplog):
-    from sqlalchemy.exc import IntegrityError
-    from sqlalchemy.orm.exc import StaleDataError
+def test_single_worker_dockerfile_clarification_race_guards_and_gpu_warning(
+    db_session, monkeypatch, caplog
+):
     from models import PendingClarification
     from services import security, telemetry
+    from sqlalchemy.exc import IntegrityError
+    from sqlalchemy.orm.exc import StaleDataError
 
-    dockerfile = (Path(__file__).resolve().parents[1] / "Dockerfile").read_text(encoding="utf-8")
+    dockerfile = (Path(__file__).resolve().parents[1] / "Dockerfile").read_text(
+        encoding="utf-8"
+    )
     assert '"--workers", "1"' in dockerfile
 
     uid = int(security.hash_password("Abcdef12!") and 990101)
     from models import User
+
     if db_session.get(User, uid) is None:
         db_session.add(User(id=uid, display_name="Race Guard"))
         db_session.commit()
@@ -1439,7 +1809,9 @@ def test_single_worker_dockerfile_clarification_race_guards_and_gpu_warning(db_s
     # _upsert_pending_clarification handles insert then update and recovers on IntegrityError
     first = assistant_router._upsert_pending_clarification(db_session, uid, {"step": 1})
     assert first.context_json == {"step": 1}
-    second = assistant_router._upsert_pending_clarification(db_session, uid, {"step": 2})
+    second = assistant_router._upsert_pending_clarification(
+        db_session, uid, {"step": 2}
+    )
     assert second.context_json == {"step": 2}
 
     orig_flush = db_session.flush
@@ -1452,7 +1824,9 @@ def test_single_worker_dockerfile_clarification_race_guards_and_gpu_warning(db_s
         return orig_flush(*args, **kwargs)
 
     monkeypatch.setattr(db_session, "flush", flaky_flush)
-    recovered = assistant_router._upsert_pending_clarification(db_session, uid, {"step": 3})
+    recovered = assistant_router._upsert_pending_clarification(
+        db_session, uid, {"step": 3}
+    )
     assert recovered.context_json == {"step": 3}
 
     # _delete_pending_clarification swallows StaleDataError cleanly
@@ -1475,21 +1849,39 @@ def test_single_worker_dockerfile_clarification_race_guards_and_gpu_warning(db_s
     assert len(gpu_warnings) == 1
 
 
-def test_deferred_abandonment_implicit_adjust_guard_and_offline_clarification(client, db_session, monkeypatch):
+def test_deferred_abandonment_implicit_adjust_guard_and_offline_clarification(
+    client, db_session, monkeypatch
+):
     u = _register(client, "defer_aband")
-    replies = iter([
-        {"intent": "schedule_task", "title": "watch a play", "duration_minutes": 180},
-        # simulate LLM misclassifying short adjustment "on the 2nd of Jan pls" as query_schedule
-        {"intent": "query_schedule", "date_hint": "2nd of Jan"},
-        {"intent": "query_schedule"},
-        {"intent": "schedule_task", "title": "read book", "duration_minutes": 60, "date_hint": "tomorrow"},
-    ])
+    replies = iter(
+        [
+            {
+                "intent": "schedule_task",
+                "title": "watch a play",
+                "duration_minutes": 180,
+            },
+            # simulate LLM misclassifying short adjustment "on the 2nd of Jan pls" as query_schedule
+            {"intent": "query_schedule", "date_hint": "2nd of Jan"},
+            {"intent": "query_schedule"},
+            {
+                "intent": "schedule_task",
+                "title": "read book",
+                "duration_minutes": 60,
+                "date_hint": "tomorrow",
+            },
+        ]
+    )
     monkeypatch.setattr(
         nlu.httpx,
         "Client",
         lambda *a, **kw: REAL_HTTPX_CLIENT(
             transport=httpx.MockTransport(
-                lambda _req: httpx.Response(200, json={"choices": [{"message": {"content": json.dumps(next(replies))}}]})
+                lambda _req: httpx.Response(
+                    200,
+                    json={
+                        "choices": [{"message": {"content": json.dumps(next(replies))}}]
+                    },
+                )
             )
         ),
     )
@@ -1561,7 +1953,9 @@ def test_deferred_abandonment_implicit_adjust_guard_and_offline_clarification(cl
     assert len(t2["available_slots"]) >= 1
 
 
-def test_unsplit_proposal_override_and_offline_split_fallback(client, db_session, monkeypatch):
+def test_unsplit_proposal_override_and_offline_split_fallback(
+    client, db_session, monkeypatch
+):
     from datetime import timedelta
 
     # 1. User with free schedule gets a 240m task split (max_block=180), then overrides to 1 continuous block
@@ -1604,17 +1998,29 @@ def test_unsplit_proposal_override_and_offline_split_fallback(client, db_session
     split_prop = res_split["proposal"]
     assert split_prop is not None and len(split_prop["extra_slots"]) >= 1
 
-    res_unsplit = client.post(f"/api/v1/proposals/{split_prop['id']}/unsplit", headers=u_free["h"])
+    res_unsplit = client.post(
+        f"/api/v1/proposals/{split_prop['id']}/unsplit", headers=u_free["h"]
+    )
     assert res_unsplit.status_code == 200, res_unsplit.text
     merged = res_unsplit.json()
     assert merged["extra_slots"] == []
     assert merged["parent_id"] == split_prop["id"]
-    mins = (datetime.fromisoformat(merged["end_time"]) - datetime.fromisoformat(merged["start_time"])).total_seconds() / 60
+    mins = (
+        datetime.fromisoformat(merged["end_time"])
+        - datetime.fromisoformat(merged["start_time"])
+    ).total_seconds() / 60
     assert mins == 240
     db_session.refresh(db_session.get(Proposal, split_prop["id"]))
-    assert db_session.get(Proposal, split_prop["id"]).status == ProposalStatus.RESCHEDULED
+    assert (
+        db_session.get(Proposal, split_prop["id"]).status == ProposalStatus.RESCHEDULED
+    )
     # Calling unsplit on an already-continuous proposal is rejected with 400
-    assert client.post(f"/api/v1/proposals/{merged['id']}/unsplit", headers=u_free["h"]).status_code == 400
+    assert (
+        client.post(
+            f"/api/v1/proposals/{merged['id']}/unsplit", headers=u_free["h"]
+        ).status_code
+        == 400
+    )
 
     # 2. Packed user where largest continuous gap is 180m -> split succeeds (180 + 60), unsplit returns 409
     u_busy = _register(client, "unsplit_409")
@@ -1628,8 +2034,12 @@ def test_unsplit_proposal_override_and_offline_split_fallback(client, db_session
                 json={
                     "title": f"Busy {d_off}-{sh}",
                     "kind": "CLASS",
-                    "start_time": datetime.combine(d, time(sh, sm), tzinfo=VN_TZ).isoformat(),
-                    "end_time": datetime.combine(d, time(eh, em), tzinfo=VN_TZ).isoformat(),
+                    "start_time": datetime.combine(
+                        d, time(sh, sm), tzinfo=VN_TZ
+                    ).isoformat(),
+                    "end_time": datetime.combine(
+                        d, time(eh, em), tzinfo=VN_TZ
+                    ).isoformat(),
                 },
             )
             assert r_ev.status_code in (200, 201), r_ev.text
@@ -1668,7 +2078,12 @@ def test_unsplit_proposal_override_and_offline_split_fallback(client, db_session
         json={"prompt": f"team workshop 4 hours on {pack_start.isoformat()}"},
     ).json()["proposal"]
     assert busy_split is not None and len(busy_split["extra_slots"]) >= 1
-    assert client.post(f"/api/v1/proposals/{busy_split['id']}/unsplit", headers=u_busy["h"]).status_code == 409
+    assert (
+        client.post(
+            f"/api/v1/proposals/{busy_split['id']}/unsplit", headers=u_busy["h"]
+        ).status_code
+        == 409
+    )
 
     # 3. Offline fallback with duration 210 (> default max_block 180) returns deterministic split Proposal
     def down(_req):
@@ -1682,7 +2097,10 @@ def test_unsplit_proposal_override_and_offline_split_fallback(client, db_session
     off_split = client.post(
         "/api/v1/assistant/understand",
         headers=u_free["h"],
-        json={"prompt": f"go to the gym 210 min on {(target_day + timedelta(days=2)).isoformat()}", "reset_context": True},
+        json={
+            "prompt": f"go to the gym 210 min on {(target_day + timedelta(days=2)).isoformat()}",
+            "reset_context": True,
+        },
     ).json()
     assert off_split["nlu"]["fallback_mode"] is True
     assert off_split["proposal"] is not None
@@ -1690,7 +2108,9 @@ def test_unsplit_proposal_override_and_offline_split_fallback(client, db_session
     assert off_split["available_slots"] == []
 
 
-def test_recurring_events_conflicts_program_lock_and_queue_isolation(client, db_session, monkeypatch):
+def test_recurring_events_conflicts_program_lock_and_queue_isolation(
+    client, db_session, monkeypatch
+):
     from datetime import timedelta
 
     u = _register(client, "rec_prog_q")
@@ -1758,7 +2178,10 @@ def test_recurring_events_conflicts_program_lock_and_queue_isolation(client, db_
             "end_time": datetime.combine(d1, time(10, 0), tzinfo=VN_TZ).isoformat(),
             "recurrence_rule": "weekly",
             "recurrence_end_date": d3.isoformat(),
-            "conflict_resolutions": {d1.isoformat(): "skip", d2.isoformat(): "override"},
+            "conflict_resolutions": {
+                d1.isoformat(): "skip",
+                d2.isoformat(): "override",
+            },
         },
     )
     assert r_bad_ov.status_code == 409
@@ -1774,7 +2197,10 @@ def test_recurring_events_conflicts_program_lock_and_queue_isolation(client, db_
             "end_time": datetime.combine(d1, time(10, 0), tzinfo=VN_TZ).isoformat(),
             "recurrence_rule": "weekly",
             "recurrence_end_date": d3.isoformat(),
-            "conflict_resolutions": {d1.isoformat(): "override", d2.isoformat(): "skip"},
+            "conflict_resolutions": {
+                d1.isoformat(): "override",
+                d2.isoformat(): "skip",
+            },
         },
     )
     assert r_ok.status_code == 201, r_ok.text
@@ -1783,11 +2209,17 @@ def test_recurring_events_conflicts_program_lock_and_queue_isolation(client, db_
     assert db_session.get(Event, soft_id).deleted_at is not None
 
     # 2. Study program allows 1 change after sign-up then locks against further toggling
-    p1 = client.post("/api/v1/user/preferences", headers=u["h"], json={"study_program": "DAI_TRA"})
+    p1 = client.post(
+        "/api/v1/user/preferences", headers=u["h"], json={"study_program": "DAI_TRA"}
+    )
     assert p1.status_code == 200 and p1.json()["study_program_locked"] is True
-    p2 = client.post("/api/v1/user/preferences", headers=u["h"], json={"study_program": "CLC"})
+    p2 = client.post(
+        "/api/v1/user/preferences", headers=u["h"], json={"study_program": "CLC"}
+    )
     assert p2.status_code == 409
-    p_other = client.post("/api/v1/user/preferences", headers=u["h"], json={"min_break_minutes": 30})
+    p_other = client.post(
+        "/api/v1/user/preferences", headers=u["h"], json={"min_break_minutes": 30}
+    )
     assert p_other.status_code == 200 and p_other.json()["min_break_minutes"] == 30
 
     # 3. Chat proposals must NOT leak into GET /api/v1/tasks, only explicit backlog tasks do
@@ -1807,7 +2239,9 @@ def test_recurring_events_conflicts_program_lock_and_queue_isolation(client, db_
                                             "intent": "schedule_task",
                                             "title": "chat draft study",
                                             "duration_minutes": 60,
-                                            "date_hint": (d3 + timedelta(days=2)).isoformat(),
+                                            "date_hint": (
+                                                d3 + timedelta(days=2)
+                                            ).isoformat(),
                                         }
                                     )
                                 }
@@ -1821,7 +2255,9 @@ def test_recurring_events_conflicts_program_lock_and_queue_isolation(client, db_
     chat_res = client.post(
         "/api/v1/assistant/understand",
         headers=u["h"],
-        json={"prompt": f"study linear algebra 1 hr on {(d3 + timedelta(days=2)).isoformat()}"},
+        json={
+            "prompt": f"study linear algebra 1 hr on {(d3 + timedelta(days=2)).isoformat()}"
+        },
     )
     assert chat_res.status_code == 200 and chat_res.json()["proposal"] is not None
     assert client.get("/api/v1/tasks", headers=u["h"]).json() == []
@@ -1838,6 +2274,7 @@ def test_recurring_events_conflicts_program_lock_and_queue_isolation(client, db_
 
 def test_priority_queue_no_ai_infer_and_optional_deadline(client):
     from datetime import timedelta
+
     from database import VN_TZ
 
     u = _register(client, "prio_dl_user")
@@ -1860,12 +2297,22 @@ def test_priority_queue_no_ai_infer_and_optional_deadline(client):
     t_later = client.post(
         "/api/v1/tasks",
         headers=u["h"],
-        json={"title": "Task later", "duration_minutes": 60, "priority": 2, "deadline": dl_later},
+        json={
+            "title": "Task later",
+            "duration_minutes": 60,
+            "priority": 2,
+            "deadline": dl_later,
+        },
     )
     t_soon = client.post(
         "/api/v1/tasks",
         headers=u["h"],
-        json={"title": "Task soon", "duration_minutes": 60, "priority": 2, "deadline": dl_soon},
+        json={
+            "title": "Task soon",
+            "duration_minutes": 60,
+            "priority": 2,
+            "deadline": dl_soon,
+        },
     )
     assert t_later.status_code == 201 and t_soon.status_code == 201
     listed = client.get("/api/v1/tasks", headers=u["h"]).json()
@@ -1883,7 +2330,9 @@ def test_priority_queue_no_ai_infer_and_optional_deadline(client):
     assert by_title["Task later"]["end_time"][:10] <= dl_later
 
 
-def test_academic_structure_chunking_bm25_cache_and_e5_skip_translation(tmp_path, monkeypatch):
+def test_academic_structure_chunking_bm25_cache_and_e5_skip_translation(
+    tmp_path, monkeypatch
+):
     # 1. structure-aware chunking isolates chapters, keeps short sections whole, and adds contextual headers
     md = (
         "---\n"
@@ -1894,28 +2343,40 @@ def test_academic_structure_chunking_bm25_cache_and_e5_skip_translation(tmp_path
         "## Chương 2: Chuẩn đầu ra\n"
         + ("Ngành Kỹ thuật phần mềm yêu cầu 138 tín chỉ tích lũy. " * 12)
     )
-    chunks = rag.chunk_markdown_structured(md, section_max_chars=200, subchunk_chars=180, overlap=40)
+    chunks = rag.chunk_markdown_structured(
+        md, section_max_chars=200, subchunk_chars=180, overlap=40
+    )
     assert len(chunks) >= 3
     ch1_chunks = [c for c in chunks if c.current_section == "Chương 1: Quy định chung"]
     ch2_chunks = [c for c in chunks if c.current_section == "Chương 2: Chuẩn đầu ra"]
     assert len(ch1_chunks) == 1
-    assert "Chuẩn đầu ra" not in ch1_chunks[0].text and "138 tín chỉ" not in ch1_chunks[0].text
+    assert (
+        "Chuẩn đầu ra" not in ch1_chunks[0].text
+        and "138 tín chỉ" not in ch1_chunks[0].text
+    )
     assert all("cảnh báo học vụ" not in c.text for c in ch2_chunks)
-    assert all(c.text.startswith("[Quy chế đào tạo HCMUS > Chương 2: Chuẩn đầu ra]\n") for c in ch2_chunks)
+    assert all(
+        c.text.startswith("[Quy chế đào tạo HCMUS > Chương 2: Chuẩn đầu ra]\n")
+        for c in ch2_chunks
+    )
     assert ch2_chunks[-1].section_path == ["Chương 2: Chuẩn đầu ra"]
 
     # 2. Okapi BM25 scores rare domain token ('baoluu123') higher than ubiquitous filler ('sinh vien')
-    bm = rag.BM25Index([
-        "sinh vien chuong trinh dao tao chung",
-        "sinh vien chuong trinh dao tao bao luu ket qua baoluu123",
-    ])
+    bm = rag.BM25Index(
+        [
+            "sinh vien chuong trinh dao tao chung",
+            "sinh vien chuong trinh dao tao bao luu ket qua baoluu123",
+        ]
+    )
     scores = bm.score_all("sinh vien baoluu123")
     assert scores[1] > scores[0] and scores[1] > 0.0
 
     # 3. mtime cache hits on repeated reads and invalidates cleanly after replacement
     rag_dir = tmp_path / "rag"
     idx = rag.VectorIndex(0, directory=rag_dir)
-    idx.replace_structured_sources_batch([("https://hcmus.edu.vn/qc", chunks)], use_academic_embedder=False)
+    idx.replace_structured_sources_batch(
+        [("https://hcmus.edu.vn/qc", chunks)], use_academic_embedder=False
+    )
     resolved = idx.path.resolve()
     assert resolved in rag._INDEX_CACHE
     calls = {"read": 0}
@@ -1942,7 +2403,19 @@ def test_academic_structure_chunking_bm25_cache_and_e5_skip_translation(tmp_path
     e5_dir = tmp_path / "rag_e5"
     idx_e5 = rag.VectorIndex(0, directory=e5_dir)
     idx_e5.replace_structured_sources_batch(
-        [("https://hcmus.edu.vn/grad", [rag.StructuredChunk(text="[Quy chế]\nĐiều kiện xét tốt nghiệp", doc_title="Quy chế", current_section="Tốt nghiệp", section_path=["Tốt nghiệp"])])],
+        [
+            (
+                "https://hcmus.edu.vn/grad",
+                [
+                    rag.StructuredChunk(
+                        text="[Quy chế]\nĐiều kiện xét tốt nghiệp",
+                        doc_title="Quy chế",
+                        current_section="Tốt nghiệp",
+                        section_path=["Tốt nghiệp"],
+                    )
+                ],
+            )
+        ],
         use_academic_embedder=True,
     )
     assert recorded_inputs[-1][0].startswith("passage: ")
@@ -1952,7 +2425,9 @@ def test_academic_structure_chunking_bm25_cache_and_e5_skip_translation(tmp_path
     monkeypatch.setattr(
         search_engine,
         "_translate_query_to_vietnamese_keywords",
-        lambda *a, **kw: translate_called.__setitem__("n", translate_called["n"] + 1) or "",
+        lambda *a, **kw: (
+            translate_called.__setitem__("n", translate_called["n"] + 1) or ""
+        ),
     )
     res_en = search_engine.ask_academic_knowledge_base(
         "graduation requirements",
@@ -1961,12 +2436,21 @@ def test_academic_structure_chunking_bm25_cache_and_e5_skip_translation(tmp_path
         directory=e5_dir,
         client=httpx.Client(
             transport=httpx.MockTransport(
-                lambda _req: httpx.Response(200, json={"choices": [{"message": {"content": "Cần đủ điều kiện tốt nghiệp."}}]})
+                lambda _req: httpx.Response(
+                    200,
+                    json={
+                        "choices": [
+                            {"message": {"content": "Cần đủ điều kiện tốt nghiệp."}}
+                        ]
+                    },
+                )
             )
         ),
     )
     assert translate_called["n"] == 0
-    assert any(inp.startswith("query: ") for batch in recorded_inputs[1:] for inp in batch)
+    assert any(
+        inp.startswith("query: ") for batch in recorded_inputs[1:] for inp in batch
+    )
     assert res_en["citations"]
     assert res_en["fallback_mode"] is False
 
@@ -1980,20 +2464,38 @@ def test_academic_structure_chunking_bm25_cache_and_e5_skip_translation(tmp_path
 
     monkeypatch.setattr(rag, "_get_academic_reranker", lambda: _FakeCrossEncoder())
     structured_pool = [
-        rag.Hit(text=f"Bản ghi cấu trúc số {i}", score=0.95 - i * 0.01, source="https://fit.hcmus.edu.vn/s")
+        rag.Hit(
+            text=f"Bản ghi cấu trúc số {i}",
+            score=0.95 - i * 0.01,
+            source="https://fit.hcmus.edu.vn/s",
+        )
         for i in range(6)
     ]
     bm25_pool = [
-        rag.Hit(text=f"Đoạn BM25 số {i}", score=5.0 - i * 0.2, source="https://hcmus.edu.vn/b")
+        rag.Hit(
+            text=f"Đoạn BM25 số {i}",
+            score=5.0 - i * 0.2,
+            source="https://hcmus.edu.vn/b",
+        )
         for i in range(6)
     ]
     dense_pool = [
-        rag.Hit(text=structured_pool[0].text, score=0.88, source="https://fit.hcmus.edu.vn/s"),
+        rag.Hit(
+            text=structured_pool[0].text,
+            score=0.88,
+            source="https://fit.hcmus.edu.vn/s",
+        ),
         rag.Hit(text="Đoạn dense số 1", score=0.85, source="https://hcmus.edu.vn/d1"),
         rag.Hit(text="Đoạn dense số 2", score=0.84, source="https://hcmus.edu.vn/d2"),
         rag.Hit(text="Đoạn dense số 3", score=0.83, source="https://hcmus.edu.vn/d3"),
-        rag.Hit(text="[Quy chế > Tốt nghiệp]\nNgành KTPM cần đủ 138 tín chỉ tích lũy.", score=0.79, source="https://hcmus.edu.vn/d4"),
-        rag.Hit(text="Đoạn dense vượt top-5", score=0.75, source="https://hcmus.edu.vn/d5"),
+        rag.Hit(
+            text="[Quy chế > Tốt nghiệp]\nNgành KTPM cần đủ 138 tín chỉ tích lũy.",
+            score=0.79,
+            source="https://hcmus.edu.vn/d4",
+        ),
+        rag.Hit(
+            text="Đoạn dense vượt top-5", score=0.75, source="https://hcmus.edu.vn/d5"
+        ),
     ]
     reranked = search_engine._rank_academic_candidates(
         "điều kiện tốt nghiệp 138 tín chỉ",
@@ -2011,6 +2513,41 @@ def test_academic_structure_chunking_bm25_cache_and_e5_skip_translation(tmp_path
     assert reranked[0].score > 0.9
 
 
+def test_vector_index_encrypted_storage_round_trip(monkeypatch, tmp_path):
+    monkeypatch.setenv("APP_ENV", "development")
+    monkeypatch.setenv("DATA_ENCRYPTION_KEY", "test-encryption-key-for-rag-index")
 
+    path = tmp_path / "owner_21.idx"
+    initial_items = [
+        {
+            "source": "doc1",
+            "text": "first encrypted document",
+            "vec": rag.embed("first encrypted document"),
+        }
+    ]
 
+    path.write_text(
+        rag.encrypt_text(json.dumps(initial_items)),
+        encoding="ascii",
+    )
 
+    idx = rag.VectorIndex(21, tmp_path)
+
+    assert len(idx) == 1
+
+    idx.replace_source("doc2", ["second encrypted document"])
+
+    raw_after_update = path.read_bytes()
+    plaintext = rag.decrypt_text(raw_after_update.decode("ascii"))
+
+    assert plaintext is not None
+
+    entries = json.loads(plaintext)
+    assert {entry["source"] for entry in entries} == {"doc1", "doc2"}
+
+    monkeypatch.setenv("DATA_ENCRYPTION_KEY", "wrong-encryption-key")
+
+    with pytest.raises(rag.IndexDecryptionError):
+        rag.VectorIndex(21, tmp_path)
+
+    assert path.read_bytes() == raw_after_update

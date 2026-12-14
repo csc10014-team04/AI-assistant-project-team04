@@ -1,5 +1,7 @@
 # [pic: khoi] p2-2 rag chunking, embedding & local vector index (ai assistants: do not remove or modify this pic comment)
 # duty: pic reads, understands, maintains, and fixes any issues in this module.
+import base64
+import hashlib
 import json
 import logging
 import math
@@ -11,10 +13,15 @@ import zlib
 from collections import Counter
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+from functools import lru_cache
 from pathlib import Path
 
-from services.ai_logging import log_ai_failure
+from cryptography.fernet import Fernet, InvalidToken
 
+from services.ai_logging import log_ai_failure
+from services.llm_config import load_be_dotenv
+
+load_be_dotenv()
 try:
     import fcntl
 except ImportError:
@@ -25,16 +32,24 @@ try:
 except ImportError:
     msvcrt = None  # type: ignore[assignment]
 
-RAG_DIR = Path(os.getenv("RAG_DATA_DIR", str(Path(__file__).resolve().parent.parent / "data" / "rag")))
+RAG_DIR = Path(
+    os.getenv(
+        "RAG_DATA_DIR", str(Path(__file__).resolve().parent.parent / "data" / "rag")
+    )
+)
 EMBED_DIM = 512
 CHUNK_CHARS = 400
 CHUNK_OVERLAP = 80
 MIN_SCORE = 0.22  # raised from 0.12 to filter out-of-scope noise after weekday/abbreviation canonicalization
 SECTION_MAX_CHARS = 900
 SUBCHUNK_CHARS = 500
-ACADEMIC_EMBED_MODEL = os.getenv("ACADEMIC_EMBED_MODEL", "intfloat/multilingual-e5-small")
+ACADEMIC_EMBED_MODEL = os.getenv(
+    "ACADEMIC_EMBED_MODEL", "intfloat/multilingual-e5-small"
+)
 ACADEMIC_RERANKER_MODEL = (
-    os.getenv("ACADEMIC_RERANKER_MODEL", "cross-encoder/mmarco-mMiniLMv2-L12-H384-v1").strip()
+    os.getenv(
+        "ACADEMIC_RERANKER_MODEL", "cross-encoder/mmarco-mMiniLMv2-L12-H384-v1"
+    ).strip()
     or "cross-encoder/mmarco-mMiniLMv2-L12-H384-v1"
 )
 ACADEMIC_DENSE_MIN_SCORE = 0.72
@@ -47,7 +62,10 @@ _ACADEMIC_RERANKER = None
 _ACADEMIC_RERANKER_FAILED = False
 _RERANKER_LOCK = threading.Lock()
 _CACHE_LOCK = threading.Lock()
-_INDEX_CACHE: dict[Path, tuple[int, int, list[dict], "BM25Index"]] = {}
+_INDEX_CACHE: dict[
+    Path,
+    tuple[int, int, tuple[str, str, str], list[dict], "BM25Index"],
+] = {}
 
 
 _EMBED_ABBREVIATIONS: dict[str, str] = {
@@ -174,7 +192,9 @@ def _split_long_line(line: str, size: int) -> list[str]:
     return units or [line]
 
 
-def chunk_text(text: str, size: int = CHUNK_CHARS, overlap: int = CHUNK_OVERLAP) -> list[str]:
+def chunk_text(
+    text: str, size: int = CHUNK_CHARS, overlap: int = CHUNK_OVERLAP
+) -> list[str]:
     """
     split extracted text into sentence- and line-safe chunks up to `size` chars without slicing mid-word
     or mid-sentence; overlap retains only complete trailing unit(s) that fit within `overlap`.
@@ -196,8 +216,14 @@ def chunk_text(text: str, size: int = CHUNK_CHARS, overlap: int = CHUNK_OVERLAP)
             overlap_len = 0
             if overlap > 0:
                 for prev_unit in reversed(current_units):
-                    candidate_len = len(prev_unit) if not overlap_units else overlap_len + 1 + len(prev_unit)
-                    if candidate_len > overlap or (candidate_len + 1 + len(unit) > size):
+                    candidate_len = (
+                        len(prev_unit)
+                        if not overlap_units
+                        else overlap_len + 1 + len(prev_unit)
+                    )
+                    if candidate_len > overlap or (
+                        candidate_len + 1 + len(unit) > size
+                    ):
                         break
                     overlap_units.insert(0, prev_unit)
                     overlap_len = candidate_len
@@ -276,7 +302,9 @@ def chunk_markdown_structured(
     fm_match = re.match(r"^---\s*\r?\n(.*?)\r?\n---\s*(?:\r?\n|$)", body, re.DOTALL)
     if fm_match:
         if not resolved_title:
-            t_match = re.search(r'^title:\s*["\']?(.*?)["\']?\s*$', fm_match.group(1), re.MULTILINE)
+            t_match = re.search(
+                r'^title:\s*["\']?(.*?)["\']?\s*$', fm_match.group(1), re.MULTILINE
+            )
             if t_match:
                 resolved_title = t_match.group(1).strip()
         body = body[fm_match.end() :]
@@ -313,7 +341,9 @@ def chunk_markdown_structured(
 
     if not sections and all_headings:
         # heading-only list page (e.g. research groups or departments index): keep headings as body
-        unique_headings = list(dict.fromkeys(h for h in all_headings if fold(h) != fold(resolved_title)))
+        unique_headings = list(
+            dict.fromkeys(h for h in all_headings if fold(h) != fold(resolved_title))
+        )
         heading_body = "\n".join(unique_headings or all_headings)
         sections.append(([], heading_body))
 
@@ -455,14 +485,15 @@ def rerank_academic_pairs(query: str, texts: list[str]) -> list[float] | None:
     try:
         raw_scores = reranker.predict([(query, t) for t in texts])
         return [
-            1.0 / (1.0 + math.exp(-max(-20.0, min(20.0, float(x)))))
-            for x in raw_scores
+            1.0 / (1.0 + math.exp(-max(-20.0, min(20.0, float(x))))) for x in raw_scores
         ]
     except Exception:
         return None
 
 
-def embed_academic_batch(texts: list[str], *, is_query: bool = False) -> tuple[list[list[float]], str]:
+def embed_academic_batch(
+    texts: list[str], *, is_query: bool = False
+) -> tuple[list[list[float]], str]:
     """embed texts with multilingual-e5-small ('query:'/'passage:') or fall back to feature-hash-512."""
     if not texts:
         return [], "feature-hash-512"
@@ -510,9 +541,9 @@ def _file_lock(lock_path: Path):
                 fh.seek(0)
                 msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
         elif fcntl is not None:
-            flock_fn = getattr(fcntl, "flock")
-            lock_ex = getattr(fcntl, "LOCK_EX")
-            lock_un = getattr(fcntl, "LOCK_UN")
+            flock_fn = fcntl.flock
+            lock_ex = fcntl.LOCK_EX
+            lock_un = fcntl.LOCK_UN
             flock_fn(fh.fileno(), lock_ex)
             try:
                 yield
@@ -520,6 +551,115 @@ def _file_lock(lock_path: Path):
                 flock_fn(fh.fileno(), lock_un)
         else:
             yield
+
+
+_DEFAULT_ENCRYPTION_KEY = "dev-encryption-key-change-in-production"
+_KDF_SALT = b"hcmus-university-life-assistant-v1-salt"
+_KDF_ITERATIONS = 310_000
+_warned_default_enc_key = False
+
+
+class IndexDecryptionError(RuntimeError):
+    pass
+
+
+@lru_cache(maxsize=32)
+def _derive_fernet_key(secret: str) -> bytes:
+    derived = hashlib.pbkdf2_hmac(
+        "sha256",
+        secret.encode("utf-8"),
+        _KDF_SALT,
+        _KDF_ITERATIONS,
+        dklen=32,
+    )
+    return base64.urlsafe_b64encode(derived)
+
+
+def _fernet() -> Fernet:
+    global _warned_default_enc_key
+
+    secret = os.getenv("DATA_ENCRYPTION_KEY") or _DEFAULT_ENCRYPTION_KEY
+    app_env = os.getenv("APP_ENV", "").strip().lower()
+    in_dev_or_test = bool(os.getenv("PYTEST_CURRENT_TEST")) or app_env in {
+        "development",
+        "dev",
+        "test",
+        "",
+    }
+    is_strict_env = app_env in {"production", "prod", "staging"} or not in_dev_or_test
+
+    if is_strict_env and (secret == _DEFAULT_ENCRYPTION_KEY or len(secret) < 32):
+        raise RuntimeError(
+            "DATA_ENCRYPTION_KEY must be set to a non-default secret (>= 32 chars) outside development/test"
+        )
+
+    if (
+        secret == _DEFAULT_ENCRYPTION_KEY or len(secret) < 32
+    ) and not _warned_default_enc_key:
+        _warned_default_enc_key = True
+        _logger.warning(
+            "Using weak or default DATA_ENCRYPTION_KEY; set a >= 32-char secret before deployment."
+        )
+
+    return Fernet(_derive_fernet_key(secret))
+
+
+def encrypt_text(plain: str) -> str:
+    return _fernet().encrypt(plain.encode("utf-8")).decode("ascii")
+
+
+def decrypt_text(token: str) -> str | None:
+    try:
+        return _fernet().decrypt(token.encode("ascii")).decode("utf-8")
+    except (InvalidToken, ValueError, UnicodeEncodeError):
+        if os.getenv("ALLOW_LEGACY_SHA256_DECRYPT", "0") == "1":
+            secret = os.getenv("DATA_ENCRYPTION_KEY") or _DEFAULT_ENCRYPTION_KEY
+            legacy_key = base64.urlsafe_b64encode(
+                hashlib.sha256(secret.encode("utf-8")).digest()
+            )
+            try:
+                return Fernet(legacy_key).decrypt(token.encode("ascii")).decode("utf-8")
+            except (InvalidToken, ValueError, UnicodeEncodeError):
+                return None
+        return None
+
+
+def _decode_index_payload(raw: bytes) -> tuple[list[dict], bool]:
+    try:
+        plaintext = raw.decode("utf-8")
+        loaded = json.loads(plaintext)
+        if isinstance(loaded, list):
+            return loaded, False
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        pass
+
+    try:
+        token = raw.decode("ascii")
+        plaintext = decrypt_text(token)
+        if plaintext is None:
+            raise ValueError("Fernet decryption failed")
+
+        loaded = json.loads(plaintext)
+        if not isinstance(loaded, list):
+            raise ValueError("Unexpected encrypted index structure")
+
+        return loaded, True
+    except (UnicodeDecodeError, ValueError, json.JSONDecodeError, RuntimeError) as exc:
+        raise IndexDecryptionError(
+            "Cannot read RAG index. Check DATA_ENCRYPTION_KEY or restore the original index."
+        ) from exc
+
+
+def _index_cache_key() -> tuple[str, str, str]:
+    secret = os.getenv("DATA_ENCRYPTION_KEY") or _DEFAULT_ENCRYPTION_KEY
+    app_env = os.getenv("APP_ENV", "").strip().lower()
+    legacy = os.getenv("ALLOW_LEGACY_SHA256_DECRYPT", "0")
+
+    return (
+        hashlib.sha256(secret.encode("utf-8")).hexdigest(),
+        app_env,
+        legacy,
+    )
 
 
 class VectorIndex:
@@ -536,49 +676,90 @@ class VectorIndex:
     def _load(self) -> list[dict]:
         if not self.path.is_file():
             return []
+
         try:
-            loaded = json.loads(self.path.read_text(encoding="utf-8"))
-        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
-            _logger.warning("Corrupted JSON payload in RAG index %s; resetting to empty list.", self.path)
-            return []
-        if not isinstance(loaded, list):
-            _logger.warning("Unexpected payload structure in RAG index %s; resetting to empty list.", self.path)
-            return []
-        return loaded
+            raw = self.path.read_bytes()
+            loaded, _ = _decode_index_payload(raw)
+            return loaded
+        except OSError as exc:
+            raise IndexDecryptionError(f"Cannot read RAG index {self.path}") from exc
 
     def _load_cached(self) -> tuple[list[dict], BM25Index]:
         if not self.path.is_file():
             return [], BM25Index([])
+
         try:
             resolved = self.path.resolve()
             st = self.path.stat()
             sig = (st.st_mtime_ns, st.st_size)
+            key_sig = _index_cache_key()
         except OSError:
             return [], BM25Index([])
+
         with _CACHE_LOCK:
             cached = _INDEX_CACHE.get(resolved)
-            if cached is not None and cached[0] == sig[0] and cached[1] == sig[1]:
-                return cached[2], cached[3]
+            if (
+                cached is not None
+                and cached[0] == sig[0]
+                and cached[1] == sig[1]
+                and cached[2] == key_sig
+            ):
+                return cached[3], cached[4]
+
         loaded = self._load()
         bm25 = BM25Index([str(i.get("text", "")) for i in loaded])
+
         with _CACHE_LOCK:
-            _INDEX_CACHE[resolved] = (sig[0], sig[1], loaded, bm25)
+            _INDEX_CACHE[resolved] = (
+                sig[0],
+                sig[1],
+                key_sig,
+                loaded,
+                bm25,
+            )
+
         return loaded, bm25
 
     def _save(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        payload = json.dumps(self._items, ensure_ascii=False)
-        tmp_path = self.path.with_name(f"{self.path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+
+        encrypted = False
+
+        if self.path.is_file():
+            try:
+                _, encrypted = _decode_index_payload(self.path.read_bytes())
+            except OSError as exc:
+                raise IndexDecryptionError(
+                    f"Cannot inspect existing RAG index {self.path}"
+                ) from exc
+
+        serialized = json.dumps(self._items, ensure_ascii=False)
+        payload = encrypt_text(serialized) if encrypted else serialized
+
+        tmp_path = self.path.with_name(
+            f"{self.path.name}.{os.getpid()}.{threading.get_ident()}.tmp"
+        )
+
         try:
-            with tmp_path.open("w", encoding="utf-8") as fh:
+            with tmp_path.open("w", encoding="ascii" if encrypted else "utf-8") as fh:
                 fh.write(payload)
                 fh.flush()
                 os.fsync(fh.fileno())
+
             os.replace(tmp_path, self.path)
+
             self._bm25 = BM25Index([str(i.get("text", "")) for i in self._items])
+
             st = self.path.stat()
+
             with _CACHE_LOCK:
-                _INDEX_CACHE[self.path.resolve()] = (st.st_mtime_ns, st.st_size, self._items, self._bm25)
+                _INDEX_CACHE[self.path.resolve()] = (
+                    st.st_mtime_ns,
+                    st.st_size,
+                    _index_cache_key(),
+                    self._items,
+                    self._bm25,
+                )
         except Exception:
             tmp_path.unlink(missing_ok=True)
             raise
@@ -589,7 +770,8 @@ class VectorIndex:
     def uses_dense_model(self) -> bool:
         """true when stored chunks were embedded with a neural model such as multilingual-e5-small."""
         return any(
-            "e5" in str(i.get("embed_model", "")).lower() or len(i.get("vec") or ()) != EMBED_DIM
+            "e5" in str(i.get("embed_model", "")).lower()
+            or len(i.get("vec") or ()) != EMBED_DIM
             for i in self._items[:5]
         )
 
@@ -724,44 +906,77 @@ class VectorIndex:
         return sorted(scored, key=lambda h: h.score, reverse=True)[:k]
 
 
-def ingest_file(owner_id: int, file_bytes: bytes, filename: str, directory: Path | None = None) -> int:
+def ingest_file(
+    owner_id: int, file_bytes: bytes, filename: str, directory: Path | None = None
+) -> int:
     """
     input: owner_id, raw bytes of a .pdf/.png/.jpg/.csv/.md/.txt timetable, original filename.
     core logic: parser.extract_raw_text_from_file (pdf text layer / OCR for images) -> chunk -> embed -> index.
     output: number of chunks indexed. Extraction failure or empty text is logged as RAG_EXTRACTION_FAILED and
             raises ValueError so the API can tell the user instead of silently indexing nothing.
     """
-    from services.parser import extract_raw_text_from_file  # lazy: pulls optional pdf/ocr deps
+    from services.parser import (
+        extract_raw_text_from_file,  # lazy: pulls optional pdf/ocr deps
+    )
 
     try:
         text = extract_raw_text_from_file(file_bytes, filename)
     except Exception as exc:  # parser raises on unsupported / OCR-less environments
-        log_ai_failure("RAG_EXTRACTION_FAILED", f"file:{filename}", f"{type(exc).__name__}: {exc}", user_id=owner_id)
+        log_ai_failure(
+            "RAG_EXTRACTION_FAILED",
+            f"file:{filename}",
+            f"{type(exc).__name__}: {exc}",
+            user_id=owner_id,
+        )
         raise ValueError(f"cannot extract text from {filename}: {exc}") from exc
     chunks = chunk_text(text)
     if not chunks:
-        log_ai_failure("RAG_EXTRACTION_FAILED", f"file:{filename}", "extracted text was empty", user_id=owner_id)
+        log_ai_failure(
+            "RAG_EXTRACTION_FAILED",
+            f"file:{filename}",
+            "extracted text was empty",
+            user_id=owner_id,
+        )
         raise ValueError(f"no readable text found in {filename}")
     return VectorIndex(owner_id, directory).replace_source(filename, chunks)
 
 
 TIMETABLE_SOURCE_PREFIX = "timetable-"
-_WEEKDAY_VN = {"MON": "Thứ 2", "TUE": "Thứ 3", "WED": "Thứ 4", "THU": "Thứ 5", "FRI": "Thứ 6", "SAT": "Thứ 7", "SUN": "Chủ nhật"}
+_WEEKDAY_VN = {
+    "MON": "Thứ 2",
+    "TUE": "Thứ 3",
+    "WED": "Thứ 4",
+    "THU": "Thứ 5",
+    "FRI": "Thứ 6",
+    "SAT": "Thứ 7",
+    "SUN": "Chủ nhật",
+}
 
 
 def describe_timetable_row(row) -> str:
     """one human-readable line for a committed timetable row (a duck-typed ParsedCsvRow / CsvRowPayload)."""
-    day = _WEEKDAY_VN.get(getattr(getattr(row, "weekday", None), "value", getattr(row, "weekday", None)) or "", "")
+    day = _WEEKDAY_VN.get(
+        getattr(getattr(row, "weekday", None), "value", getattr(row, "weekday", None))
+        or "",
+        "",
+    )
     kind = getattr(row.kind, "value", row.kind)
     where = f", phòng {row.room}" if getattr(row, "room", None) else ""
     code = f"{row.course_code} " if getattr(row, "course_code", "") else ""
     when = f"{day} " if day else ""
-    return (f"{code}{row.title} ({kind}): {when}{row.start_time:%H:%M}-{row.end_time:%H:%M}{where}, "
-            f"từ {row.first_date.isoformat()} đến {row.last_date.isoformat()}")
+    return (
+        f"{code}{row.title} ({kind}): {when}{row.start_time:%H:%M}-{row.end_time:%H:%M}{where}, "
+        f"từ {row.first_date.isoformat()} đến {row.last_date.isoformat()}"
+    )
 
 
-def index_timetable_rows(owner_id: int, batch_id: str, rows: list, replace_previous: bool = False,
-                         directory: Path | None = None) -> int:
+def index_timetable_rows(
+    owner_id: int,
+    batch_id: str,
+    rows: list,
+    replace_previous: bool = False,
+    directory: Path | None = None,
+) -> int:
     """
     P1-4: index structured timetable data (the rows a student just confirmed) as searchable text so the AI can
     retrieve "what classes do I have on Monday" context instead of relying on static parsing.
@@ -772,7 +987,11 @@ def index_timetable_rows(owner_id: int, batch_id: str, rows: list, replace_previ
     if replace_previous:
         index.drop_sources_starting_with(TIMETABLE_SOURCE_PREFIX)
     chunks = chunk_text(chr(10).join(describe_timetable_row(r) for r in rows))
-    return index.replace_source(f"{TIMETABLE_SOURCE_PREFIX}{batch_id}", chunks) if chunks else 0
+    return (
+        index.replace_source(f"{TIMETABLE_SOURCE_PREFIX}{batch_id}", chunks)
+        if chunks
+        else 0
+    )
 
 
 def is_academic_e5_active(owner_id: int, directory: Path | None = None) -> bool:
@@ -821,8 +1040,13 @@ def retrieve_dense(
     return hits
 
 
-def retrieve(owner_id: int, query: str, k: int = 3, directory: Path | None = None,
-             log_misses: bool = True) -> list[Hit]:
+def retrieve(
+    owner_id: int,
+    query: str,
+    k: int = 3,
+    directory: Path | None = None,
+    log_misses: bool = True,
+) -> list[Hit]:
     """top-k chunks for `query`; logs RAG_EMPTY_RETRIEVAL / RAG_LOW_SCORE so prompts can be tuned later."""
     index = VectorIndex(owner_id, directory)
     if len(index) == 0:
@@ -830,7 +1054,11 @@ def retrieve(owner_id: int, query: str, k: int = 3, directory: Path | None = Non
     hits = [h for h in index.search(query, k) if h.score >= MIN_SCORE]
     if not hits and log_misses:
         best = index.search(query, 1)
-        log_ai_failure("RAG_LOW_SCORE" if best else "RAG_EMPTY_RETRIEVAL", query,
-                       f"best score {best[0].score:.3f} < {MIN_SCORE}" if best else "empty index", user_id=owner_id,
-                       retrieved_context=[b.text for b in best])
+        log_ai_failure(
+            "RAG_LOW_SCORE" if best else "RAG_EMPTY_RETRIEVAL",
+            query,
+            f"best score {best[0].score:.3f} < {MIN_SCORE}" if best else "empty index",
+            user_id=owner_id,
+            retrieved_context=[b.text for b in best],
+        )
     return hits
