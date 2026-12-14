@@ -2072,7 +2072,6 @@ def test_bootstrap_rebuilds_corrupted_or_legacy_encrypted_academic_idx(tmp_path,
 
     monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
     monkeypatch.setenv("AUTO_SEED_ACADEMIC_KB", "1")
-    monkeypatch.setenv("ACADEMIC_WARMUP_ON_STARTUP", "0")
     monkeypatch.setattr(main_mod, "_academic_seed_dirs", lambda _p: (uniinfo_dir, crawler_dir))
     monkeypatch.setattr(search_engine, "_get_academic_kb_dir", lambda _d=None: kb_dir)
     monkeypatch.setattr(main_mod.KbBase.metadata, "create_all", lambda **_kw: None)
@@ -2220,6 +2219,55 @@ def test_consistency_fixes_backlog_reject_deadline_unsplit_patch_and_ce_floor(cl
         "Giảng viên X", [h_low, h_high], [], [], top_k=3, is_direct_lookup=True
     )
     assert len(ranked_direct) == 2
+
+
+def test_startup_warmup_preloads_academic_index_and_models(tmp_path, monkeypatch):
+    import main as main_mod
+    from services import rag as rag_svc
+    from services import search_engine
+
+    import json
+
+    kb_dir = tmp_path / "academic_kb"
+    kb_dir.mkdir(parents=True)
+    (kb_dir / "owner_0.idx").write_text(
+        json.dumps([
+            {
+                "source": "https://hcmus.edu.vn/about",
+                "doc_title": "About",
+                "current_section": "Intro",
+                "embed_model": "intfloat/multilingual-e5-small",
+                "text": "[About > Intro]\nHCMUS academic regulations",
+                "vec": [0.1] * 4,
+            }
+        ]),
+        encoding="utf-8",
+    )
+
+    calls = []
+
+    class _FakeEmbedder:
+        def encode(self, texts, normalize_embeddings=True):
+            calls.append(("encode", tuple(texts), normalize_embeddings))
+            return [[0.1] * 384]
+
+    class _FakeReranker:
+        def predict(self, pairs):
+            calls.append(("predict", tuple(pairs)))
+            return [0.5]
+
+    monkeypatch.setattr(rag_svc, "_get_academic_embedder", lambda: _FakeEmbedder())
+    monkeypatch.setattr(rag_svc, "_get_academic_reranker", lambda: _FakeReranker())
+    monkeypatch.setattr(search_engine, "_get_academic_kb_dir", lambda _d=None: kb_dir)
+    monkeypatch.setattr(main_mod, "_bootstrap_academic_kb_if_empty", lambda: calls.append(("bootstrap",)))
+    monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
+    monkeypatch.setenv("AUTO_WARMUP_ACADEMIC_MODELS", "1")
+
+    main_mod._startup_academic_kb_and_warmup()
+
+    assert ("bootstrap",) in calls
+    assert any(c[0] == "encode" for c in calls)
+    assert any(c[0] == "predict" for c in calls)
 
 
 
