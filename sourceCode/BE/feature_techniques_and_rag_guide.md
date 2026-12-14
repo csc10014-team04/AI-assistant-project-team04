@@ -259,6 +259,35 @@ Theo tài liệu thực hành *Lab 6 - Adding AI to the Assistant, Safely* của
 5. **Hỏi: "Vì sao phải định nghĩa biên giới *Moderate Vocabulary Mismatch* thay vì tuyên bố trả lời mọi câu hỏi?"**
    * **Đáp:** Với giới hạn ngữ cảnh `2400` ký tự trên `Llama 3.1 8B INT4` và kho chỉ mục `197` trang công khai, hệ thống bảo đảm độ chính xác cao và 0% bịa đặt cho các câu hỏi học vụ khớp cấu trúc hoặc lệch từ vựng vừa phải (thiếu dấu, viết tắt chuẩn hóa, đồng nghĩa phổ thông, Anh-Việt), và chủ động từ chối/dừng sớm trước LLM đối với câu hỏi nằm ngoài ngữ liệu hoặc yêu cầu suy luận tổng hợp nhiều văn bản vượt khung ngữ cảnh.
 
+### 4.5. Bảng Cấu hình LLM Xuyên suốt 2 Tính năng, Tiêu chí Thiết kế `FEW_SHOT` & Suy dẫn Ngân sách Token (`max_model_len = 2048`) `[PIC: Khôi & Lâm]`
+
+Toàn bộ các tham số cấu hình quanh LLM trong cả Feature 1 lẫn Feature 2 `[Nhánh 2: Academic Affairs Q&A]` đều bắt nguồn từ ràng buộc phần cứng tại [`docker-compose.yml`](../Database/assistant_deploy/docker-compose.yml):
+* **Mô hình & lượng tử hóa:** `hugging-quants/Meta-Llama-3.1-8B-Instruct-AWQ-INT4` (nén 4-bit AWQ, đặt `--gpu-memory-utilization 0.8` để chạy ổn định trên GPU đơn host).
+* **Trần cửa sổ ngữ cảnh cứng (`--max-model-len 2048`):** Tổng `input_tokens + output_tokens <= 2048` tokens cho mỗi lượt suy luận. Theo bộ tách từ BPE của Llama 3, tiếng Anh tiêu tốn khoảng `4` ký tự/token, còn tiếng Việt có dấu tiêu tốn khoảng `2.0 - 2.5` ký tự/token.
+
+#### 1) Vị trí lưu Prompt & Tiêu chí Thiết kế 9 cặp `FEW_SHOT`
+* **Feature 1 (`Algo 1` NLU):** `SYSTEM_PROMPT` (`948` ký tự, nối thêm mốc giờ hiện tại `+07:00`) và `FEW_SHOT` (**9 cặp ví dụ = `18` messages**, `1,879` ký tự) đặt tại [`services/nlu.py`](services/nlu.py). Do nhóm phát triển thiết kế theo nguyên lý *In-Context Few-Shot Learning* và phủ ranh giới quyết định (*Decision-Boundary Coverage*) dựa trên **5 tiêu chí**:
+  1. **Phủ các lớp `intent` dễ nhầm lẫn:** `schedule_task` (cặp 1, 2, 3, 6), `delete_event` (cặp 4), `query_schedule` (cặp 5), `unknown` (cặp 7, 8, 9); riêng `reschedule` đã được neo bởi `reschedule_proposal_id` từ nút bấm nên không tốn thêm cặp mẫu.
+  2. **Phân tách cặp trường ngữ nghĩa sát nhau:** Buổi ưu tiên `preferred_time_of_day` vs. buổi tránh `avoid_time_of_day` (cặp 2 vs. cặp 1); cửa sổ tìm kiếm `date_hint` vs. hạn chót cứng `deadline_hint` (cặp 3).
+  3. **Kỷ luật trả `null` khi thiếu dữ kiện:** Cặp 6 (`"xếp lịch học bài"`) bắt buộc giữ `duration_minutes = null` để kích hoạt hỏi làm rõ thay vì tự đoán `60` phút.
+  4. **Mẫu âm tính chống nhiễu (`unknown`):** Phủ cả tán gẫu tiếng Việt (cặp 7), xã giao tiếng Anh (cặp 8) và tác vụ ngoài hệ thống (cặp 9).
+  5. **Khóa JSON rút gọn:** Đủ 8 khóa cố định, không xuống dòng hay văn xuôi giải thích để tiết kiệm token.
+* **Feature 2 `[Nhánh 2: Academic Affairs Q&A]` (`Algo 5` RAG):** `ACADEMIC_RAG_SYSTEM_PROMPT` (`1,284` ký tự) đặt tại [`services/search_engine.py`](services/search_engine.py), **chủ đích chạy Zero-Shot** (chỉ định luật khóa chặt) nhằm nhường tối đa ngân sách token cho trích đoạn tài liệu. Riêng nhánh phụ dịch từ khóa `EN->VN` (chỉ chạy khi thiếu E5) đặt prompt ngắn tại [`services/search_engine.py`](services/search_engine.py).
+
+#### 2) Bảng Tổng hợp Cấu hình & Suy dẫn Giá trị Hợp lý
+
+| Điểm gọi AI | Module | `temperature` | `max_tokens` | Timeout mặc định | Giới hạn Input & Ngữ cảnh |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **Feature 1 (`Algo 1` NLU)** | [`services/nlu.py`](services/nlu.py), [`services/privacy.py`](services/privacy.py) | `0.0` (+ `json_object`) | `200` | `3.0s` + chờ FIFO `1.0s` (`retry <= 1`) | `MAX_PROMPT_CHARS = 500` ký tự |
+| **Feature 2 `[Nhánh 2]` (`Algo 5` RAG)** | [`services/search_engine.py`](services/search_engine.py), [`services/rag.py`](services/rag.py) | `0.1` | `300` | `8.0s` (`connect <= 3.0s`) + FIFO `1.0s` | `MAX_RAG_CONTEXT_CHARS = 2400` ký tự (`top_k = 3`, `900`/`500`) |
+| **Feature 2 `[Nhánh 2]` (Dịch `EN->VN` dự phòng)** | [`services/search_engine.py`](services/search_engine.py) | `0.0` | `64` | `min(academic_timeout, 4.0s)` | Cụm 5 - 15 từ khóa tiếng Việt |
+
+* **Suy dẫn cho Feature 1 (`MAX_PROMPT_CHARS = 500`, `max_tokens = 200`, `timeout = 3.0s`):**
+  * Ngân sách đầu vào tối đa gồm `SYSTEM_PROMPT` (`~250` tokens) + 9 cặp `FEW_SHOT` (`~680` tokens) + câu người dùng tối đa `500` ký tự tiếng Việt (`~250` tokens) + thẻ chat (`~70` tokens) $\approx 1,250$ tokens. Một JSON `NluResult` 8 khóa thực tế chỉ tốn `60 - 90` tokens nên `max_tokens = 200` đủ an toàn gấp đôi mà tổng tải $1,250 + 200 = 1,450 < 2,048$ tokens (luôn dư ~`600` tokens dự phòng).
+* **Suy dẫn cho Feature 2 `[Nhánh 2]` (`MAX_RAG_CONTEXT_CHARS = 2400`, `SECTION_MAX_CHARS = 900`, `SUBCHUNK_CHARS = 500`, `max_tokens = 300`, `timeout = 8.0s`):**
+  * Lấy trần `2048` trừ đi `ACADEMIC_RAG_SYSTEM_PROMPT` (`~300` tokens), `max_tokens = 300`, câu hỏi (`~150 - 200` tokens) và thẻ chat (`~50` tokens), quỹ còn lại cho ngữ cảnh học vụ là $2048 - (300 + 300 + 200 + 50) = 1,198$ tokens. Với tiếng Việt có dấu (`~2.0 - 2.2` ký tự/token), `~1,150` tokens tương ứng **`2,400` ký tự (`MAX_RAG_CONTEXT_CHARS`)**.
+  * Với `top_k = 3`, ngân sách bình quân mỗi trích đoạn là $2400 / 3 = 800$ ký tự; do đó chọn `SECTION_MAX_CHARS = 900` và `SUBCHUNK_CHARS = 500` (gối đầu `80` ký tự) để cả 3 trích đoạn lọt vừa khung `2400` ký tự mà không cắt cụt đoạn hạng 2 hoặc 3. Câu trả lời văn xuôi tiếng Việt dài hơn JSON nên cần `max_tokens = 300` và `timeout = 8.0s` (vẫn nằm dưới ngưỡng `20s` phía FE).
+
 ---
 
 ## Phần 5: 5 Trụ cột Bảo mật Cốt lõi và Toàn vẹn Giao dịch trong BE `[PIC: Khôi & Lâm]`
@@ -296,3 +325,6 @@ Theo tài liệu thực hành *Lab 6 - Adding AI to the Assistant, Safely* của
 7. **Cross-Encoder Reranking (`cross-encoder/mmarco-mMiniLMv2-L12-H384-v1` trong `_rank_academic_candidates`):** Rodrigo Nogueira và Kyunghyun Cho, *Passage Re-ranking with BERT*, arXiv:1901.04085 (2019).
 8. **JSON Web Token (JWT):**
    * M. Jones, J. Bradley, N. Sakimura, *JSON Web Token (JWT)*, IETF RFC 7519 (2015).
+9. **In-Context Few-Shot Learning (áp dụng cho `FEW_SHOT` trong `services/nlu.py`):** T. Brown et al., *Language Models are Few-Shot Learners*, NeurIPS 2020 (arXiv:2005.14165).
+10. **vLLM & PagedAttention (triển khai phục vụ `Llama 3.1` với `--max-model-len 2048`):** W. Kwon et al., *Efficient Memory Management for Large Language Model Serving with PagedAttention*, SOSP 2023 (arXiv:2309.06180).
+11. **AWQ 4-bit Quantization (`Meta-Llama-3.1-8B-Instruct-AWQ-INT4`):** J. Lin et al., *AWQ: Activation-aware Weight Quantization for LLM Compression and Acceleration*, MLSys 2024 (arXiv:2306.00978).

@@ -1,6 +1,6 @@
 @startuml schedule_query
 left to right direction
-actor HostOperator as "Host Operator\n(Offline CLI / Startup)"
+actor "Host Operator\n(Offline CLI / Startup)" as HostOperator
 actor Student
 rectangle "UI Search Tab\nStep 0: Mode Switch\n(My Schedule vs Academic Q&A)" as UI
 rectangle "Backend API\n+ Auth guard (JWT)" as API
