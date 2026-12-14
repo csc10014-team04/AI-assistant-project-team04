@@ -1,47 +1,50 @@
 @startuml schedule_query
 left to right direction
+actor HostOperator as "Host Operator\n(Offline CLI / Startup)"
 actor Student
-rectangle "UI Search Tab\nStep 0: Mode Switch\n(Schedule vs Academic KB)" as UI
+rectangle "UI Search Tab\nStep 0: Mode Switch\n(My Schedule vs Academic Q&A)" as UI
 rectangle "Backend API\n+ Auth guard (JWT)" as API
 
-' Mode A components (Schedule Search - Hybrid SQL + 2-Tier Vector, no LLM)
-rectangle "Mode A - Step 1: Query Normalizer\nteencode, course abbr,\nISO/EN/VN dates (\\b guard)" as OPT
-rectangle "Mode A - Step 2: Hybrid Search\nSQL filter (owner_id, active)\n+ 2-Tier Vector Top-K (no LLM)" as HSRCH
-rectangle "Mode A - Step 3: Result Verifier\ntime window (23:59:59), kind,\nroom, +07:00 format" as VER
+' Offline Algo 1: Data Ingestion & Structure-Aware Indexing
+rectangle "Algo 1: Offline Ingestion & Indexing\nkb_crawler (197 pages) -> kb_extract.py -> kb_load.py\n& load_into_backend_kb (chunk 900/500 + Header + E5 384d)\n+ main.py startup auto-rebuild if corrupted/empty" as ING
+
+' Branch 1 components: Algo 2 (Personal Schedule Query - Zero-LLM)
+rectangle "Algo 2 [Nhanh 1]: Query Normalizer\nteencode, course abbr,\nISO/EN/VN dates (\\b guard, prefer_future=False)" as OPT
+rectangle "Algo 2 [Nhanh 1]: SQL + 2-Tier Vector\nSQL (owner_id, active) + Tier 1 Hash 512d (0.25)\n/ Tier 2 CPU MiniLM (0.42) + Verifier (+07:00)" as HSRCH
 database "MySQL\nevents, courses" as DB
 
-' Mode B components (Academic Q&A - 6-Step Hybrid RAG)
-rectangle "Mode B - Step 1: Language Gate\n& EN->VN Keyword Translation\n(VN: skip LLM; EN: vLLM <= 4s,\nfallback: _KB_ABBREVIATIONS)" as LANG
-rectangle "Mode B - Step 2-3: Hybrid Retriever\nkb_* SQL + Fernet Vector Index (score >= 0.22)\n(Public https:// URLs, sentence-safe chunks)" as RET
-database "Academic Knowledge Base\n(Auto-seeded MySQL kb_* +\nFernet Vector Index, 146 pages)" as KB
-rectangle "Mode B - Step 4-6: RAG Generator\ncontext <= 2400 chars + FIFO queue +\nLlama 3.1 (connect <= 3s, VN output)" as RAG
+' Branch 2 components: Algo 3, Algo 4, Algo 5 (Academic Affairs Q&A)
+rectangle "Algo 3 [Nhanh 2]: Prep & 3-Stream Retrieval\nsanitize + _KB_ABBREVIATIONS + E5 EN->VN bypass;\nSQL kb_* + BM25 (k1=1.5, b=0.75) + Dense E5 (0.72)\nwith mtime _INDEX_CACHE" as RET
+database "Academic Knowledge Base\nMySQL kb_* (7 tables, 827+ records)\n+ owner_0.idx (3845 structured chunks, E5 384d)" as KB
+rectangle "Algo 4 [Nhanh 2]: Union & Cross-Encoder\nDirect-Entity Guard (>= 0.90) + Union Top-5/source\n(<= 15 pairs) -> mmarco-mMiniLMv2-L12-H384-v1" as RNK
+rectangle "Algo 5 [Nhanh 2]: Bounded Open-Book RAG\ncontext <= 2400 chars + FIFO 1-slot + Llama 3.1 (<= 8s)\n+ Refusal Guard + Excerpt Fallback (public URLs)" as RAG
+
+HostOperator --> ING : offline build / startup check
+ING --> KB : seed kb_* + owner_0.idx (no owner_<id>.idx)
 
 Student --> UI : 1. select mode + enter query
 
-' Cross-tab redirect if user types a scheduling command in Search
-API ..> UI : [2x: scheduling command]\nredirect_target = chat_home (AI Assistant)
+' Cross-tab redirect
+API ..> UI : [2x: scheduling cmd or personal query in Q&A]\nredirect_target (chat_home or My Schedule)
 
-' Branch Mode A: Personal Schedule Search
-UI --> API : [2a: Schedule mode]\nGET /search/events
+' Branch 1: Personal Schedule Query (Algo 2 - Zero LLM)
+UI --> API : [2a: My Schedule]\nGET /api/v1/search/events
 API --> OPT : 3a. raw query
-OPT --> HSRCH : 4a. structured filters + keywords
-HSRCH --> DB : 5a. SQL read-only query
+OPT --> HSRCH : 4a. filters + keywords
+HSRCH --> DB : 5a. read-only SQL query
 DB --> HSRCH : 6a. candidate events
-HSRCH ..> HSRCH : [6a-2: Tier 1 < 1 result & neural enabled]\nTier 2 neural embedding fallback (CPU >= 0.42)
-HSRCH --> VER : 7a. Top-K hybrid ranked events
-VER --> API : 8a. verified events (+07:00)
+HSRCH --> API : 7a. ranked & verified events (+07:00, 0 LLM)
 
-' Branch Mode B: Academic Knowledge Base Q&A
-UI --> API : [2b: Academic mode]\nPOST /search/academic/ask
-API --> LANG : 3b. sanitized & normalized query
-LANG --> RET : 4b-1. VN query (0 translation LLM)\nor EN query + translated VN keywords
-LANG ..> RET : [4b-2: EN translate timeout/error]\nfallback to static _KB_ABBREVIATIONS
-RET --> KB : 5b. SQL kb_* + vector scan
-KB --> RET : 6b. interleaved Top-K public-URL hits
-RET --> RAG : [7b-1: hits found (kb_* / vec >= 0.22)]\ninterleaved Top-K context + public citations
-RET ..> API : [7b-2: no hits / score < 0.22]\nabstain message (stop, no LLM)
-RAG --> API : [8b-1: normal]\nVN grounded answer (+ EN note if EN query)\n+ clickable public citations (hidden if refusal)
-RAG ..> API : [8b-2: AI timeout / connect error]\nfallback_mode = true: concise status notice\n(+ EN note if EN) + deduplicated public citations
+' Branch 2: Academic Affairs Q&A (Algo 3 -> Algo 4 -> Algo 5)
+UI --> API : [2b: Academic Q&A]\nPOST /api/v1/search/academic/ask
+API --> RET : 3b. sanitized query (skip EN->VN LLM if E5 active)
+RET --> KB : 4b. query SQL kb_*, BM25Index, Dense E5
+KB --> RET : 5b. per-stream candidates
+RET --> RNK : 6b. Top-5/source (<= 15 unique pairs)
+RNK ..> API : [7b-empty: 0 hits after guard/rerank]\nabstain message (stop, 0 LLM)
+RNK --> RAG : [7b-ok: top_k citations]\npack <= 2400 chars + strict HCMUS prompt
+RAG --> API : [8b-1: normal]\nVN answer (+ EN note if EN) + public https:// citations
+RAG ..> API : [8b-2: AI timeout/error]\nfallback_mode=true: status notice + deduplicated citations
 
-API --> UI : 9. display events or answer + source cards
+API --> UI : 9. display schedule cards or answer + source cards
 @enduml
