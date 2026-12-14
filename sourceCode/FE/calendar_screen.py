@@ -1,7 +1,8 @@
 import calendar
-from event_modals import AddEventModal, ImportStep1Modal, ImportStep2Modal, ImportStep3Modal
-from api_client import api
+from event_modals import AddEventModal, ImportStep1Modal, ImportStep2Modal, ImportStep3Modal, SuggestedProposalActionModal
+from api_client import api, format_api_error
 from event_store import store
+from notifier import reminder_scheduler, VN_TZ
 
 # Import SideBarMenu để hiển thị menu khi người dùng bấm nút 3 gạch
 from side_bar_menu import SideBarMenu
@@ -642,7 +643,10 @@ class EventBlock(ButtonBehavior, FloatLayout):
             self.lbl_title.text_size = (max(dp(10), self.width - dp(3)), max(dp(10), self.lbl_title.height - dp(2)))
 
     def on_release(self):
-        if self.kind == "SUGGESTED":  # not an event yet: it is accepted or rejected in the chat
+        if self.kind == "SUGGESTED":
+            if self.event_data.get("proposal_id") is not None:
+                SuggestedProposalActionModal(event_data=self.event_data).open()
+                return
             app = MDApp.get_running_app()
             root = getattr(app, "root", None)
             if root is not None and root.has_screen("chat_home"):
@@ -826,6 +830,11 @@ class CalendarHomeScreen(MDScreen):
         self.display_month = self.today.month
         self.display_year = self.today.year
         self.current_week_start = self.today - timedelta(days=self.today.weekday())
+        self._preview_proposal_ids = []
+        self._preview_unscheduled = []
+        self._preview_active = False
+        self._preview_synced = False
+        self._confirming_batch = False
         # Đăng ký lắng nghe thay đổi từ store để tự động vẽ lại lịch ngay khi có cập nhật
         store.on_change(self._redraw_events)
         
@@ -906,6 +915,71 @@ class CalendarHomeScreen(MDScreen):
         self.top_menu.add_widget(self.btn_add_box)
         
         self.main_layout.add_widget(self.top_menu)
+
+        # Banner xem trước đề xuất hàng loạt từ Priority Tasks Queue ngay trên Lịch Tuần
+        self.preview_banner = MDBoxLayout(
+            orientation="horizontal",
+            size_hint_y=None,
+            height=0,
+            opacity=0,
+            disabled=True,
+            padding=[dp(10), dp(6)],
+            spacing=dp(8),
+        )
+        with self.preview_banner.canvas.before:
+            Color(0.90, 0.94, 1.0, 1.0)
+            self._preview_banner_bg = Rectangle(pos=self.preview_banner.pos, size=self.preview_banner.size)
+        self.preview_banner.bind(
+            pos=lambda inst, val: setattr(self._preview_banner_bg, "pos", val),
+            size=lambda inst, val: setattr(self._preview_banner_bg, "size", val),
+        )
+        self.lbl_preview_info = MDLabel(
+            text="",
+            font_style="Body",
+            role="small",
+            bold=True,
+            theme_text_color="Custom",
+            text_color=[0.08, 0.22, 0.55, 1],
+            valign="middle",
+        )
+        self.btn_preview_confirm_all = MDButton(
+            MDButtonText(
+                text="Confirm All",
+                theme_text_color="Custom",
+                text_color=WHITE_COLOR,
+                font_style="Label",
+                role="small",
+                pos_hint={"center_x": 0.5, "center_y": 0.5},
+            ),
+            style="filled",
+            theme_bg_color="Custom",
+            md_bg_color=[0, 153 / 255, 76 / 255, 1],
+            theme_width="Custom",
+            size_hint=(None, None),
+            width=dp(106),
+            height=dp(36),
+            pos_hint={"center_y": 0.5},
+            on_release=self._confirm_all_preview,
+        )
+        btn_preview_close = MDButton(
+            MDButtonText(
+                text="Close",
+                font_style="Label",
+                role="small",
+                pos_hint={"center_x": 0.5, "center_y": 0.5},
+            ),
+            style="outlined",
+            theme_width="Custom",
+            size_hint=(None, None),
+            width=dp(70),
+            height=dp(36),
+            pos_hint={"center_y": 0.5},
+            on_release=self._close_preview_banner,
+        )
+        self.preview_banner.add_widget(self.lbl_preview_info)
+        self.preview_banner.add_widget(self.btn_preview_confirm_all)
+        self.preview_banner.add_widget(btn_preview_close)
+        self.main_layout.add_widget(self.preview_banner)
 
         menu_items = [
             {"text": "Add Event", "on_release": lambda x="Add Event": self.add_menu_callback(x)},
@@ -1054,6 +1128,8 @@ class CalendarHomeScreen(MDScreen):
         Clock.schedule_once(lambda dt: store.refresh(api), 0.05)
 
     def _redraw_events(self):
+        if hasattr(self, "preview_banner"):
+            self._update_preview_banner()
         if not hasattr(self, "day_nodes") or not hasattr(self, "content_sm"):
             return  # the widgets are built a moment after the screen is created
         if self.content_sm.current == "week_view":
@@ -1065,6 +1141,8 @@ class CalendarHomeScreen(MDScreen):
     def on_menu_or_back(self, *args):
         # Nếu đang ở chế độ xem tuần, nút này đóng vai trò là nút "Back"
         if self.content_sm.current == "week_view":
+            if self._preview_active:
+                self._close_preview_banner(discard_remaining=True)
             self.content_sm.transition.direction = 'right'
             self.content_sm.current = "month_view"
             self.btn_menu.icon = "menu"
@@ -1276,8 +1354,129 @@ class CalendarHomeScreen(MDScreen):
         self._ensure_loaded_for(datetime(self.display_year, self.display_month, 1).date())
         self.render_month_view()
 
+    def enter_batch_preview(self, proposals, unscheduled=None):
+        """Chuyển thẳng sang Lịch Tuần hiển thị các khối SUGGESTED để chỉnh sửa hoặc xác nhận hàng loạt."""
+        ids = []
+        seen = set()
+        first_date = None
+        for prop in proposals or []:
+            pid = prop.get("id")
+            if pid is not None and pid not in seen:
+                seen.add(pid)
+                ids.append(pid)
+            st_raw = prop.get("start_time")
+            if st_raw and first_date is None:
+                try:
+                    dt = datetime.fromisoformat(str(st_raw).replace("Z", "+00:00"))
+                    dt = dt.astimezone(VN_TZ) if dt.tzinfo else dt.replace(tzinfo=VN_TZ)
+                    first_date = dt.date()
+                except Exception:
+                    pass
+        self._preview_proposal_ids = ids
+        self._preview_unscheduled = unscheduled or []
+        self._preview_active = bool(ids)
+        self._preview_synced = False
+        if first_date is not None:
+            self.current_week_start = first_date - timedelta(days=first_date.weekday())
+        if hasattr(self, "content_sm") and hasattr(self, "btn_menu"):
+            self.content_sm.transition.direction = "left"
+            self.content_sm.current = "week_view"
+            self.btn_menu.icon = "arrow-left"
+        self._update_preview_banner()
+        self._redraw_events()
+        target_d = first_date or self.today
+        Clock.schedule_once(lambda _dt: (store.ensure_date_loaded(api, target_d), store.refresh_suggestions(api)), 0.05)
+
+    def _active_preview_ids(self) -> list[int]:
+        if not self._preview_proposal_ids:
+            return []
+        if store.suggestions:
+            live_ids = {s.get("proposal_id") for s in store.suggestions if s.get("proposal_id") is not None}
+            return [pid for pid in self._preview_proposal_ids if pid in live_ids]
+        return list(self._preview_proposal_ids)
+
+    def _update_preview_banner(self):
+        if not hasattr(self, "preview_banner"):
+            return
+        if not self._preview_active:
+            self.preview_banner.height = 0
+            self.preview_banner.opacity = 0
+            self.preview_banner.disabled = True
+            return
+        live_ids = {s.get("proposal_id") for s in (store.suggestions or []) if s.get("proposal_id") is not None}
+        if not self._preview_synced and any(pid in live_ids for pid in self._preview_proposal_ids):
+            self._preview_synced = True
+        if self._preview_synced:
+            remaining = [pid for pid in self._preview_proposal_ids if pid in live_ids]
+            self._preview_proposal_ids = remaining
+            if not remaining and not self._confirming_batch:
+                self._preview_active = False
+                self.preview_banner.height = 0
+                self.preview_banner.opacity = 0
+                self.preview_banner.disabled = True
+                return
+        else:
+            remaining = list(self._preview_proposal_ids)
+        unsched_note = f" ({len(self._preview_unscheduled)} could not fit)" if self._preview_unscheduled else ""
+        self.lbl_preview_info.text = (
+            f"Previewing {len(remaining)} suggested task(s){unsched_note}. "
+            "Tap any gray block on the calendar to move/remove."
+        )
+        self.preview_banner.height = dp(58)
+        self.preview_banner.opacity = 1
+        self.preview_banner.disabled = False
+
+    def _close_preview_banner(self, *_args, discard_remaining: bool = True):
+        was_active = self._preview_active
+        self._preview_active = False
+        self._preview_synced = False
+        self._preview_proposal_ids = []
+        self._preview_unscheduled = []
+        self._update_preview_banner()
+        if discard_remaining and was_active:
+            store.suggestions = []
+            store._suggestions_by_date_cache = None
+            self._redraw_events()
+            api.abandon_pending_proposals(
+                on_success=lambda *_: store.refresh_suggestions(api),
+                on_failure=lambda *_: store.refresh_suggestions(api),
+                on_error=lambda *_: store.refresh_suggestions(api),
+            )
+
+    def _confirm_all_preview(self, *_args):
+        remaining = self._active_preview_ids()
+        if not remaining or self._confirming_batch:
+            return
+        self._confirming_batch = True
+        self.btn_preview_confirm_all.disabled = True
+        errors = []
+        queue = list(remaining)
+
+        def _next():
+            if not queue:
+                self._confirming_batch = False
+                self.btn_preview_confirm_all.disabled = False
+                store.refresh(api)
+                store.refresh_suggestions(api)
+                if errors:
+                    self.lbl_preview_info.text = f"Confirmed with {len(errors)} error(s): {errors[0]}"
+                else:
+                    self._close_preview_banner(discard_remaining=False)
+                return
+            pid = queue.pop(0)
+            api.confirm_proposal(
+                pid,
+                on_success=lambda _r, res: (reminder_scheduler.schedule_from_confirm(res), _next()),
+                on_failure=lambda _r, res: (errors.append(format_api_error(res)), _next()),
+                on_error=lambda _r, err: (errors.append(str(err)), _next()),
+            )
+
+        _next()
+
     def reset_view(self):
         """reset calendar view back to current month on logout/account switch."""
+        if self._preview_active:
+            self._close_preview_banner(discard_remaining=False)
         now = datetime.now()
         self.display_year = now.year
         self.display_month = now.month

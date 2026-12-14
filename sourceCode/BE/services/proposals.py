@@ -699,6 +699,13 @@ def update_proposal(
             raise ProposalError(422, "invalid proposal time range (must be 15..720 minutes)")
         if start_time is not None and _is_past(new_start, now=now):
             raise ProposalError(422, "start time must not be in the past")
+        if proposal.task.deadline is not None:
+            deadline_end = datetime.combine(proposal.task.deadline, time(23, 59, 59), tzinfo=VN_TZ)
+            if new_end > deadline_end:
+                raise ProposalError(
+                    422,
+                    f"end time must not exceed task deadline ({proposal.task.deadline.isoformat()})",
+                )
 
         _validate_slots_against_calendar(db, owner_id, [TimeSlot(new_start, new_end)])
         proposal.start_time = to_db_utc(new_start)

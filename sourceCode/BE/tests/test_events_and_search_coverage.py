@@ -1882,6 +1882,37 @@ def test_priority_queue_no_ai_infer_and_optional_deadline(client):
     assert by_title["Task soon"]["end_time"][:10] <= dl_soon
     assert by_title["Task later"]["end_time"][:10] <= dl_later
 
+    # 4. GET /api/v1/proposals exposes task_priority & task_deadline, and PATCH rejects moving past deadline
+    pending_props = client.get("/api/v1/proposals", headers=u["h"]).json()
+    soon_prop = next(p for p in pending_props if p["task_title"] == "Task soon")
+    assert soon_prop["task_priority"] == 2
+    assert soon_prop["task_deadline"] == dl_soon
+
+    past_dl_day = (today + timedelta(days=5)).isoformat()
+    move_past = client.patch(
+        f"/api/v1/proposals/{soon_prop['id']}",
+        headers=u["h"],
+        json={
+            "start_time": f"{past_dl_day}T10:00:00+07:00",
+            "end_time": f"{past_dl_day}T11:00:00+07:00",
+        },
+    )
+    assert move_past.status_code == 422
+
+    # 5. POST /api/v1/proposals/abandon-pending clears unconfirmed suggestions cleanly
+    ab = client.post("/api/v1/proposals/abandon-pending", headers=u["h"])
+    assert ab.status_code == 200 and ab.json()["abandoned"] >= 1
+    assert client.get("/api/v1/proposals", headers=u["h"]).json() == []
+
+    # 6. PATCH /api/v1/tasks/{id} can edit and clear deadline while keeping priority intact
+    tid = b_no_dl["id"]
+    upd_dl = client.patch(f"/api/v1/tasks/{tid}", headers=u["h"], json={"deadline": dl_later})
+    assert upd_dl.status_code == 200
+    assert upd_dl.json()["deadline"] == dl_later and upd_dl.json()["priority"] == 3
+    clr_dl = client.patch(f"/api/v1/tasks/{tid}", headers=u["h"], json={"deadline": None})
+    assert clr_dl.status_code == 200
+    assert clr_dl.json()["deadline"] is None and clr_dl.json()["priority"] == 3
+
 
 def test_academic_structure_chunking_bm25_cache_and_e5_skip_translation(tmp_path, monkeypatch):
     # 1. structure-aware chunking isolates chapters, keeps short sections whole, and adds contextual headers
@@ -2009,6 +2040,61 @@ def test_academic_structure_chunking_bm25_cache_and_e5_skip_translation(tmp_path
     assert len(reranked) == 3
     assert "138 tín chỉ" in reranked[0].text
     assert reranked[0].score > 0.9
+
+
+def test_bootstrap_rebuilds_corrupted_or_legacy_encrypted_academic_idx(tmp_path, monkeypatch):
+    import importlib
+    import main as main_mod
+    from services import search_engine
+
+    uniinfo_dir = tmp_path / "UniInfo"
+    crawler_dir = tmp_path / "crawler"
+    kb_dir = tmp_path / "academic_kb"
+    uniinfo_dir.mkdir()
+    crawler_dir.mkdir()
+    kb_dir.mkdir()
+
+    # simulate an unreadable legacy Fernet-encrypted or corrupted owner_0.idx on disk
+    idx_file = kb_dir / f"owner_{search_engine.ACADEMIC_KB_OWNER_ID}.idx"
+    idx_file.write_text("gAAAAABlegacy_encrypted_payload_cannot_json_decode", encoding="utf-8")
+
+    # minimal stub loader scripts inside tmp crawler_dir
+    (crawler_dir / "kb_load.py").write_text(
+        "def load(db, uniinfo_dir, approve=True):\n    return {}\n",
+        encoding="utf-8",
+    )
+    (crawler_dir / "load_into_backend_kb.py").write_text(
+        "def load(uniinfo_dir, rebuild=False):\n"
+        "    (uniinfo_dir.parent / 'rebuilt.flag').write_text(str(rebuild), encoding='utf-8')\n"
+        "    return {'pages': 1, 'chunks': 2, 'failed': []}\n",
+        encoding="utf-8",
+    )
+
+    monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
+    monkeypatch.setenv("AUTO_SEED_ACADEMIC_KB", "1")
+    monkeypatch.setattr(main_mod, "_academic_seed_dirs", lambda _p: (uniinfo_dir, crawler_dir))
+    monkeypatch.setattr(search_engine, "_get_academic_kb_dir", lambda _d=None: kb_dir)
+    monkeypatch.setattr(main_mod.KbBase.metadata, "create_all", lambda **_kw: None)
+
+    class _DummySession:
+        def __init__(self, *_a, **_kw):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_a):
+            return False
+
+        def scalar(self, *_a, **_kw):
+            return 1  # skip SQL kb_* load, exercise vector recovery check
+
+    monkeypatch.setattr(main_mod, "Session", _DummySession)
+    importlib.invalidate_caches()
+    main_mod._bootstrap_academic_kb_if_empty()
+
+    flag = tmp_path / "rebuilt.flag"
+    assert flag.is_file() and flag.read_text(encoding="utf-8") == "True"
 
 
 

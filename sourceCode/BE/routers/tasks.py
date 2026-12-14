@@ -23,8 +23,9 @@ class TaskCreate(BaseModel):
     deadline: date | None = Field(default=None, description="Optional due date (YYYY-MM-DD); scheduled blocks must finish on or before this date")
 
 
-class PriorityUpdate(BaseModel):
-    priority: int = Field(ge=1, le=3)
+class TaskUpdate(BaseModel):
+    priority: int | None = Field(default=None, ge=1, le=3)
+    deadline: date | None = Field(default=None, description="Optional due date (YYYY-MM-DD); pass null to clear")
 
 
 class TaskOut(BaseModel):
@@ -94,9 +95,12 @@ def list_tasks(db: Session = Depends(get_db), user: User = Depends(get_current_u
 
 
 @router.patch("/{task_id}", response_model=TaskOut)
-def set_priority(task_id: int, body: PriorityUpdate, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+def update_task(task_id: int, body: TaskUpdate, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     task = _own_task(db, user.id, task_id)
-    task.priority, task.priority_source = body.priority, PrioritySource.USER
+    if body.priority is not None:
+        task.priority, task.priority_source = body.priority, PrioritySource.USER
+    if "deadline" in body.model_fields_set:
+        task.deadline = body.deadline
     db.commit()
     return task_out(task)
 

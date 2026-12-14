@@ -1,9 +1,20 @@
 # Đặc tả Kỹ thuật Tính năng: Xếp lịch Thông minh cùng AI (Scheduling with AI)
 
 > **Bảng dẫn đọc nhanh theo PIC (dựa trên [`BE_team_task_description.md`](BE_team_task_description.md)):**
-> * **`[PIC: Khôi]`:** Tầng NLU & Cổng giao tiếp AI ([routers/assistant.py](routers/assistant.py), [services/nlu.py](services/nlu.py), [services/normalizer.py](services/normalizer.py), [services/privacy.py](services/privacy.py), [services/validator.py](services/validator.py)). Trọng tâm: Mục `3`, `4.1 (1-3)`, `4.2`.
-> * **`[PIC: Lâm]`:** Quy đổi thời gian, Quét giờ trống, Chấm điểm/Chia nhỏ slot, Vòng đời `Proposal`, Hàng đợi FIFO & Logging ([services/temporal.py](services/temporal.py), [services/proposals.py](services/proposals.py), [routers/proposals.py](routers/proposals.py), [services/inference_queue.py](services/inference_queue.py)). Trọng tâm: Mục `4.1 (4)`, `7` (bộ chấm điểm `score_candidate_35`).
+> * **`[PIC: Khôi]`:** Tầng NLU & Cổng giao tiếp AI (`Algo 1`: [routers/assistant.py](routers/assistant.py), [services/nlu.py](services/nlu.py), [services/normalizer.py](services/normalizer.py), [services/privacy.py](services/privacy.py), [services/validator.py](services/validator.py)). Trọng tâm: Mục `3`, `4.1 (1-2)`, `4.2`.
+> * **`[PIC: Lâm]`:** Quy đổi thời gian, Quét giờ trống, Chấm điểm/Chia nhỏ slot, Vòng đời `Proposal`, Hàng đợi FIFO & Hàng đợi Ưu tiên (`Algo 2` - `Algo 6`: [services/temporal.py](services/temporal.py), [services/proposals.py](services/proposals.py), [routers/proposals.py](routers/proposals.py), [routers/tasks.py](routers/tasks.py), [services/inference_queue.py](services/inference_queue.py)). Trọng tâm: Mục `4.1 (3-4)`, `7` (bộ chấm điểm `score_candidate_35`).
 > * **`[PIC: Khôi & Lâm]`:** Các phần tổng quan luồng chạy, sơ đồ tương tác, cây phân loại và hợp đồng Input/Output dùng chung (Mục `0`, `1`, `2`, `4.3`, `5`, `6`).
+
+### Bảng Định danh 6 Thuật toán Cốt lõi Feature 1 (Đồng bộ với Báo cáo Figure 3.2)
+
+| Mã Thuật toán | Tên Thuật toán | Module Triển khai Chính | Vai trò trong Pipeline |
+| :--- | :--- | :--- | :--- |
+| **`Algo 1`** | Controlled AI NLU, Prompt-Grounding Checks & Date/Time Resolution | `services/normalizer.py`, `services/nlu.py`, `services/temporal.py` | Chuẩn hóa text, gọi `Llama 3.1` điền JSON `NluResult`, hậu kiểm chữ gốc `_finalize` và quy đổi ngày/hạn chót `+07:00`. |
+| **`Algo 2`** | Time Conflict Check & Free-Slot Search | `services/validator.py`, `services/search_engine.py::find_user_free_slots` | Kiểm tra trùng giờ cứng (`_describe_clashes`) và quét khoảng trống `Sort-and-Sweep` (`< 200ms`, lưới 15 phút). |
+| **`Algo 3`** | Slot Scoring (35-Point Scale) | `services/proposals.py::score_candidate_35`, `routers/assistant.py::_build_slot_reason_tags` | Chấm điểm ứng viên trên thang 35 điểm ở **cả luồng chính và chế độ Fallback** (kèm `reason_tags` cho người dùng). |
+| **`Algo 4`** | Task Split | `services/proposals.py::split_task` | Chia công việc vượt `max_block_minutes` (hoặc không đủ khoảng liền mạch) thành các khối có nghỉ đệm ở **cả luồng chính và Fallback** (bỏ qua nếu chọn `Keep 1 Block`). |
+| **`Algo 5`** | Calendar Lock, Time Conflict Re-check & Commit | `services/validator.py::lock_user_calendar`, `services/proposals.py::confirm_proposal` | Khóa hàng MySQL `FOR UPDATE`, kiểm tra trùng lần cuối và ghi `Event (AI_CREATED)` + `Reminder (PK=event_id)`. |
+| **`Algo 6`** | Priority Queue Ordering and Batch Scheduling | `services/proposals.py::sort_queue`, `schedule_pending_tasks`, `routers/tasks.py` | Sắp xếp backlog (`is_queued=True`) theo `priority` (`1..3`) + `deadline` (EDF) và xếp hàng loạt sang Weekly Calendar Draft Preview. |
 
 ## 0. Kịch bản Trình bày Luồng Xử lý (Từ Input đến Output - Dành cho Thuyết trình) `[PIC: Khôi & Lâm]`
 
@@ -23,7 +34,7 @@ Trong trường hợp người dùng nhập yêu cầu còn thiếu thông tin b
 
 ### Kịch bản 3 - Luồng dự phòng khi AI bận hoặc lỗi (Graceful Fallback sang Chọn thủ công)
 
-Khi hạ tầng suy luận AI cục bộ gặp sự cố như phản hồi chậm quá giới hạn 3 giây, mất kết nối hoặc trả sai định dạng JSON dù đã tự động thử lại một lần, hệ thống lập tức ghi nhận nhật ký lỗi AI phục vụ chẩn đoán và kích hoạt chế độ dự phòng an toàn. Thay vì làm treo giao diện hay báo lỗi hệ thống chung chung, bộ trích xuất dựa trên quy tắc tĩnh (sử dụng biểu thức chính quy và từ điển chuẩn hóa, hoàn toàn không phụ thuộc AI) sẽ tự đọc câu yêu cầu gốc để lấy tên việc, thời lượng, khoảng ngày và khung giờ mong muốn nếu có. Thuật toán tìm khoảng trống tất định sau đó cắt các khoảng rảnh đạt chuẩn lưới 15 phút trong cửa sổ thời gian phù hợp và gửi thẳng danh sách khung giờ khả dụng về giao diện kèm cờ chế độ dự phòng. Trên màn hình ứng dụng, cửa sổ chọn giờ thủ công sẽ mở ra để người dùng chọn trực tiếp một khung giờ trống và lưu thành sự kiện chính thức bình thường.
+Khi hạ tầng suy luận AI cục bộ gặp sự cố như phản hồi chậm quá giới hạn 3 giây, mất kết nối hoặc trả sai định dạng JSON dù đã tự động thử lại một lần, hệ thống lập tức ghi nhận nhật ký lỗi AI phục vụ chẩn đoán và kích hoạt chế độ dự phòng an toàn. Thay vì làm treo giao diện hay báo lỗi hệ thống chung chung, bộ trích xuất dựa trên quy tắc tĩnh (sử dụng biểu thức chính quy và từ điển chuẩn hóa, hoàn toàn không phụ thuộc AI) tự đọc câu yêu cầu gốc để lấy tên việc, thời lượng, khoảng ngày và khung giờ mong muốn nếu có. Sau đó hệ thống vẫn tái sử dụng thuật toán tất định để kiểm tra trùng giờ và tìm khoảng trống (`Algo 2`): nếu thời lượng vượt giới hạn tập trung, hệ thống chia khối (`Algo 4`) và trả thẳng thẻ đề xuất; ngược lại, hệ thống chấm điểm và xếp hạng các khung giờ khả dụng theo thang 35 điểm (`Algo 3`) kèm nhãn lý do dễ hiểu (`reason_tags`) để người dùng chọn trực tiếp một khung giờ và lưu thành sự kiện chính thức (`Algo 5`).
 
 ### Kịch bản 4 - Luồng điều hướng chéo khi gõ nhầm câu hỏi tra cứu (Cross-Tab Redirect)
 
@@ -45,34 +56,24 @@ hoặc thao tác Confirm / Reject / Reset + JWT Token
    |    Chỉ đóng các đề xuất treo cũ (ABANDONED) SAU KHI NLU xác nhận yêu cầu xếp lịch mới hoặc người dùng hủy/reset.
    |    Nếu câu là cụm điều chỉnh ngắn (ngày/giờ/thời lượng) khi đang có Proposal mở -> giữ thẻ cũ và nhắc bấm Reschedule.
    |
-   +--> Bước 2 (Trích xuất Ngữ nghĩa NLU - Hàng đợi FIFO + Llama 3.1 trên vLLM, timeout 3s):
-   |    Làm sạch chuỗi, chuẩn hóa teencode -> ép đầu ra theo JSON Schema (NluResult, retry tối đa 1 lần)
-   |    + đối chiếu chữ gốc chống AI tự bịa thời lượng, ngày tháng và hạn chót (deadline_hint).
+   +--> Bước 2 (`Algo 1` - Trích xuất NLU & Quy đổi Cửa sổ - Hàng đợi FIFO + Llama 3.1 trên vLLM, timeout 3s):
+   |    Làm sạch chuỗi, chuẩn hóa teencode -> ép JSON Schema (NluResult, retry 1 lần) + đối chiếu chữ gốc (_finalize) -> resolve_date_hint (+07:00).
    |       |
-   |       +--> [Nhánh 2a - Gõ nhầm câu hỏi tra cứu lịch/học vụ vào ô Chat]:
-   |       |    Trả thông báo điều hướng nhắc chuyển sang tab "Search" (redirect_target = "search_home").
-   |       |
-   |       +--> [Nhánh 2b - Thiếu thông tin bắt buộc (thiếu title/duration hoặc ngày mơ hồ)]:
-   |       |    Lưu PendingClarification, bật needs_clarification = true, trả câu hỏi làm rõ.
-   |       |
-   |       +--> [Nhánh 2c - AI lỗi / quá 3s]: Ghi AiErrorLog, chạy bộ trích xuất quy tắc dự phòng:
-   |            - Ý định xếp/đổi lịch -> trả danh sách giờ trống 15 phút (fallback_mode = true).
-   |              (Phân biệt `QueueWaitTimeout` hết hạn chờ hàng đợi với lỗi model trực tiếp).
-   |            - Yêu cầu xóa/dời sự kiện sẵn có (không qua nút Reschedule) -> nhắc dùng Search/Calendar (fallback_mode = false).
-   |            - unknown -> trả hướng dẫn thao tác (fallback_mode = false).
+   |       +--> [Nhánh 2a - Gõ nhầm câu hỏi tra cứu lịch/học vụ vào ô Chat]: Redirect sang tab "Search" (redirect_target = "search_home").
+   |       +--> [Nhánh 2b - Thiếu thông tin bắt buộc]: Lưu PendingClarification (10m), bật needs_clarification = true, trả câu hỏi làm rõ.
+   |       +--> [Nhánh 2c - AI lỗi / quá 3s]: Ghi AiErrorLog, chạy rule_based_understand:
+   |            - Ý định xếp/đổi lịch -> tái sử dụng Algo 2 (tìm giờ trống) -> nếu vượt max_block chạy Algo 4 (chia khối),
+   |              ngược lại chạy Algo 3 (chấm thang 35 điểm + reason_tags) trả ranked available_slots (fallback_mode = true).
+   |            - Yêu cầu xóa/dời sự kiện sẵn có hoặc unknown -> hướng dẫn thao tác (fallback_mode = false).
    |
-   +--> Bước 3 (Tìm giờ trống & Chấm điểm Tất định - Python Sort-and-Sweep < 200ms):
-   |    Quy đổi cửa sổ thời gian & khóa cận trên theo hạn chót (window_end <= deadline) -> trừ lịch bận,
-   |    giờ ngủ, nghỉ đệm và excluded_slots (bỏ lọc tiền nhiệm nếu người dùng nêu giờ tường minh, đồng thời giữ
-   |    các block không được tick khi reschedule thẻ chia nhỏ qua `target_slot_indices`) -> chọn slot tối ưu
-   |    (kể cả trong khoảng giờ rộng như 2pm-5pm) hoặc chia nhỏ khối việc -> lưu nháp Task (PENDING) + Proposal (PROPOSED) vào MySQL -> trả Proposal Card
-   |    và hiển thị slot gợi ý mờ (`SUGGESTED`) trên lịch thông qua `GET /api/v1/proposals`.
-   |    (Nếu giờ yêu cầu cụ thể bị trùng lịch, trả tên tối đa 3 sự kiện trùng qua `_describe_clashes`).
+   +--> Bước 3 (`Algo 2` -> `Algo 3` / `Algo 4` - Tìm giờ trống, Chấm điểm & Chia khối < 200ms):
+   |    Algo 2 kiểm tra xung đột cứng / quét giờ trống trừ lịch bận, ngủ, nghỉ đệm và excluded_slots (giữ block chưa chọn khi reschedule qua target_slot_indices).
+   |    Nếu duration > max_block_minutes (và chưa bấm Keep 1 Block) -> Algo 4 (split_task); ngược lại -> Algo 3 (score_candidate_35).
+   |    Lưu nháp Task (PENDING, is_queued=False) + Proposal (PROPOSED) -> hiển thị Proposal Card + khối mờ SUGGESTED trên lịch.
    |
-   +--> Bước 4 (Xác nhận của Người dùng ở lượt tương tác tiếp theo - Confirm / Reject):
-   |    Khi bấm Confirm, lấy khóa hàng `lock_user_calendar` tránh ghi đè song song và kiểm tra
-   |    trùng lịch cứng lần cuối (`check_hard_conflict`) trước khi đổi Proposal sang CONFIRMED,
-   |    Task sang SCHEDULED và tạo Event chính thức (AI_CREATED) + Reminder.
+   +--> Bước 4 (`Algo 5` - Xác nhận Human-in-the-Loop):
+   |    Confirm -> lock_user_calendar + check_hard_conflict -> CONFIRMED, Task -> SCHEDULED, tạo Event (AI_CREATED) + Reminder (PK=event_id).
+   |    (Riêng luồng hàng đợi backlog `is_queued=True` đi qua `Algo 6`: sort_queue + batch schedule -> Weekly Calendar Draft Preview.)
    |
    +--> [OUTPUT]: Thẻ Đề xuất (PROPOSED) / Câu hỏi làm rõ / Nút điều hướng / Khung chọn thủ công.
 ```
@@ -89,25 +90,16 @@ hoặc thao tác Confirm / Reject / Reset + JWT Token
 
 Để tránh nhầm lẫn giữa lúc **lưu nháp đề xuất (`Proposal`)** và lúc **chính thức tạo sự kiện trên lịch (`Event`)**, quy trình được tách bạch thành 2 vòng tương tác rõ ràng:
 
-1. **Vòng 1 - Sinh viên nhập câu lệnh để nhận Thẻ Đề xuất (Mũi tên `1 -> 2 -> 3 -> 4 -> 5 -> 6 -> 7 -> 8`):**
-   * **`1 -> 2 -> 3`:** Sinh viên nhập yêu cầu bằng ngôn ngữ tự nhiên (hoặc kích hoạt `/api/v1/assistant/reset` khi tạo đoạn chat mới) tại màn hình **Trợ lý AI** (`chat_home`). Giao diện gửi HTTP request kèm JWT Token qua `Backend API` vào `Scheduling Orchestrator`.
-   * **`4`:** `Orchestrator` truy vấn `MySQL` để nạp sự kiện hiện có (`events`), cấu hình sinh hoạt (`user_preferences`), ngữ cảnh hỏi đáp chưa xong (`pending_clarifications`) và danh sách các khung giờ người dùng vừa từ chối trong chuỗi cha-con (`excluded_slots` từ bảng `proposals`).
-   * **`5 -> 6 -> 7 -> 8`:** Văn bản sau khi làm sạch chuỗi (NFC, bỏ ký tự điều khiển, cắt 500 ký tự) và chuẩn hóa teencode/tiếng Việt không dấu được gửi qua `AI Processing (NLU)` (chạy trong hàng đợi FIFO `broker` để không quá tải GPU) tới `Llama 3.1 (vLLM)`. Kết quả JSON trả về được kiểm tra lược đồ Pydantic (thử lại tối đa 1 lần nếu sai cú pháp/schema) và đối chiếu chữ gốc để tạo đối tượng `NluResult` hợp lệ.
-2. **Các nhánh rẽ sau Bước `8` (Chỉ đi theo MỘT trong các nhánh `8a`, `8b`, `8c`, hoặc `8d`):**
-   * **Nhánh `[8a: query_schedule intent]` (Gõ nhầm câu hỏi tìm kiếm vào ô Trợ lý AI):**
-     * Nếu sinh viên hỏi lịch hoặc hỏi quy chế học vụ (và không đang trong luồng đổi lịch), hệ thống dừng luồng xếp lịch và trả thông báo nhắc chuyển sang tab **Search** kèm `redirect_target = "search_home"`, `redirect_button_label = "Search"`.
-   * **Nhánh `[8b: missing title/duration or vague date]` (Thiếu thông tin bắt buộc):**
-     * Nếu câu thiếu tên hoạt động (`title`), thiếu thời lượng (`duration_minutes`), chỉ đưa khung giờ trống trơn không có việc cần làm, hoặc dùng cụm ngày mơ hồ, hệ thống lưu bản ghi `PendingClarification` (hiệu lực 10 phút) vào MySQL và trả về `needs_clarification = true` kèm câu hỏi làm rõ cụ thể (`12`), chưa sinh dòng nào trong bảng `proposals`.
-   * **Nhánh `[8c: valid intent]` -> `9 -> 10 -> 11 -> 12` (Đủ thông tin - Tìm và Lưu nháp Đề xuất):**
-     * **`8c -> 9`:** `Orchestrator` truyền `NluResult` (gồm cửa sổ `[window_start, window_end]` đã khóa cận trên theo `deadline`, cùng `requested_start/requested_end` nếu có), danh sách sự kiện, cấu hình nghỉ ngơi và `excluded_slots` sang `Scheduling Engine` để quét giờ trống (`< 200ms`), chọn khung giờ tối ưu (hoặc tách khối nếu cần). Khi người dùng yêu cầu giờ cụ thể nhưng không còn chỗ, `_describe_clashes` ([`routers/assistant.py`](routers/assistant.py)) liệt kê tối đa 3 sự kiện trùng giờ ngay trong thông báo giải thích. Ngoài ra, nếu câu lệnh yêu cầu xóa hoặc dời một sự kiện có sẵn ngoài luồng bấm nút `Reschedule`, `existing_event_request` trả thông báo nhắc dùng `Search` hoặc `Calendar`.
-     * **`10` (Lưu nháp Proposal vào DB trước khi trả về UI):** Chỉ khi tìm được khung giờ phù hợp, nếu là đổi lịch hệ thống mới chuyển đề xuất cha sang `RESCHEDULED`, sau đó lưu `Task (status = PENDING)` và `Proposal (status = PROPOSED)` vào `MySQL` để sinh `proposal_id` thật (lúc này bảng `events` **chưa** có sự kiện mới).
-     * **`11 -> 12`:** `Orchestrator` trả thẻ `Proposal Card` (chứa `id`, giờ đề xuất `+07:00`, giải thích `rationale`) qua `API` về hiển thị trên màn hình `UI (Kivy)` cho sinh viên xem xét; đồng thời FE gọi `GET /api/v1/proposals` (`store.refresh_suggestions`) để vẽ khối gợi ý mờ `SUGGESTED` trên lịch. Trường `rationale` do BE (`services/proposals.py`) tự động sinh trên mọi `Proposal` để nêu rõ khung giờ trống được chọn không trùng lịch học/giờ ngủ, và hiển thị trên UI dưới nhãn `Why this time was chosen` hoặc `Why this schedule was split`. Khi một công việc buộc phải chia nhỏ thành nhiều khối (`extra_slots` khác rỗng) vì vượt `max_block_minutes` (kèm `min_break_minutes`) hoặc thiếu khoảng trống liên tục đủ dài, `rationale` ghi rõ thêm lý do tách khối này.
-   * **Nhánh `[8d: error / timeout / invalid JSON]` -> `9d -> 10d -> 12` (Sự cố AI - Chuyển sang Fallback):**
-     * Nếu `vLLM` quá hạn 3 giây, hết thời gian chờ hàng đợi (`QueueWaitTimeout`, cấu hình qua `INFERENCE_QUEUE_MAX_WAIT_SECONDS` trong `0..30s`, mặc định `1.0s`), mất kết nối hoặc trả sai JSON sau khi thử lại, `Orchestrator` ghi `AiErrorLog` xuống MySQL và kích hoạt `Fallback Handler` (phân biệt thông báo AI đang phục vụ yêu cầu khác khi `QueueWaitTimeout` với AI đang bận).
-     * Với ý định xếp lịch hoặc đổi lịch (hoặc câu có nêu thời lượng/khung giờ), `Fallback Handler` chạy bộ trích xuất quy tắc Python. Nếu `duration > max_block_minutes`, hệ thống chạy thẳng bộ lập lịch tất định `create_proposal` (`split_task`) để trả luôn thẻ `Proposal` chia khối kèm `fallback_mode = true` (cho phép người dùng bấm `Reschedule` chỉnh từng block); ngược lại (`duration <= max_block_minutes`), hệ thống gọi `Scheduling Engine` lấy danh sách giờ trống căn lưới 15 phút (`9d`) và trả `fallback_mode = true` kèm `available_slots` (`10d -> 12`) để giao diện mở `ManualFallbackModal` (gom nhóm chip theo từng ngày, hiển thị tối đa 5 slot/ngày và có nút `Pick Time Manually`). Với `delete_event` hoặc `unknown`, hệ thống không bật bảng chọn giờ trống mà trả thông báo hướng dẫn người dùng thao tác đúng chỗ.
-3. **Vòng 2 - Sinh viên bấm nút `Confirm` / `Reject` / `Reschedule` trên Thẻ Đề xuất (Mũi tên `1 -> 2 -> [13]`):**
-   * Sau khi nhìn thấy Thẻ Đề xuất ở bước `12`, nếu sinh viên bấm nút **Xác nhận (`Confirm`)**, giao diện gửi một HTTP request mới (`1 -> 2`) gọi `POST /api/v1/proposals/{proposal_id}/confirm`.
-   * **`[13: on Confirm]`:** Hệ thống lấy khóa hàng theo người dùng (`lock_user_calendar` trong [`services/validator.py`](services/validator.py)) để chặn ghi trùng lịch đồng thời dưới mức cô lập `REPEATABLE READ` của MySQL, kiểm tra `_require_live_task`, `_is_past(..., now=...)` và chạy `check_hard_conflict` lần cuối với bảng `events`, chuyển trạng thái đề xuất có sẵn trong DB từ `PROPOSED` sang `CONFIRMED`, chuyển `Task` sang `SCHEDULED`, **chính thức tạo bản ghi mới trong bảng `events`** (`source = AI_CREATED`) và tạo `Reminder` mặc định (cùng thông tin `room`, `source`, `task_id` trong phản hồi), sau đó FE gọi lại `store.refresh_suggestions` để cập nhật khối mờ trên lịch.
+1. **Vòng 1 - Sinh viên nhập câu lệnh để nhận Thẻ Đề xuất (`1 -> 2 -> 3 -> 4` & `Algo 1`):**
+   * **`1 -> 2 -> 3`:** Sinh viên nhập yêu cầu bằng ngôn ngữ tự nhiên (hoặc kích hoạt `/api/v1/assistant/reset`) tại màn hình **Trợ lý AI**. `Backend API` xác thực JWT và đẩy vào `Scheduling Orchestrator`. `Orchestrator` nạp `events`, `user_preferences`, `pending_clarifications` và `excluded_slots` từ `MySQL`, làm sạch/chuẩn hóa văn bản rồi đẩy qua hàng đợi FIFO (`<= 1.0s`) tới `Llama 3.1 (vLLM)` kèm hậu kiểm chữ gốc `_finalize` (`Algo 1`).
+2. **Các nhánh rẽ sau Bước NLU (Chỉ đi theo MỘT trong các nhánh `8a`, `8b`, `8c`, hoặc `8d`):**
+   * **Nhánh `[8a: query_schedule]`:** Dừng luồng xếp lịch và trả `redirect_target = "search_home"` nhắc chuyển sang tab **Search**.
+   * **Nhánh `[8b: thiếu thông tin / ngày mơ hồ]`:** Lưu `PendingClarification` (TTL 10 phút) vào MySQL và trả `needs_clarification = true` kèm câu hỏi làm rõ.
+   * **Nhánh `[8c: đủ thông tin]` (`Algo 2 -> Algo 3 / Algo 4`):** `Algo 2` kiểm tra xung đột (trả tối đa 3 sự kiện trùng qua `_describe_clashes` nếu giờ cố định bị đụng) và quét giờ trống (`< 200ms`). Nếu `duration > max_block_minutes` (và chưa bấm `Keep 1 Block`), chạy `Algo 4` (`split_task`); ngược lại chạy `Algo 3` (`score_candidate_35`) chọn khung tối ưu. Hệ thống lưu `Task (PENDING, is_queued=False)` + `Proposal (PROPOSED)` và trả thẻ đề xuất (`12` trường gồm `rationale`, `task_priority`, `task_deadline`).
+   * **Nhánh `[8d: sự cố AI]` (`Fallback tái sử dụng Algo 2, Algo 4, Algo 3`):** Khi `vLLM` quá hạn 3 giây, hết giờ chờ hàng đợi (`QueueWaitTimeout`, mặc định `1.0s`) hoặc lỗi JSON, ghi `AiErrorLog` và chạy `rule_based_understand`. Sau khi chạy `Algo 2` quét giờ trống: nếu `duration > max_block_minutes`, chạy `Algo 4` (`split_task`) trả thẻ `Proposal` chia khối kèm `fallback_mode = true`; ngược lại (`duration <= max_block_minutes`), chạy `Algo 3` (`score_candidate_35`) xếp hạng tối đa `20` slot kèm `reason_tags` để `ManualFallbackModal` hiển thị danh sách có nhãn lý do (gom nhóm chip theo ngày + nút `Pick Time Manually`).
+3. **Vòng 2 - Xác nhận / Điều chỉnh (`Algo 5` & `Algo 6`):**
+   * **`[14: on Confirm -> Algo 5]`:** Gọi `POST /api/v1/proposals/{id}/confirm` (hoặc `/proposals/manual` trong Fallback), lấy khóa `lock_user_calendar` (`FOR UPDATE`), kiểm tra `_require_live_task`, `_is_past(..., now=...)` và `check_hard_conflict`, chuyển `Proposal -> CONFIRMED`, `Task -> SCHEDULED`, tạo `Event (AI_CREATED)` và `Reminder (PK = event_id)`.
+   * **`[PQ: Algo 6]`:** Với hàng đợi `Priority Tasks Queue` (`is_queued=True`), `POST /tasks/schedule` chạy `sort_queue` + quét giờ trống tuần tự và đưa thẳng các bản nháp sang **Weekly Calendar Draft Preview** (`Move Draft` / `Add to Calendar` / `Remove`, hoặc `POST /proposals/abandon-pending` khi bấm `Close` / Back `<-`).
 
 ---
 
@@ -124,31 +116,27 @@ hoặc thao tác Confirm / Reject / Reset + JWT Token
 
 ## 4. Đặc tả Input chặt chẽ, Ba chốt chặn Input & Cơ chế Điều hướng Chéo `[PIC: Khôi & Lâm]`
 
-### 4.1. Các nhóm Input theo vòng đời xếp lịch `[PIC: Khôi (1-3) | Lâm (4)]`
-1. **Input gửi yêu cầu tại khung Trợ lý AI ([`POST /api/v1/assistant/understand`](routers/assistant.py#L117-L464)):**
+### 4.1. Các nhóm Input theo vòng đời xếp lịch `[PIC: Khôi (1-2) | Lâm (3-4)]`
+1. **Input gửi yêu cầu tại khung Trợ lý AI ([`POST /api/v1/assistant/understand`](routers/assistant.py)):**
    * Header bắt buộc: `Authorization: Bearer <jwt_token>` (`HTTP 401` nếu thiếu/sai).
-   * JSON Body (`UnderstandRequest`):
-     * `prompt` (`str`, bắt buộc, độ dài `1..2000` ký tự).
-     * `reschedule_proposal_id` (`int | None`, mặc định `None`): Để `None` khi tạo yêu cầu mới; truyền `id` của đề xuất hiện tại khi người dùng bấm nút **Reschedule** kèm lời nhắn điều chỉnh.
-     * `target_slot_indices` (`list[int] | None`, mặc định `None`): Danh sách chỉ số slot (tính từ `0`) cần đổi lịch trên thẻ đề xuất bị chia nhỏ; các slot không nằm trong danh sách được giữ nguyên và khóa kèm đệm nghỉ `min_break_minutes`.
-     * `reset_context` (`bool`, mặc định `False`): Đặt `True` khi giao diện bắt đầu luồng trò chuyện mới hoặc chuyển phiên chat để xóa `PendingClarification` cũ trước khi phân tích prompt.
-2. **Input dọn ngữ cảnh hội thoại ([`POST /api/v1/assistant/reset`](routers/assistant.py#L467-L478)):**
-   * Xóa bản ghi `PendingClarification` của `current_user.id` và chuyển các `Proposal` đang `PROPOSED` sang `ABANDONED`.
-3. **Input nạp nhanh tệp lịch trình vào chỉ mục tìm kiếm cá nhân ([`POST /api/v1/assistant/index-file`](routers/assistant.py#L484-L502)):**
-   * Nhận tệp PDF/ảnh/text (giới hạn dung lượng `10 MB`), bóc tách dòng lịch qua parser và nạp vào chỉ mục vector cục bộ riêng của người dùng đang đăng nhập.
-4. **Input phản hồi trên Thẻ Đề xuất (`Proposal` Action APIs - [`routers/proposals.py`](routers/proposals.py)):**
-   * `GET /api/v1/proposals` ([`routers/proposals.py`](routers/proposals.py)): Liệt kê các `Proposal` đang ở trạng thái `PROPOSED` để FE vẽ các khối gợi ý mờ `SUGGESTED` trên lịch.
-   * `GET /api/v1/proposals/{proposal_id}`: Đồng bộ trạng thái đề xuất hiện tại (FE dùng khi khôi phục phiên trò chuyện để tránh đánh dấu `ABANDONED` nhầm).
-   * `PATCH /api/v1/proposals/{proposal_id}`: Sửa trực tiếp `title`, `duration_minutes`, `start_time`, `end_time` trên một `Proposal` đang `PROPOSED` không cần gọi lại AI (kiểm tra `_require_live_task` và `_is_past(..., now=...)`).
-   * `POST /api/v1/proposals/{proposal_id}/request-slot`: Nhận khung giờ cụ thể do người dùng chọn từ giao diện (kèm tùy chọn `target_slot_indices` khi chỉ muốn thay thế một hoặc vài slot trên đề xuất chia nhỏ), kiểm tra `_require_live_task`, `_is_past(..., now=...)`, xung đột với lịch hiện có, khối giữ nguyên và giờ ngủ trong `UserPreference`, rồi tạo thẻ `Proposal` mới thay thế.
-   * `POST /api/v1/proposals/{proposal_id}/unsplit`: Gộp một đề xuất đang bị chia nhiều khối (`extra_slots` khác rỗng) thành **1 block liên tục duy nhất** cho riêng đề xuất này (tương ứng nút `"Keep as 1 continuous block"` trên `ProposalCard`) mà **không** làm thay đổi cấu hình `max_block_minutes` mặc định của người dùng. Hệ thống kiểm tra tổng thời lượng (`<= 720` phút), quét khoảng trống tránh lịch học và giờ ngủ, rồi sinh thẻ `Proposal` 1 khối mới (hoặc trả `HTTP 409` nếu lịch quá dày không đủ chỗ liên tục).
-   * `POST /api/v1/proposals/{proposal_id}/confirm`: Lấy khóa `lock_user_calendar`, xác nhận đề xuất thành sự kiện chính thức.
-   * `POST /api/v1/proposals/{proposal_id}/reject`: Từ chối đề xuất hiện tại.
-   * `POST /api/v1/proposals/manual`: Lấy khóa `lock_user_calendar`, kiểm tra `_is_past(..., now=...)` và lưu khung giờ người dùng tự chọn từ chế độ Fallback.
-5. **Tạo sự kiện lặp thủ công, Khóa Chương trình học & Hàng đợi Backlog Tác vụ (`routers/events.py`, `routers/tasks.py`):**
-   * **Sự kiện lặp thủ công (`POST /api/v1/events`):** Hỗ trợ `recurrence_rule` gồm `daily`, `weekdays`, `weekends`, `weekly`, `monthly`, `yearly` kết hợp `recurrence_end_date` (mặc định `+90` ngày hoặc `+365` ngày cho `yearly`, giới hạn tối đa `365` ngày). Nếu có ngày trùng lịch trong chuỗi, server trả `HTTP 409` kèm `detail.code = "RECURRENCE_CONFLICTS"` liệt kê từng ngày trùng và cờ `can_override` (`False` nếu đụng lịch cứng `CLASS`/`EXAM`); FE mở `RecurrenceConflictModal` cho phép chọn `Skip this date` / `Override existing` từng ngày (hoặc áp dụng nhanh toàn bộ) rồi gửi lại qua `conflict_resolutions`.
-   * **Khóa chuyển Chương trình học (`study_program_locked`):** `CLC` / `DAI_TRA` gắn cố định theo sinh viên; sau khi đổi 1 lần (để sửa nếu chọn nhầm lúc đăng ký/OAuth), `study_program_locked = True` được bật trên cả BE (`HTTP 409` nếu đổi tiếp) lẫn nút `Program` trong Sidebar.
-   * **Hàng đợi Ưu tiên (`Priority Tasks Queue`):** Chỉ hiển thị các `Task` được tạo chủ động vào backlog (`is_queued = True`, `status = PENDING`), cô lập hoàn toàn khỏi các bản nháp `Task(is_queued = False)` sinh ra trong hội thoại chat AI. Sau khi bấm `AUTO-SCHEDULE ALL`, giao diện mở `BatchSchedulePreviewModal` cho phép tick chọn từng đề xuất cần xác nhận (`CONFIRM SELECTED (N)`), các mục không chọn vẫn giữ ở trạng thái gợi ý (`SUGGESTED`).
+   * JSON Body (`UnderstandRequest`): `prompt` (`1..2000` ký tự), `reschedule_proposal_id` (`int | None`), `target_slot_indices` (`list[int] | None`, giữ nguyên các block không chọn kèm đệm nghỉ `min_break_minutes`), và `reset_context` (`bool`).
+2. **Input dọn ngữ cảnh hội thoại ([`POST /api/v1/assistant/reset`](routers/assistant.py)):**
+   * Xóa bản ghi `PendingClarification` của `current_user.id` và chuyển các `Proposal` đang `PROPOSED` sang `ABANDONED`. *(Ghi chú: Endpoint cũ `/api/v1/assistant/index-file` đã được gỡ bỏ cùng với chỉ mục vector cá nhân.)*
+3. **Input phản hồi trên Thẻ Đề xuất (`Proposal` Action APIs - [`routers/proposals.py`](routers/proposals.py)):**
+   * `GET /api/v1/proposals` & `GET /api/v1/proposals/{proposal_id}`: Liệt kê các `Proposal` đang `PROPOSED` hoặc đồng bộ trạng thái đề xuất hiện tại (kèm `task_priority` và `task_deadline`).
+   * `POST /api/v1/proposals/abandon-pending`: Đóng toàn bộ các `Proposal` đang `PROPOSED` của người dùng hiện tại sang `ABANDONED` (gọi khi thoát khỏi chế độ Weekly Calendar Draft Preview bằng nút `Close` hoặc Back `<-` để không còn khối mờ `SUGGESTED` trên lịch chính).
+   * `PATCH /api/v1/proposals/{proposal_id}`: Sửa trực tiếp `title`, `duration_minutes`, `start_time`, `end_time` trên một `Proposal` đang `PROPOSED` không cần gọi AI (kiểm tra `_require_live_task`, `_is_past(..., now=...)`, và **chặn `HTTP 422` nếu `new_end` vượt quá `23:59:59 +07:00` của `task.deadline`**).
+   * `POST /api/v1/proposals/{proposal_id}/request-slot`: Nhận khung giờ cụ thể do người dùng chọn (kèm tùy chọn `target_slot_indices`), kiểm tra `_require_live_task`, `_is_past`, xung đột lịch, khối giữ nguyên và giờ ngủ rồi sinh `Proposal` mới thay thế.
+   * `POST /api/v1/proposals/{proposal_id}/unsplit`: Gộp một đề xuất chia nhiều khối thành **1 block liên tục duy nhất** (`<= 720` phút, tương ứng nút `"Keep as 1 continuous block"`) mà không đổi cấu hình `max_block_minutes` mặc định (trả `HTTP 409` nếu lịch không đủ chỗ).
+   * `POST /api/v1/proposals/{proposal_id}/confirm` (`Algo 5`), `POST /api/v1/proposals/{proposal_id}/reject`, `POST /api/v1/proposals/manual`.
+4. **Tạo sự kiện lặp thủ công, Khóa Chương trình học & Hàng đợi Ưu tiên (`Algo 6`, `routers/events.py`, `routers/tasks.py`):**
+   * **Sự kiện lặp thủ công (`POST /api/v1/events`):** Hỗ trợ `recurrence_rule` (`daily`, `weekdays`, `weekends`, `weekly`, `monthly`, `yearly` kết hợp `recurrence_end_date` tối đa `365` ngày). Nếu trùng lịch trong chuỗi, trả `HTTP 409` (`detail.code = "RECURRENCE_CONFLICTS"`) kèm từng ngày trùng và cờ `can_override` (`False` khi đụng `CLASS`/`EXAM`) để FE xử lý qua `RecurrenceConflictModal` (`Skip` / `Override`) và gửi lại `conflict_resolutions`.
+   * **Khóa chuyển Chương trình học (`study_program_locked`):** `CLC` / `DAI_TRA` cho phép sửa 1 lần nếu chọn nhầm lúc đăng ký/OAuth; sau đó khóa cố định (`HTTP 409` trên BE và khóa nút `Program` trên FE).
+   * **Hàng đợi Ưu tiên (`Algo 6` - `Priority Tasks Queue`):**
+     * Chỉ hiển thị và xử lý các `Task` được đưa chủ động vào backlog (`is_queued = True`, `status = PENDING`), cô lập hoàn toàn khỏi bản nháp chat (`is_queued = False`).
+     * Khi tạo qua `POST /api/v1/tasks`: không dùng AI đoán mức ưu tiên; người dùng chọn trực tiếp `priority` (`1 = High`, `2 = Medium`, `3 = Low`, mặc định `Low` -> `PrioritySource.DEFAULT`/`USER`) và tùy chọn `deadline` (`date | None`).
+     * `PATCH /api/v1/tasks/{task_id}` (`TaskUpdate`) hỗ trợ cập nhật hoặc xóa (`deadline = null`) độc lập hoặc đồng thời với `priority`.
+     * Khi bấm `AUTO-SCHEDULE ALL` (`POST /api/v1/tasks/schedule`): sắp xếp theo `(priority ASC, deadline IS NULL ASC, deadline ASC, created_at ASC, id ASC)` rồi tìm khung giờ trống tuần tự trước `deadline` (nếu có). Thay vì popup checkbox text, giao diện mở thẳng **Weekly Calendar Draft Preview** hiển thị tuần đầu tiên có draft; người dùng bấm từng khối nháp mở `SuggestedProposalActionModal` (hiển thị chỉ đọc `Priority | Deadline`, hỗ trợ `Move Draft` / `Add to Calendar` / `Remove`), bấm `Confirm All` để lưu toàn bộ, hoặc bấm `Close`/Back `<-` để hủy các draft chưa chốt qua `POST /api/v1/proposals/abandon-pending`.
 
 ### 4.2. Ba chốt chặn kiểm tra tính đầy đủ và trung thực của Input `[PIC: Khôi]`
 * **Chốt chặn 1 - Kiểm tra biên cú pháp & Khử nhiễu:** Giới hạn độ dài chuỗi, làm sạch chuỗi (`sanitize_prompt`), chuẩn hóa tiếng Việt không dấu/teencode (`normalize_text`), giữ nguyên 6 từ tiếng Anh dễ nhầm với teencode (`gap`, `hop`, `lam`, `vs`, `bai`, `hoc`) trong `_AMBIGUOUS_ENGLISH_TOKENS` ([`services/normalizer.py`](services/normalizer.py)) khi câu không có ngữ cảnh tiếng Việt, không đổi `"k"` đứng sau chữ số (ví dụ `"50k"`) thành `"không"`, và dùng `_TOI_AS_ME` để khôi phục `"cho toi"` / `"giup toi"` thành `"cho tôi"` / `"giúp tôi"` trừ trường hợp ngay sau đó là mốc ngày hoặc giờ (như `"cho toi mai"`).
@@ -212,29 +200,31 @@ Trong `models.py`, hệ thống có 5 loại sự kiện `CLASS`, `EXAM`, `DEADL
    * Khi người dùng đang có đề xuất `PROPOSED` mở và nhắn câu điều chỉnh ngắn (ngày, giờ, buổi, thời lượng hoặc cụm chuyển giờ như `_IMPLICIT_ADJUST_CUE_RE`) mà không bấm `Reschedule`, hệ thống giữ nguyên thẻ đề xuất hiện tại (`abandoned_proposals = 0`, không điều hướng sang Search) và nhắc bấm nút `Reschedule` trên thẻ.
    * Nếu là câu trả lời nối tiếp trong hạn 10 phút: ghép `original_prompt` với câu mới và kế thừa ngữ cảnh còn giữ (kể cả trạng thái đang `reschedule_proposal_id`).
    * Nếu là yêu cầu xếp lại (`reschedule_proposal_id` khác `None`): xác thực đề xuất cha đang ở trạng thái `PROPOSED` (nếu không, trả `HTTP 409`), sau đó trong `create_proposal` truy vấn chuỗi đề xuất cha-con (`_ancestor_slots`) để đưa toàn bộ các khung giờ đã từ chối/đổi lịch của cùng công việc vào danh sách loại trừ `excluded_slots`.
-2. **Bước 2 - Trích xuất NLU & Quy đổi Cửa sổ Thời gian - Hạn chót:**
-   * Gọi `understand_prompt` qua hàng đợi FIFO `broker` tới `vLLM` (ngân sách chờ hàng đợi `QUEUE_MAX_WAIT_SECONDS` cấu hình qua `INFERENCE_QUEUE_MAX_WAIT_SECONDS` mặc định `1.0s` cộng timeout AI `3.0s`, chỉ cho phép retry JSON khi quỹ thời gian còn lại `> 0.25s`, [`services/nlu.py`](services/nlu.py)).
-   * Quy đổi `date_hint` sang `[window_start, window_end]` (`+07:00`; mặc định 7 ngày tới nếu `date_hint is None`) và khóa cận trên `window_end = min(window_end, deadline)` khi có `deadline_hint`, đồng thời tách `requested_start/requested_end` cho các cụm giờ cụ thể (hỗ trợ cả `between ... and ...`, `am/pm` và ràng buộc một phía).
-3. **Bước 3 - Quét Khung giờ Trống (`< 200ms`), Chọn Slot & Chia nhỏ Việc (`services/proposals.py`):**
-   * Gọi [`find_user_free_slots`](services/search_engine.py#L1788-L1846) trừ lịch học/thi/sự kiện, giờ ngủ, khoảng nghỉ đệm `min_break_minutes` và `excluded_slots`, căn lưới `15` phút.
-   * Nếu người dùng chỉ định khung giờ cụ thể (`explicit_clock`), `_pick_slot` hỗ trợ đặt cả công việc ngắn nằm lọt bên trong cửa sổ rộng (ví dụ đặt 1 tiếng trong khoảng `14:00 - 17:00`, ưu tiên khớp `want_start` trước rồi mới xếp hạng theo điểm `score_candidate_35` và giờ sớm nhất); nếu thời lượng vượt `max_block_minutes`, `_clip_gaps_to_clock_window` cắt khoảng trống vào khung giờ yêu cầu rồi gọi `split_task` chia nhỏ khối việc kèm thời gian nghỉ.
-   * Nếu không có khung giờ cố định, `create_proposal` gọi `_compute_daily_busy_minutes` tính tải bận từng ngày trong cửa sổ tìm kiếm, rồi `_pick_slot` chấm mọi ứng viên bằng `score_candidate_35` (kết hợp `preferred_time_of_day`, phạt chồng lấn `avoid_time_of_day`, cân bằng tải ngày, khoảng đệm `deadline`, chống phân mảnh khoảng trống và độ ưu tiên làm sớm `-0.5 * day_offset`); nếu không đủ một khoảng liền mạch, gọi `split_task`. Khi `date_assumed = True` (không nêu ngày), `rationale` ghi rõ hệ thống đã chọn khung giờ tối ưu trong 7 ngày tới. Các `Task` đã có đề xuất cuối ở trạng thái `REJECTED` hoặc `RESCHEDULED` được bỏ qua trong `schedule_pending_tasks`, và mọi thao tác tạo/sửa/xác nhận đề xuất đều kiểm tra `_require_live_task` cùng `_is_past(..., now=...)`. Sau đó lưu `Task (PENDING)` + `Proposal (PROPOSED)` xuống MySQL (nếu đang reschedule thì lúc này mới chuyển đề xuất cha sang `RESCHEDULED`).
-4. **Bước 4 - Xử lý Nhánh Sự cố AI (Graceful Fallback):**
-   * Nếu `vLLM` quá hạn 3 giây, hết giờ chờ hàng đợi (`QueueWaitTimeout`) hoặc lỗi định dạng, ghi `AiErrorLog`, chạy `rule_based_understand` (đã mở rộng bộ động từ hoạt động phổ biến `_COMMON_ACTIVITY_VERB_RE` song ngữ để nhận diện các câu như `"go to the gym"`, `"ôn bài giải tích"` ngay từ lượt đầu). Nếu `needs_clarification = True` (ví dụ đã có tên việc nhưng thiếu thời lượng), hệ thống hỏi lại trước thay vì mở ngay bảng chọn tay với thời lượng mặc định; khi đã đủ thông tin xếp lịch, gọi `find_user_free_slots` và `_slice_fallback_slots` (căn bội số 15 phút, giới hạn tối đa `limit = 20` khung) trả `fallback_mode = True` kèm `available_slots` để giao diện hiển thị thẻ mở bảng chọn giờ thủ công (`Open Slot Picker` / `Discard`, nút đóng trên popup là `CLOSE`). Đối với yêu cầu xóa/dời sự kiện có sẵn ngoài luồng `Reschedule`, `existing_event_request` nhắc mở `Search`/`Calendar`; đối với `unknown`, đặt `fallback_mode = False` và trả hướng dẫn thao tác phù hợp.
-5. **Bước 5 - Xác nhận hoặc Từ chối Đề xuất (Human-in-the-Loop Commit):**
-   * Khi người dùng bấm `Confirm`, gọi `lock_user_calendar` lấy khóa hàng theo người dùng, kiểm tra `_require_live_task`, `_is_past(..., now=...)` và chạy lại [`check_hard_conflict`](services/validator.py); nếu không trùng cứng, tạo bản ghi `Event` (`source = AI_CREATED`) + `Reminder` mặc định (30 phút trước giờ bắt đầu) và cập nhật `Proposal -> CONFIRMED`, `Task -> SCHEDULED`.
+2. **Bước 2 - Trích xuất NLU & Quy đổi Cửa sổ Thời gian - Hạn chót (`Algo 1`):**
+   * Gọi `understand_prompt` qua hàng đợi FIFO `broker` tới `vLLM` (`QUEUE_MAX_WAIT_SECONDS` cấu hình qua `INFERENCE_QUEUE_MAX_WAIT_SECONDS` mặc định `1.0s` + timeout AI `3.0s`, chỉ retry JSON khi quỹ thời gian còn `> 0.25s`, [`services/nlu.py`](services/nlu.py)).
+   * Quy đổi `date_hint` sang `[window_start, window_end]` (`+07:00`; mặc định 7 ngày tới nếu `date_hint is None`) và khóa cận trên `window_end = min(window_end, deadline)` khi có `deadline_hint`, đồng thời tách `requested_start/requested_end` (hỗ trợ cả `between ... and ...`, `am/pm` và ràng buộc một phía).
+3. **Bước 3 - Kiểm tra Xung đột, Quét Giờ trống (`Algo 2`), Chấm điểm (`Algo 3`) & Chia khối (`Algo 4`) (`services/proposals.py`):**
+   * Gọi [`find_user_free_slots`](services/search_engine.py) (`Algo 2`, `< 200ms`) trừ lịch học/thi/sự kiện, giờ ngủ, khoảng nghỉ đệm `min_break_minutes` và `excluded_slots`, căn lưới `15` phút.
+   * Nếu người dùng chỉ định khung giờ cụ thể (`explicit_clock`), kiểm tra trùng cứng (nếu bận thì báo tối đa 3 sự kiện trùng qua `_describe_clashes`); nếu trống, `_pick_slot` hỗ trợ đặt cả công việc ngắn nằm lọt bên trong cửa sổ rộng và xếp hạng bằng `score_candidate_35` (`Algo 3`); nếu thời lượng vượt `max_block_minutes`, `_clip_gaps_to_clock_window` cắt khoảng trống rồi gọi `split_task` (`Algo 4`).
+   * Nếu không có khung giờ cố định, `create_proposal` gọi `_compute_daily_busy_minutes`, rồi `_pick_slot` chấm mọi ứng viên bằng `score_candidate_35` (`Algo 3`); nếu vượt `max_block_minutes` hoặc thiếu khoảng liền mạch (và chưa bấm `Keep 1 Block`), gọi `split_task` (`Algo 4`). Khi `date_assumed = True`, `rationale` ghi rõ hệ thống đã chọn khung tối ưu trong 7 ngày tới. Các `Task` đã có đề xuất cuối `REJECTED`/`RESCHEDULED` bị bỏ qua trong `schedule_pending_tasks`; mọi thao tác đề xuất kiểm tra `_require_live_task` và `_is_past`. Sau đó lưu `Task (PENDING, is_queued=False)` + `Proposal (PROPOSED)` (chuyển đề xuất cha sang `RESCHEDULED` nếu đang reschedule).
+4. **Bước 4 - Xử lý Nhánh Sự cố AI (`Fallback` tái sử dụng `Algo 2`, `Algo 4`, `Algo 3`):**
+   * Nếu `vLLM` quá hạn 3 giây, hết giờ chờ hàng đợi (`QueueWaitTimeout`) hoặc lỗi định dạng, ghi `AiErrorLog` và chạy `rule_based_understand` (đã mở rộng `_COMMON_ACTIVITY_VERB_RE` song ngữ). Nếu `needs_clarification = True` (ví dụ có tên việc nhưng thiếu thời lượng), hỏi lại trước. Khi đủ thông tin xếp lịch, chạy `Algo 2` (`find_user_free_slots`):
+     * Nếu `duration > max_block_minutes`: chạy thẳng `create_proposal` (`Algo 4` `split_task`) để trả luôn thẻ `Proposal` chia khối (`fallback_mode = true`).
+     * Ngược lại (`duration <= max_block_minutes`): cắt slot 15 phút, dùng `Algo 3` (`score_candidate_35`) chấm điểm và gắn nhãn lý do `_build_slot_reason_tags` (`reason_tags`, giới hạn `limit = 20`) để `ManualFallbackModal` hiển thị danh sách đã xếp hạng theo ngày cùng nút `Pick Time Manually`.
+5. **Bước 5 - Xác nhận Đề xuất (`Algo 5` - Human-in-the-Loop Commit):**
+   * Khi bấm `Confirm`, gọi `lock_user_calendar` lấy khóa hàng theo người dùng (`FOR UPDATE`), kiểm tra `_require_live_task`, `_is_past(..., now=...)` và `check_hard_conflict`; nếu hợp lệ, tạo `Event (source = AI_CREATED)` + `Reminder` mặc định (`event_id` làm khóa chính, `offset_minutes = 30`, `CHECK 0..10080`) và cập nhật `Proposal -> CONFIRMED`, `Task -> SCHEDULED`.
 
 ---
 
 ## 6. Đặc tả Output tương ứng cho từng Kịch bản `[PIC: Khôi & Lâm]`
-1. **Kịch bản 1 - Đề xuất xếp lịch thành công (`HTTP 200 OK`):** Trả `nlu` (`fallback_mode = False`, `needs_clarification = False`), đối tượng `proposal` (`ProposalOut` tại [`routers/proposals.py#L17-L28`](routers/proposals.py#L17-L28) gồm đúng 10 trường: `id`, `task_id`, `parent_id`, `task_title`, `duration_minutes`, `start_time` `+07:00`, `end_time` `+07:00`, `rationale`, `status = "PROPOSED"`, `extra_slots`) và `abandoned_proposals`. Lưu ý `ProposalOut` dùng trường `task_title` (không phải `title`) và không trả trường `priority`. Trường `rationale` luôn xuất hiện trên mọi `Proposal` do BE (`services/proposals.py`) sinh tự động để nêu rõ khung giờ trống phù hợp đã chọn; khi công việc buộc phải chia thành nhiều khối (`extra_slots` khác rỗng) vì vượt `max_block_minutes` hoặc thiếu khoảng trống liền mạch đủ dài, trường này nêu thêm lý do tách khối.
+1. **Kịch bản 1 - Đề xuất xếp lịch thành công (`HTTP 200 OK`):** Trả `nlu` (`fallback_mode = False`, `needs_clarification = False`), đối tượng `proposal` (`ProposalOut` tại [`routers/proposals.py`](routers/proposals.py) gồm `12` trường: `id`, `task_id`, `parent_id`, `task_title`, `duration_minutes`, `start_time` `+07:00`, `end_time` `+07:00`, `rationale`, `status = "PROPOSED"`, `extra_slots`, `task_priority`, `task_deadline`) và `abandoned_proposals`. Trường `rationale` do BE (`services/proposals.py`) sinh tự động trên mọi `Proposal` để nêu rõ lý do chọn giờ hoặc lý do tách khối (`extra_slots` khác rỗng).
 2. **Kịch bản 2 - Điều hướng chéo sang trang Tìm kiếm (`HTTP 200 OK`):** Khi `nlu.intent == "query_schedule"`, trả `message` nhắc chuyển tab bằng tiếng Anh, `redirect_target = "search_home"` và `redirect_button_label = "Search"`.
 3. **Kịch bản 3 - Thiếu thông tin hoặc Lệnh hủy (`HTTP 200 OK`):** Nếu thiếu thông tin, trả `nlu` với `needs_clarification = True`, `clarification_question` cụ thể bằng tiếng Anh và `proposal = None`. Nếu hủy hội thoại, trả `intent = "unknown"`, `message = "Clarification cancelled."`.
-4. **Kịch bản 4 - Chuyển sang chế độ Fallback (`HTTP 200 OK`):** Với ý định xếp lịch, trả `nlu` từ quy tắc (`fallback_mode = True`), `message` báo chuyển chế độ chọn trực tiếp bằng tiếng Anh và danh sách `available_slots` căn lưới 15 phút.
+4. **Kịch bản 4 - Chuyển sang chế độ Fallback (`HTTP 200 OK`):** Với ý định xếp lịch, trả `nlu` từ quy tắc (`fallback_mode = True`), `message` báo chuyển chế độ chọn trực tiếp bằng tiếng Anh, kèm `proposal` chia khối (nếu `duration > max_block_minutes`) hoặc danh sách `available_slots` đã chấm điểm 35-pt kèm `reason_tags`.
 
 ---
 
-## 7. Công thức Chấm điểm Phương án & Thang Đánh giá Chất lượng AI (Rubric 35 Điểm & Ví dụ Minh họa) `[PIC: Lâm (score_candidate_35) & Khôi (đánh giá NLU)]`
+## 7. Công thức Chấm điểm Phương án & Thang Đánh giá Chất lượng AI (`Algo 3`: Rubric 35 Điểm & Ví dụ Minh họa) `[PIC: Lâm (score_candidate_35) & Khôi (đánh giá NLU)]`
 
 ### 7.1. Giải thích nguyên lý: Tại sao chấm điểm khung giờ đề xuất cuối cùng dựa trên Prompt gốc lại đánh giá chính xác AI?
 Nếu chỉ chấm riêng lẻ đầu ra JSON của mô hình NLU, ta mới chỉ biết mô hình điền đúng bao nhiêu trường từ vựng nhưng không định lượng được mức độ ảnh hưởng của một lỗi trích xuất lên lịch trình thực tế của sinh viên, đồng thời không chứng minh được tính năng xếp lịch của hệ thống tốt hơn việc đặt ngẫu nhiên vào giờ rảnh (Random/First-Fit) bao nhiêu điểm.

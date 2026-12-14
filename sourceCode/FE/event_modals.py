@@ -33,7 +33,7 @@ from event_store import store
 from notifier import reminder_scheduler, VN_TZ
 
 PRIORITY_LABELS = {
-    1: "High (Urgent)",
+    1: "High",
     2: "Medium",
     3: "Low",
 }
@@ -480,12 +480,13 @@ class DatePickerModal(ModalView):
         "July", "August", "September", "October", "November", "December",
     )
 
-    def __init__(self, title="Select Date", current_date=None, min_date=None, days_ahead=365, on_select=None, **kwargs):
+    def __init__(self, title="Select Date", current_date=None, min_date=None, days_ahead=365, on_select=None, on_clear=None, **kwargs):
         super().__init__(**kwargs)
         self.size_hint = (0.90, None)
         self.height = dp(350)
         self.auto_dismiss = True
         self.on_select = on_select
+        self.on_clear = on_clear
 
         today = datetime.now(VN_TZ).date()
         self.min_date = min_date or today
@@ -580,6 +581,20 @@ class DatePickerModal(ModalView):
             on_release=self.dismiss,
         )
         btn_row.add_widget(btn_ok)
+        if self.on_clear is not None:
+            btn_clear = MDButton(
+                MDButtonText(
+                    text="Clear",
+                    theme_text_color="Custom",
+                    text_color=[0.78, 0.08, 0.08, 1],
+                    pos_hint={"center_x": 0.5, "center_y": 0.5},
+                ),
+                style="text",
+                theme_width="Custom",
+                size_hint_x=0.7,
+                on_release=lambda *_: (self.on_clear(), self.dismiss()),
+            )
+            btn_row.add_widget(btn_clear)
         btn_row.add_widget(btn_cancel)
         layout.add_widget(btn_row)
         self.add_widget(layout)
@@ -3870,7 +3885,9 @@ class _TaskQueueRow(RecycleDataViewBehavior, BoxLayout):
 
         self._task_id = None
         self._cur_prio = 3
+        self._cur_deadline = None
         self._on_pick_prio = None
+        self._on_pick_deadline = None
         self._on_delete = None
 
         with self.canvas.before:
@@ -3908,6 +3925,24 @@ class _TaskQueueRow(RecycleDataViewBehavior, BoxLayout):
         )
         self.lbl_title.bind(size=lambda w, s: setattr(w, "text_size", (s[0], None)))
 
+        # Nút chọn/sửa Deadline gọn nhẹ dùng Button thuần + canvas bo góc
+        self.btn_deadline = Button(
+            text="+ Due",
+            font_size=dp(11),
+            color=(0.20, 0.28, 0.48, 1),
+            background_normal="",
+            background_down="",
+            background_color=(0, 0, 0, 0),
+            size_hint=(None, None),
+            size=(dp(76), dp(30)),
+            pos_hint={"center_y": 0.5},
+            on_release=self._handle_pick_deadline,
+        )
+        with self.btn_deadline.canvas.before:
+            self._dl_color_instr = Color(0.88, 0.91, 0.98, 1)
+            self._dl_rect = RoundedRectangle(radius=[dp(15)])
+        self.btn_deadline.bind(pos=self._sync_dl_bg, size=self._sync_dl_bg)
+
         # Nút xóa nhẹ dùng Button thuần thay cho MDIconButton
         self.btn_del = Button(
             text="X",
@@ -3925,6 +3960,7 @@ class _TaskQueueRow(RecycleDataViewBehavior, BoxLayout):
 
         self.add_widget(self.btn_prio)
         self.add_widget(self.lbl_title)
+        self.add_widget(self.btn_deadline)
         self.add_widget(self.btn_del)
 
     def _sync_bg(self, *_args):
@@ -3935,9 +3971,17 @@ class _TaskQueueRow(RecycleDataViewBehavior, BoxLayout):
         self._prio_rect.pos = inst.pos
         self._prio_rect.size = inst.size
 
+    def _sync_dl_bg(self, inst, *_args):
+        self._dl_rect.pos = inst.pos
+        self._dl_rect.size = inst.size
+
     def _handle_pick_prio(self, *_args):
         if self._on_pick_prio and self._task_id is not None:
             self._on_pick_prio(self._task_id, self._cur_prio)
+
+    def _handle_pick_deadline(self, *_args):
+        if self._on_pick_deadline and self._task_id is not None:
+            self._on_pick_deadline(self._task_id, self._cur_deadline)
 
     def _handle_delete(self, *_args):
         if self._on_delete and self._task_id is not None:
@@ -3947,11 +3991,25 @@ class _TaskQueueRow(RecycleDataViewBehavior, BoxLayout):
         """Tái sử dụng widget khi RecycleView cuộn và cập nhật dữ liệu dòng."""
         self._task_id = data.get("task_id")
         self._cur_prio = int(data.get("prio") or 3)
+        self._cur_deadline = data.get("deadline")
         self._on_pick_prio = data.get("on_pick_prio")
+        self._on_pick_deadline = data.get("on_pick_deadline")
         self._on_delete = data.get("on_delete")
 
         self.btn_prio.text = PRIORITY_SHORT_LABELS.get(self._cur_prio, "Low")
         self._prio_color_instr.rgba = self._PRIO_BG_COLORS.get(self._cur_prio, self._PRIO_BG_COLORS[3])
+        if self._cur_deadline:
+            try:
+                dl_d = date.fromisoformat(str(self._cur_deadline)[:10])
+                self.btn_deadline.text = f"Due {dl_d:%d/%m}"
+                self._dl_color_instr.rgba = (0.99, 0.90, 0.90, 1)
+                self.btn_deadline.color = (0.72, 0.12, 0.12, 1)
+            except ValueError:
+                self.btn_deadline.text = f"Due {str(self._cur_deadline)[:10]}"
+        else:
+            self.btn_deadline.text = "+ Due"
+            self._dl_color_instr.rgba = (0.88, 0.91, 0.98, 1)
+            self.btn_deadline.color = (0.20, 0.28, 0.48, 1)
         self.lbl_title.text = data.get("display_text", "Task")
         return super().refresh_view_attrs(rv, index, data)
 
@@ -4029,7 +4087,7 @@ class TasksQueueModal(ModalView):
             on_click=self.open_add_priority_picker,
         )
         self.tf_deadline = ClickableTextField(
-            MDTextFieldHintText(text="Deadline (opt)"),
+            MDTextFieldHintText(text="Deadline"),
             text="",
             mode="outlined",
             size_hint_x=0.38,
@@ -4208,13 +4266,13 @@ class TasksQueueModal(ModalView):
     def _task_to_rv_item(self, t):
         """Chuyển dict task từ API sang dict dữ liệu gọn cho _TaskQueueRow."""
         dur = t.get("duration_minutes", 60)
-        dl = t.get("deadline")
-        suffix = f" | Due {dl}" if dl else ""
         return {
             "task_id": t.get("id"),
             "prio": int(t.get("priority") or 3),
-            "display_text": f"{t.get('title', 'Task')} ({dur}m{suffix})",
+            "deadline": t.get("deadline"),
+            "display_text": f"{t.get('title', 'Task')} ({dur}m)",
             "on_pick_prio": self._pick_row_priority,
+            "on_pick_deadline": self._pick_row_deadline,
             "on_delete": self._delete_task,
         }
 
@@ -4268,6 +4326,23 @@ class TasksQueueModal(ModalView):
             )
 
         PriorityPickerModal(current_priority=cur_p, allow_auto=False, on_select=_update).open()
+
+    def _pick_row_deadline(self, task_id, cur_deadline):
+        def _save_dl(new_d):
+            api.update_task_deadline(
+                task_id,
+                new_d,
+                on_success=lambda *_: self.load_tasks(),
+                on_failure=lambda _r, res: self._set_status(format_api_error(res), is_error=True),
+                on_error=lambda _r, err: self._set_status(f"Error: {err}", is_error=True),
+            )
+
+        DatePickerModal(
+            title="Edit Task Deadline",
+            current_date=cur_deadline or "",
+            on_select=_save_dl,
+            on_clear=lambda: _save_dl(None),
+        ).open()
 
     def _delete_task(self, task_id):
         api.delete_task(
@@ -4343,10 +4418,20 @@ class TasksQueueModal(ModalView):
             msg += f" {len(unsched)} could not fit."
         self._set_status(msg, is_error=False)
 
-        # Đồng bộ lại SUGGESTED blocks trên lịch tuần/tháng mà không đóng modal ngay
+        # Đồng bộ lại SUGGESTED blocks trên lịch tuần/tháng rồi chuyển thẳng sang Preview trên Lịch tuần
         store.refresh_suggestions(api)
         if proposals and self.on_scheduled:
             self.on_scheduled(proposals)
+
+        app = MDApp.get_running_app()
+        root = getattr(app, "root", None)
+        if proposals and root is not None and root.has_screen("calendar_home"):
+            self.dismiss()
+            root.current = "calendar_home"
+            cal_screen = root.get_screen("calendar_home")
+            if hasattr(cal_screen, "enter_batch_preview"):
+                cal_screen.enter_batch_preview(proposals, unscheduled=unsched)
+            return
 
         if proposals or unsched:
             BatchSchedulePreviewModal(
@@ -4357,6 +4442,292 @@ class TasksQueueModal(ModalView):
 
         # Tải lại và vẽ từ từ danh sách mới; biểu tượng loading chỉ tắt khi vẽ xong
         self.load_tasks(preserve_status=True)
+
+
+class SuggestedProposalActionModal(ModalView):
+    """Modal tác vụ nhanh khi chạm vào khối nháp SUGGESTED trên Lịch Tuần (đổi giờ, xác nhận hoặc gỡ bỏ)."""
+
+    def __init__(self, event_data, on_changed=None, **kwargs):
+        super().__init__(**kwargs)
+        self.event_data = event_data or {}
+        self.proposal_id = self.event_data.get("proposal_id")
+        self.on_changed = on_changed
+
+        is_mobile = (platform in ["android", "ios"]) or (Window.width < dp(600))
+        self.size_hint = (0.92, None) if is_mobile else (None, None)
+        if not is_mobile:
+            self.width = min(dp(460), Window.width * 0.90)
+        self.height = dp(425)
+        self.auto_dismiss = True
+
+        self._task_deadline = self.event_data.get("task_deadline")
+        raw_prio = self.event_data.get("task_priority")
+        prio_text = PRIORITY_SHORT_LABELS.get(int(raw_prio), "Low") if raw_prio is not None else "Default"
+        dl_text = str(self._task_deadline)[:10] if self._task_deadline else "None"
+
+        try:
+            st = datetime.fromisoformat(str(self.event_data.get("start_time", "")).replace("Z", "+00:00"))
+            st = st.astimezone(VN_TZ) if st.tzinfo else st.replace(tzinfo=VN_TZ)
+            et = datetime.fromisoformat(str(self.event_data.get("end_time", "")).replace("Z", "+00:00"))
+            et = et.astimezone(VN_TZ) if et.tzinfo else et.replace(tzinfo=VN_TZ)
+        except Exception:
+            st = datetime.now(VN_TZ).replace(minute=0, second=0, microsecond=0)
+            et = st + timedelta(hours=1)
+
+        layout = MDBoxLayout(
+            orientation="vertical",
+            padding=dp(16),
+            spacing=dp(10),
+            md_bg_color=[1, 1, 1, 1],
+            radius=[dp(14)],
+        )
+        layout.add_widget(
+            MDLabel(
+                text="Suggested Slot Draft",
+                bold=True,
+                font_style="Title",
+                role="medium",
+                adaptive_height=True,
+            )
+        )
+        layout.add_widget(
+            MDLabel(
+                text=f"Priority: {prio_text}   |   Deadline: {dl_text}",
+                font_style="Label",
+                role="medium",
+                theme_text_color="Secondary",
+                adaptive_height=True,
+            )
+        )
+
+        self.tf_title = MDTextField(
+            MDTextFieldHintText(text="Task title"),
+            text=str(self.event_data.get("title") or "Task"),
+            mode="outlined",
+        )
+        layout.add_widget(self.tf_title)
+
+        self.tf_date = ClickableTextField(
+            MDTextFieldHintText(text="Date (YYYY-MM-DD)"),
+            text=st.date().isoformat(),
+            mode="outlined",
+            on_click=self._pick_date,
+        )
+        layout.add_widget(self.tf_date)
+
+        time_row = MDBoxLayout(orientation="horizontal", spacing=dp(8), size_hint_y=None, height=dp(54))
+        self.tf_start = ClickableTextField(
+            MDTextFieldHintText(text="Start (HH:MM)"),
+            text=st.strftime("%H:%M"),
+            mode="outlined",
+            size_hint_x=0.5,
+            on_click=self._pick_start,
+        )
+        self.tf_end = ClickableTextField(
+            MDTextFieldHintText(text="End (HH:MM)"),
+            text=et.strftime("%H:%M"),
+            mode="outlined",
+            size_hint_x=0.5,
+            on_click=self._pick_end,
+        )
+        time_row.add_widget(self.tf_start)
+        time_row.add_widget(self.tf_end)
+        layout.add_widget(time_row)
+
+        self.lbl_status = MDLabel(
+            text="",
+            font_style="Label",
+            role="medium",
+            theme_text_color="Custom",
+            text_color=(0.78, 0.08, 0.08, 1),
+            adaptive_height=True,
+        )
+        layout.add_widget(self.lbl_status)
+
+        action_row = MDBoxLayout(orientation="horizontal", spacing=dp(8), size_hint_y=None, height=dp(42))
+        self.btn_save = MDButton(
+            MDButtonText(
+                text="Move Draft",
+                theme_text_color="Custom",
+                text_color=[1, 1, 1, 1],
+                font_style="Label",
+                role="small",
+                pos_hint={"center_x": 0.5, "center_y": 0.5},
+            ),
+            style="filled",
+            theme_bg_color="Custom",
+            md_bg_color=[0, 51 / 255, 204 / 255, 1],
+            theme_width="Custom",
+            size_hint_x=0.33,
+            on_release=self._save_time,
+        )
+        self.btn_confirm = MDButton(
+            MDButtonText(
+                text="Add to Calendar",
+                theme_text_color="Custom",
+                text_color=[1, 1, 1, 1],
+                font_style="Label",
+                role="small",
+                pos_hint={"center_x": 0.5, "center_y": 0.5},
+            ),
+            style="filled",
+            theme_bg_color="Custom",
+            md_bg_color=[0, 153 / 255, 76 / 255, 1],
+            theme_width="Custom",
+            size_hint_x=0.41,
+            on_release=self._confirm,
+        )
+        self.btn_remove = MDButton(
+            MDButtonText(
+                text="Remove",
+                theme_text_color="Custom",
+                text_color=[0.78, 0.08, 0.08, 1],
+                font_style="Label",
+                role="small",
+                pos_hint={"center_x": 0.5, "center_y": 0.5},
+            ),
+            style="outlined",
+            theme_width="Custom",
+            size_hint_x=0.26,
+            on_release=self._remove,
+        )
+        action_row.add_widget(self.btn_save)
+        action_row.add_widget(self.btn_confirm)
+        action_row.add_widget(self.btn_remove)
+        layout.add_widget(action_row)
+
+        btn_close = MDButton(
+            MDButtonText(text="Close", font_style="Label", role="small"),
+            style="text",
+            size_hint_x=1,
+            size_hint_y=None,
+            height=dp(34),
+            on_release=lambda *_: self.dismiss(),
+        )
+        layout.add_widget(btn_close)
+        self.add_widget(layout)
+
+    def _pick_date(self):
+        DatePickerModal(
+            title="Select Draft Date",
+            current_date=self.tf_date.text.strip(),
+            on_select=lambda d: setattr(self.tf_date, "text", d),
+        ).open()
+
+    def _pick_start(self):
+        Time30mPickerModal(
+            title="Start Time",
+            current_time=self.tf_start.text.strip() or "08:00",
+            on_select=lambda t: setattr(self.tf_start, "text", t),
+        ).open()
+
+    def _pick_end(self):
+        Time30mPickerModal(
+            title="End Time",
+            current_time=self.tf_end.text.strip() or "09:00",
+            min_time=self.tf_start.text.strip() or None,
+            min_exclusive=True,
+            on_select=lambda t: setattr(self.tf_end, "text", t),
+        ).open()
+
+    def _set_busy(self, busy: bool):
+        for btn in (self.btn_save, self.btn_confirm, self.btn_remove):
+            btn.disabled = busy
+
+    def _save_time(self, *_args):
+        if self.proposal_id is None:
+            return
+        try:
+            d = date.fromisoformat(self.tf_date.text.strip())
+            sh, sm = map(int, self.tf_start.text.strip().split(":"))
+            eh, em = map(int, self.tf_end.text.strip().split(":"))
+            start_dt = datetime.combine(d, time(sh, sm), tzinfo=VN_TZ)
+            end_dt = datetime.combine(d, time(eh, em), tzinfo=VN_TZ)
+        except Exception:
+            self.lbl_status.text = "Invalid date or time format."
+            return
+        if end_dt <= start_dt:
+            self.lbl_status.text = "End time must be after start time."
+            return
+        if self._task_deadline:
+            try:
+                dl_d = date.fromisoformat(str(self._task_deadline)[:10])
+                if end_dt.date() > dl_d:
+                    self.lbl_status.text = f"End time cannot be after deadline ({dl_d.isoformat()})."
+                    return
+            except ValueError:
+                pass
+        title = self.tf_title.text.strip() or "Task"
+        self._set_busy(True)
+        self.lbl_status.text = ""
+
+        def _ok(_r, _res):
+            store.refresh_suggestions(api)
+            if self.on_changed:
+                self.on_changed()
+            self.dismiss()
+
+        def _fail(_r, res):
+            self._set_busy(False)
+            self.lbl_status.text = format_api_error(res, "Failed to update slot.")
+
+        def _err(_r, err):
+            self._set_busy(False)
+            self.lbl_status.text = f"Connection error: {err}"
+
+        api.update_proposal(
+            self.proposal_id,
+            {"title": title, "start_time": start_dt.isoformat(), "end_time": end_dt.isoformat()},
+            on_success=_ok,
+            on_failure=_fail,
+            on_error=_err,
+        )
+
+    def _confirm(self, *_args):
+        if self.proposal_id is None:
+            return
+        self._set_busy(True)
+        self.lbl_status.text = ""
+
+        def _ok(_r, res):
+            reminder_scheduler.schedule_from_confirm(res)
+            store.refresh(api)
+            store.refresh_suggestions(api)
+            if self.on_changed:
+                self.on_changed()
+            self.dismiss()
+
+        def _fail(_r, res):
+            self._set_busy(False)
+            self.lbl_status.text = format_api_error(res, "Failed to confirm proposal.")
+
+        def _err(_r, err):
+            self._set_busy(False)
+            self.lbl_status.text = f"Connection error: {err}"
+
+        api.confirm_proposal(self.proposal_id, on_success=_ok, on_failure=_fail, on_error=_err)
+
+    def _remove(self, *_args):
+        if self.proposal_id is None:
+            return
+        self._set_busy(True)
+        self.lbl_status.text = ""
+
+        def _ok(_r, _res):
+            store.refresh_suggestions(api)
+            if self.on_changed:
+                self.on_changed()
+            self.dismiss()
+
+        def _fail(_r, res):
+            self._set_busy(False)
+            self.lbl_status.text = format_api_error(res, "Failed to remove proposal.")
+
+        def _err(_r, err):
+            self._set_busy(False)
+            self.lbl_status.text = f"Connection error: {err}"
+
+        api.reject_proposal(self.proposal_id, on_success=_ok, on_failure=_fail, on_error=_err)
 
 
 class BatchSchedulePreviewModal(ModalView):

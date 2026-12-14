@@ -73,25 +73,34 @@ Từ các nhận định ở Mục 1.1.B và biên giới bài toán ở Mục 1
 | **3. Truy xuất dữ liệu hỗn hợp (Thực thể cấu trúc + Từ khóa hiếm + Ngữ nghĩa đa ngữ)** | Không một phương pháp đơn lẻ nào xử lý tốt cả 3: tra giảng viên/khoa không nhầm người, khớp chính xác mã môn/số Điều, và hiểu đồng nghĩa Anh-Việt | **Truy xuất 3 luồng bổ trợ:** (a) **MySQL `kb_*`** cho thực thể cấu trúc với khớp từ nguyên vẹn và độ tin cậy `>= 0.90`; (b) **Sparse Lexical `BM25Index`** ($k_1=1.5, b=0.75$) giữ độ sắc bén với từ khóa hiếm/mã môn/số Điều nhờ trọng số IDF và chuẩn hóa độ dài chunk; (c) **Dense Multilingual `intfloat/multilingual-e5-small`** (`"query: "` / `"passage: "`) giải quyết *Moderate Vocabulary Mismatch* và hỏi đáp song ngữ Anh-Việt trực tiếp trong không gian vector (loại bỏ bước gọi LLM dịch trung gian `EN->VN` khi E5 hoạt động). Có lớp fallback tự động về `feature-hash-512` nếu máy chưa cài `sentence-transformers`. |
 | **4. Hợp nhất & Tái xếp hạng (Union -> Cross-Encoder)** | BM25 ($[0, +\infty)$) và Cosine E5 ($[-1, 1]$) khác hoàn toàn hệ quy chiếu đơn vị nên không cộng tuyến tính $\alpha \cdot \text{BM25} + \beta \cdot \text{Cosine}$; còn RRF ($1/(k_0 + r)$) chỉ cộng thứ hạng một cách cơ học mà không đọc nội dung thực của câu hỏi và đoạn văn | **`Union (Top-5 mỗi nguồn, tối đa 15 cặp) -> Multilingual Cross-Encoder` (`cross-encoder/mmarco-mMiniLMv2-L12-H384-v1`) trong `_rank_academic_candidates`:** Gom tập hợp (Union) tối đa Top-5 từ mỗi nguồn (`kb_*`, BM25, Dense E5) và khử trùng lặp thành tối đa `15` cặp `(query, chunk)` cho Cross-Encoder đọc chéo (full self-attention) để chấm độ liên quan ngữ nghĩa thực chất và chuẩn hóa sigmoid về `(0, 1)`. Nếu môi trường thiếu `sentence-transformers`, tự động fallback xen kẽ theo thứ tự ưu tiên tất định. *(Giữ bộ lọc chặt `direct_entity_hits` cho tra cứu thực thể trực tiếp).* |
 | **5. Tổng hợp "Open-Book" & Chống bịa đặt** | LLM dễ bịa quy chế ngoài dữ liệu hoặc sập kết nối làm mất câu trả lời | **Dừng sớm (Short-circuit)** nếu kết quả truy xuất rỗng -> **Open-Book RAG** (`MAX_RAG_CONTEXT_CHARS = 2400`, `temperature = 0.1`, FIFO 1-slot `broker`, khóa phạm vi HCMUS) -> **False-Refusal Guard** -> **Excerpt Fallback** trả thẻ nguồn gốc `https://...` một lần duy nhất khi AI bận. |
-| **6. Hiệu năng nạp chỉ mục trên Single Host** | Đọc và `json.loads` lặp lại tệp `.idx` (~26.75 MB với 3,845 chunks) ở mỗi request làm tăng độ trễ I/O | **Cache trong RAM theo `mtime` (`_INDEX_CACHE`)** kết hợp khóa `.idx.lock` và `os.replace` nguyên tử khi `--rebuild` offline; xóa cache ngay khi tệp đổi phiên bản trên đĩa. |
+| **6. Hiệu năng nạp chỉ mục trên Single Host** | Đọc và `json.loads` lặp lại tệp `.idx` (`~35.94 MB` với `3,845` chunks) ở mỗi request làm tăng độ trễ I/O | **Cache trong RAM theo `mtime` (`_INDEX_CACHE`)** kết hợp khóa `.idx.lock`, `os.replace` nguyên tử khi `--rebuild` offline, và cơ chế tự dựng lại lúc khởi động BE nếu `owner_0.idx` rỗng hoặc hỏng định dạng. |
 
 ---
 
 ## 3. Đặc tả Kỹ thuật & Luồng Xử lý Chi tiết (How) `[PIC: Khôi]` *(riêng `/free-slots` là `[PIC: Lâm]`)*
 
+### Bảng Định danh 5 Thuật toán Cốt lõi Feature 2 (Thứ tự Chuẩn dùng làm Cơ sở cho Báo cáo)
+
+| Mã Thuật toán | Nhánh áp dụng | Tên Thuật toán | Module Triển khai Chính | Chức năng Cốt lõi |
+| :--- | :--- | :--- | :--- | :--- |
+| **`Algo 1`** | `[Nhánh 2 - Offline & Startup]` | Offline Data Ingestion & Structure-Aware Indexing | `kb_crawler.py`, `kb_extract.py`, `kb_load.py`, `load_into_backend_kb.py`, `services/rag.py`, `main.py` | Cào `197` trang -> tách `kb_*` (`827+` bản ghi) và `chunk_markdown_structured` (`900`/`500` + Contextual Header + E5 384d) -> `owner_0.idx`; tự rebuild lúc khởi động BE nếu rỗng/hỏng. |
+| **`Algo 2`** | `[Nhánh 1: Personal Schedule Query]` | Query Normalizer, Deterministic SQL Filter & 2-Tier Offline Vector Search (Zero-LLM) | `routers/search.py`, `services/search_engine.py`, `services/rag.py::embed` | Chuẩn hóa `\b` (`prefer_future=False`), lọc cứng SQL theo `owner_id`, xếp hạng Vector 2 tầng (`Hash 512d` + 9 cụm môn / `CPU MiniLM` tùy chọn) và định dạng `+07:00` với **0 LLM**. |
+| **`Algo 3`** | `[Nhánh 2: Academic Affairs Q&A]` | Query Prep & 3-Stream Hybrid Retrieval | `services/search_engine.py`, `services/rag.py` | Chặn lịch cá nhân, bung `_KB_ABBREVIATIONS`, bỏ dịch `EN->VN` qua LLM khi E5 bật, và quét 3 luồng: `MySQL kb_*` + `BM25Index` + `Dense E5` (`mtime` cache). |
+| **`Algo 4`** | `[Nhánh 2: Academic Affairs Q&A]` | Direct-Entity Guard, Union & Multilingual Cross-Encoder Reranking | `services/search_engine.py::_rank_academic_candidates`, `services/rag.py::rerank_academic_pairs` | Lọc thực thể trực tiếp (`>= 0.90`), lấy `Union` tối đa Top-5/nguồn (`<= 15` cặp) cho `cross-encoder/mmarco-mMiniLMv2-L12-H384-v1` chấm tương tác chéo; rỗng thì dừng sớm (`0` LLM). |
+| **`Algo 5`** | `[Nhánh 2: Academic Affairs Q&A]` | Bounded Open-Book RAG Synthesis, Refusal Guard & Excerpt Fallback | `services/search_engine.py`, `services/inference_queue.py`, `services/rag.py` | Đóng gói `<= 2400` ký tự -> `FIFO 1-slot` -> `Llama 3.1 (<= 8s)` -> kiểm tra `_is_academic_rag_refusal` -> trả lời kèm URL công khai (hoặc Excerpt Fallback nếu AI bận). |
+
 ### 3.1. Kịch bản Vận hành Tổng quan (End-to-End Scenarios)
 
-#### Kịch bản 1 - `[Nhánh 1: Personal Schedule Query]` (Tìm kiếm Lai SQL kết hợp Vector 2 tầng, 0 LLM)
-Khi sinh viên chọn chế độ Tra cứu lịch cá nhân trên thanh tìm kiếm và gõ truy vấn tự nhiên (ví dụ: tìm lịch thi môn toán tuần sau hoặc `"xstk"`), hệ thống xác nhận đây không phải lệnh yêu cầu xếp lịch mới rồi chuyển sang Bộ tối ưu truy vấn tất định. Câu chữ được chuẩn hóa teencode/dấu, bung từ viết tắt học phần rồi dùng quy tắc ranh giới từ `\b` để tách khoảng ngày `+07:00` (`prefer_future=False`), buổi trong ngày, loại sự kiện (`EXAM`, `DEADLINE`) và mã phòng. Sau đó hệ thống chạy truy vấn SQL chỉ đọc trên MySQL lọc cứng theo `owner_id`, `deleted_at IS NULL` và các bộ lọc vừa tách; tập ứng viên được xếp hạng bằng Tìm kiếm Vector 2 tầng không gọi LLM (Tầng 1 dùng `SEMANTIC_CONCEPT_CLUSTERS` + Feature Hashing 512 chiều + khớp từ vựng; Tầng 2 dùng mô hình đa ngữ CPU khi Tầng 1 thiếu kết quả và bật cờ Opt-in), rồi qua bộ hậu kiểm chuẩn hóa `+07:00` để trả về thẻ sự kiện chính xác 100%.
+#### Kịch bản 1 - `[Nhánh 1: Personal Schedule Query]` (`Algo 2`: SQL + Vector 2 tầng, 0 LLM)
+Khi sinh viên chọn chế độ Tra cứu lịch cá nhân trên thanh tìm kiếm và gõ truy vấn tự nhiên (ví dụ tìm lịch thi môn toán tuần sau hoặc `"xstk"`), hệ thống chặn sớm nếu đó là lệnh đặt lịch mới (`is_scheduling_command`), rồi chuyển qua `Algo 2`: chuẩn hóa teencode/viết tắt, tách bộ lọc ngày `+07:00` (`prefer_future=False`), `kind`, `room` theo ranh giới `\b`; lọc cứng SQL theo `owner_id` và `deleted_at IS NULL`; xếp hạng bằng Vector 2 tầng không gọi LLM (`Hash 512d + 9 cụm khái niệm` -> `MiniLM` CPU tùy chọn khi thiếu kết quả); và chuẩn hóa `+07:00` trả thẻ sự kiện chính xác 100%.
 
-#### Kịch bản 2 - `[Nhánh 2: Academic Affairs Q&A]` (Hybrid Retrieval 3 luồng + RAG Có kiểm soát)
-Khi sinh viên chuyển sang chế độ Hỏi đáp Học vụ và đặt câu hỏi về quy chế, điều kiện tốt nghiệp, tín chỉ, học phần hoặc giảng viên, hệ thống làm sạch chuỗi (`NFC`, bỏ ký tự điều khiển, cắt `500` ký tự), ghép mã môn tách khoảng trắng (`csc 10008` -> `CSC10008`) và bung viết tắt qua `_KB_ABBREVIATIONS`. Nếu `intfloat/multilingual-e5-small` đang khả dụng (`is_academic_e5_active`), cả câu hỏi tiếng Việt và tiếng Anh đi thẳng vào bước truy xuất đa ngữ mà không tốn thêm lượt gọi LLM dịch `EN->VN`; chỉ khi máy chủ đang chạy ở chế độ fallback `feature-hash-512` và câu hỏi là tiếng Anh thuần mới gọi ngắn `vLLM` dịch từ khóa (tối đa `4s`, `connect <= 2.5s`). Tiếp theo, hệ thống quét song song 3 luồng trên dữ liệu đã nạp từ `database/UniInfo` (197 trang, 3,845 structured chunks gắn `https://...`): (1) 7 bảng SQL `kb_*` khớp thực thể có cấu trúc, (2) `BM25Index` khớp từ khóa/mã môn/số Điều theo IDF, và (3) Dense Cosine trên E5 (`ACADEMIC_DENSE_MIN_SCORE = 0.72`, hoặc `MIN_SCORE = 0.22` nếu fallback hash). Các ứng viên được lọc nhiễu theo chế độ tra cứu thực thể trực tiếp (`_is_direct_entity_lookup`), sau đó lấy hợp (Union) tối đa Top-5 mỗi nguồn (`<= 15` cặp duy nhất) đưa qua Multilingual Cross-Encoder (`cross-encoder/mmarco-mMiniLMv2-L12-H384-v1`) trong `_rank_academic_candidates` để chọn `top_k` đoạn ngữ cảnh chất lượng nhất đóng gói vào System Prompt (`<= 2400` ký tự) gửi `Llama 3.1` qua hàng đợi FIFO 1-slot (`connect <= 3.0s`, timeout mặc định `8s`). Kết quả trả về câu trả lời tiếng Việt (+ ghi chú tiếng Anh nếu câu hỏi gốc tiếng Anh) kèm thẻ trích dẫn `citations` công khai.
+#### Kịch bản 2 - `[Nhánh 2: Academic Affairs Q&A]` (`Algo 1` offline + `Algo 3` -> `Algo 4` -> `Algo 5`)
+Dựa trên kho học vụ đã được `Algo 1` nạp sẵn offline vào 7 bảng `kb_*` và `owner_0.idx` (tự động khôi phục lúc khởi động nếu hỏng/rỗng), `Algo 3` làm sạch chuỗi, bung `_KB_ABBREVIATIONS` và bỏ qua bước LLM dịch `EN->VN` nếu `intfloat/multilingual-e5-small` đang bật, rồi truy xuất song song 3 luồng (`MySQL kb_*`, `BM25Index`, `Dense E5`). Kế tiếp, `Algo 4` áp bộ lọc thực thể trực tiếp (`_is_direct_entity_lookup`) và đưa `Union` Top-5 mỗi nguồn (`<= 15` cặp) qua `cross-encoder/mmarco-mMiniLMv2-L12-H384-v1` (dừng ngay với 0 LLM nếu tập kết quả rỗng). Cuối cùng, `Algo 5` đóng gói tối đa `2400` ký tự gửi `Llama 3.1` qua `broker` FIFO (`connect <= 3.0s`, timeout `8s`), qua hậu kiểm từ chối `_is_academic_rag_refusal` và trả lời tiếng Việt (+ ghi chú tiếng Anh nếu hỏi tiếng Anh) kèm thẻ `citations` công khai `https://...`.
 
 #### Kịch bản 3 - Các Cơ chế An toàn Xuyên suốt
-1. **Dừng sớm chống bịa đặt (Short-circuit):** Nếu cả 3 luồng `kb_*`, `BM25` và `Dense` không có kết quả đạt ngưỡng, dừng ngay trước khi gọi LLM và thông báo chưa tìm thấy tài liệu phù hợp.
-2. **Dự phòng khi AI bận (Deduplicated Excerpt Fallback):** Nếu `vLLM` quá hạn hoặc mất kết nối, ghi `AiErrorLog`, chỉ trả thông báo trạng thái ngắn gọn ở khung `answer` và hiển thị nguyên văn trích đoạn kèm URL `https://...` công khai duy nhất một lần ở danh sách `citations` (tuyệt đối không lộ tên `.md` hoặc tên bảng `kb_*`).
-3. **Điều hướng chéo khi gõ nhầm lệnh xếp lịch:** `is_scheduling_command` chặn và hiện nút chuyển thẳng sang `AI Assistant` (`redirect_target = "chat_home"`).
-4. **Điều hướng chéo khi hỏi lịch cá nhân trong tab Học vụ:** `_is_personal_schedule_query` chặn sớm với 0 LLM và nhắc chuyển về `My Schedule`.
+1. **Dừng sớm chống bịa đặt (Short-circuit - `Algo 4`):** Kết quả truy xuất rỗng -> dừng ngay trước LLM.
+2. **Dự phòng khi AI bận (Deduplicated Excerpt Fallback - `Algo 5`):** `vLLM` quá hạn hoặc lỗi -> ghi `AiErrorLog`, trả thông báo trạng thái ở `answer` và nguyên văn trích đoạn kèm URL `https://...` một lần ở `citations` (không lộ tên `.md` hay bảng `kb_*`).
+3. **Điều hướng chéo 2 chiều:** `is_scheduling_command` chuyển về `AI Assistant` (`redirect_target = "chat_home"`); `_is_personal_schedule_query` trong tab Học vụ chặn sớm với `0` LLM và nhắc chuyển về `My Schedule`.
 
 ### 3.2. Tóm tắt Luồng Chạy Hệ thống
 
@@ -102,36 +111,27 @@ Sinh viên chọn chế độ trên thanh Search (Step 0) + Nhập câu truy v�
    +---> [CHỐT CHẶN ĐIỀU HƯỚNG CHÉO]: Nếu phát hiện câu lệnh đặt/xếp lịch ("xếp cho mình 2 tiếng...")
    |        +--> Dừng tìm kiếm, trả thông báo nhắc bấm nút "AI Assistant" (redirect_target = "chat_home").
    |
-   +---> [NHÁNH 1: TRA CỨU LỊCH TRÌNH CÁ NHÂN] (GET /api/v1/search/events)
+   +---> [NHÁNH 1: PERSONAL SCHEDULE QUERY - Algo 2] (GET /api/v1/search/events)
    |        |
-   |        +--> Bước 1 (Query Optimizer - Tất định): Chuẩn hóa tiếng Việt không dấu/teencode,
-   |        |    bung viết tắt môn học, quy đổi ngày tương đối (\b word-boundary, prefer_future=False) sang +07:00.
-   |        +--> Bước 2 (SQL Exact Filter - MySQL 8.0): Lọc cứng theo owner_id,
-   |        |    deleted_at IS NULL, khoảng thời gian (đến 23:59:59), kind và room.
-   |        +--> Bước 3 (Cascaded 2-Tier Vector Search - Dừng tại Top-K, KHÔNG gọi LLM):
-   |        |    - Tầng 1 (Core < 2ms): Nhúng 512d + SEMANTIC_CONCEPT_CLUSTERS + khớp từ vựng (threshold 0.25).
-   |        |    - Tầng 2 (Neural Fallback - Opt-in): MiniLM đa ngữ chạy CPU khi Tầng 1 < 1 kết quả (threshold 0.42).
-   |        +--> Bước 4 (Result Verifier): Hậu kiểm biên thời gian/kind/room, chuẩn hóa +07:00.
+   |        +--> Bước 1-2 (Query Normalizer & SQL Exact Filter): Chuẩn hóa + bung viết tắt, \b (prefer_future=False);
+   |        |    lọc cứng owner_id, deleted_at IS NULL, thời gian (đến 23:59:59), kind và room.
+   |        +--> Bước 3-4 (2-Tier Vector Search + Result Verifier - 0 LLM):
+   |        |    Tầng 1 (<2ms): 512d Hash + SEMANTIC_CONCEPT_CLUSTERS + lexical (0.25);
+   |        |    Tầng 2 (Opt-in CPU): MiniLM đa ngữ khi Tầng 1 < 1 kết quả (0.42); chuẩn hóa +07:00.
    |        +--> [OUTPUT NHÁNH 1]: Danh sách thẻ sự kiện khớp nhất (ISO 8601 +07:00, 0% bịa đặt).
    |
-   +---> [NHÁNH 2: HỎI ĐÁP TRI THỨC HỌC VỤ] (POST /api/v1/search/academic/ask)
+   +---> [NHÁNH 2: ACADEMIC AFFAIRS Q&A - Algo 1 offline -> Algo 3 -> Algo 4 -> Algo 5] (POST /api/v1/search/academic/ask)
             |
             +--> Chốt chặn lịch cá nhân (_is_personal_schedule_query): 0 LLM, nhắc chuyển về 'My Schedule'.
-            +--> Bước 1 (Query Prep & E5 Language Bypass):
-            |    Sanitize, chuẩn hóa, ghép mã môn (csc 10008 -> CSC10008), bung _KB_ABBREVIATIONS.
-            |    Nếu E5 active -> bỏ qua bước dịch EN->VN bằng LLM; nếu fallback hash & tiếng Anh -> dịch từ khóa (<= 4s).
-            +--> Bước 2-3 (Hybrid Retrieval 3 luồng + Union -> Cross-Encoder + Direct-Entity Guard):
-            |    - Luồng A (MySQL kb_*): Khớp _token_set & _contains_whole_phrase, ưu tiên chức vụ/khoa (0.96).
-            |    - Luồng B (Sparse BM25): Chấm IDF trên structured chunks (BM25_MIN_SCORE = 0.5).
-            |    - Luồng C (Dense Vector): E5 (ACADEMIC_DENSE_MIN_SCORE = 0.72) hoặc fallback hash (MIN_SCORE = 0.22).
-            |    - Hợp nhất trong _rank_academic_candidates: Union top-5 mỗi nguồn (<= 15 cặp) -> Multilingual Cross-Encoder
-            |      (cross-encoder/mmarco-mMiniLMv2-L12-H384-v1); giữ lọc direct_entity_hits >= 0.90.
-            |    (Nếu tổng kết quả hợp lệ rỗng -> dừng ngay, báo chưa tìm thấy tài liệu, 0 LLM).
-            +--> Bước 4-6 (Open-Book RAG & Deduplicated Fallback - FIFO + Llama 3.1, connect <= 3s, timeout 8s):
-            |    Đóng gói <= 2400 ký tự vào System Prompt khóa nguồn HCMUS;
-            |    _is_academic_rag_refusal phân biệt từ chối toàn phần/bán phần + chốt trả kb_* khi từ chối nhầm;
-            |    AI bận -> fallback_mode = True, chỉ trả thông báo trạng thái + thẻ nguồn URL công khai.
-            +--> [OUTPUT NHÁNH 2]: Câu trả lời/trạng thái ngắn gọn (+ ghi chú nếu hỏi tiếng Anh) + Thẻ trích dẫn URL công khai.
+            +--> Algo 3 (Query Prep & 3-Stream Hybrid Retrieval):
+            |    Sanitize, chuẩn hóa, ghép mã môn, _KB_ABBREVIATIONS; bỏ qua dịch EN->VN khi E5 active;
+            |    Quét MySQL kb_* + BM25Index (k1=1.5, b=0.75, >=0.5) + Dense E5 (>=0.72, fallback hash >=0.22) qua _INDEX_CACHE.
+            +--> Algo 4 (Direct-Entity Guard, Union & Cross-Encoder):
+            |    Lọc direct_entity_hits (>=0.90), Union Top-5/nguồn (<=15 cặp) -> cross-encoder/mmarco-mMiniLMv2-L12-H384-v1;
+            |    Nếu tập kết quả rỗng -> dừng sớm ngay (0 LLM).
+            +--> Algo 5 (Open-Book RAG & Deduplicated Excerpt Fallback - FIFO 1-slot + Llama 3.1, <=8s):
+            |    Đóng gói <= 2400 ký tự + _is_academic_rag_refusal; AI bận -> fallback_mode=True + thẻ URL công khai.
+            +--> [OUTPUT NHÁNH 2]: Câu trả lời/trạng thái (+ ghi chú nếu hỏi tiếng Anh) + Thẻ trích dẫn URL công khai.
 ```
 
 ### 3.3. Sơ đồ Kiến trúc Luồng Xử lý (Pipeline Flow Diagram)
@@ -140,7 +140,7 @@ Sinh viên chọn chế độ trên thanh Search (Step 0) + Nhập câu truy v�
 
 *(Nguồn PlantUML có thể chỉnh sửa: [assets/schedule_query.puml](assets/schedule_query.puml))*
 
-### 3.4. Đặc tả Chi tiết `[Nhánh 1: Personal Schedule Query]` `[PIC: Khôi]` *(phần `/free-slots` là `[PIC: Lâm]`)*
+### 3.4. Đặc tả Chi tiết `[Nhánh 1: Personal Schedule Query]` (`Algo 2`) `[PIC: Khôi]` *(phần `/free-slots` là `[PIC: Lâm]`)*
 
 * **Endpoint:** [`GET /api/v1/search/events`](routers/search.py)
 * **Xác thực bắt buộc:** Header `Authorization: Bearer <jwt_token>` (`HTTP 401` nếu thiếu hoặc không hợp lệ).
@@ -158,36 +158,22 @@ Sinh viên chọn chế độ trên thanh Search (Step 0) + Nhập câu truy v�
   5. `verify_and_format_search_results`: Kiểm tra chéo biên thời gian, `kind`, `room_hint`, chuyển sang `+07:00`.
 * **Output (`HTTP 200 OK`, `ScheduleSearchResponse`):** `query`, `normalized_query`, `keywords`, `total`, `events` (`list[ScheduleSearchEventOut]`), `message`, `redirect_target`, `redirect_button_label`.
 
-### 3.5. Đặc tả Chi tiết `[Nhánh 2: Academic Affairs Q&A]` `[PIC: Khôi]`
+### 3.5. Đặc tả Chi tiết `[Nhánh 2: Academic Affairs Q&A]` (`Algo 1` offline + `Algo 3`, `Algo 4`, `Algo 5`) `[PIC: Khôi]`
 
 * **Endpoint truy vấn:** [`POST /api/v1/search/academic/ask`](routers/search.py)
-* **Cơ chế nạp dữ liệu học vụ (Chỉ chạy offline/khởi động, không có HTTP endpoint cho user):**
-  * Chỉ mục [`sourceCode/BE/data/rag/academic_kb/owner_0.idx`](data/rag/academic_kb/owner_0.idx) (`ACADEMIC_KB_OWNER_ID = 0`, hiện tại `3,845` chunks từ `197` trang, `26,751,556` bytes) được nạp offline qua [`load_into_backend_kb.py`](../Database/knowledgebase/crawler/load_into_backend_kb.py) (hỗ trợ `--rebuild`) hoặc tự động lúc khởi động qua `_bootstrap_academic_kb_if_empty` trong [`main.py`](main.py).
-  * Bộ phân đoạn [`chunk_markdown_structured`](services/rag.py) đọc YAML frontmatter (`source_url`, `title`), giữ nguyên phân cấp tiêu đề `#..######` / `Chương` / `Phần` / `Điều` / `Mục` / `I.` / tiêu đề viết hoa ngắn, giữ nguyên section `<= SECTION_MAX_CHARS (900)` ký tự hoặc tách nội bộ theo `SUBCHUNK_CHARS (500)` + `CHUNK_OVERLAP (80)` ký tự (trên ranh giới dòng/câu), ghép Contextual Header `[<doc_title> > <current_section>]\n` (nếu trang danh mục chỉ có heading thì gộp tiêu đề mục duy nhất làm nội dung thay vì bỏ trống).
-  * Cấu trúc mỗi bản ghi JSON trong `owner_0.idx`:
-    ```json
-    {
-      "source": "https://...",
-      "doc_title": "Tiêu đề tài liệu",
-      "current_section": "Tên mục / điều khoản hiện tại",
-      "section_path": ["Cấp 1", "Cấp 2"],
-      "embed_model": "intfloat/multilingual-e5-small",
-      "text": "[Tiêu đề tài liệu > Tên mục]\nNội dung đoạn văn bản gốc...",
-      "vec": [0.0123, -0.0456, ...]
-    }
-    ```
-    *(Ghi chú triển khai thực tế: Trên máy chưa cài `sentence-transformers` / PyTorch, `embed_academic_batch` tự động dùng mô hình dự phòng `embed_model = "feature-hash-512"`; khi triển khai cùng `requirements-backend.txt` có `sentence-transformers>=3.0`, mô hình hoạt động là `intfloat/multilingual-e5-small` dùng tiền tố `"passage: "` lúc nạp và `"query: "` lúc truy vấn).*
+* **Cơ chế nạp dữ liệu học vụ (`Algo 1` - Chỉ chạy offline/khởi động, không có HTTP endpoint cho user và không còn `owner_<id>.idx`):**
+  * Chỉ mục [`sourceCode/BE/data/rag/academic_kb/owner_0.idx`](data/rag/academic_kb/owner_0.idx) (`ACADEMIC_KB_OWNER_ID = 0`, hiện tại `3,845` chunks từ `197` trang, **`35,936,136` bytes** ~ `35.94 MB` với `intfloat/multilingual-e5-small` 384 chiều) được nạp offline qua [`load_into_backend_kb.py`](../Database/knowledgebase/crawler/load_into_backend_kb.py) (`--rebuild`) hoặc tự động lúc khởi động qua `_bootstrap_academic_kb_if_empty` trong [`main.py`](main.py) (tự kích hoạt dựng lại kể cả khi tệp `owner_0.idx` bị rỗng `0` phần tử do hỏng JSON hoặc định dạng mã hóa cũ).
+  * Bộ phân đoạn [`chunk_markdown_structured`](services/rag.py) đọc YAML frontmatter (`source_url`, `title`), giữ nguyên phân cấp tiêu đề `#..######` / `Chương` / `Phần` / `Điều` / `Mục` / `I.` / tiêu đề viết hoa ngắn, giữ nguyên section `<= SECTION_MAX_CHARS (900)` ký tự hoặc tách nội bộ theo `SUBCHUNK_CHARS (500)` + `CHUNK_OVERLAP (80)` ký tự (trên ranh giới dòng/câu), ghép Contextual Header `[<doc_title> > <current_section>]\n` (3 trang danh mục chỉ có heading được gộp heading duy nhất làm nội dung thay vì bỏ trống).
+  * Cấu trúc mỗi bản ghi JSON trong `owner_0.idx`: `{"source": "https://...", "doc_title": "...", "current_section": "...", "section_path": [...], "embed_model": "intfloat/multilingual-e5-small", "text": "[...]\n...", "vec": [...]}` *(tự hạ cấp về `"feature-hash-512"` nếu môi trường thiếu `sentence-transformers`; xem chi tiết đối chiếu `VectorIndex` vs Vector DB tại [feature_techniques_and_rag_guide.md](feature_techniques_and_rag_guide.md) Mục `4.4`)*.
 * **Xác thực & Body (`AcademicRagRequest`):** Header `Authorization: Bearer <jwt_token>`; JSON gồm `query` (`1..1000` ký tự) và `top_k` (`1..10`, mặc định `3`).
 * **Quy trình xử lý trong `services/search_engine.py` (`ask_academic_knowledge_base`) & `services/rag.py`:**
-  1. **Chốt chặn đầu vào:** Chặn lệnh đặt lịch (`is_scheduling_command`) và câu hỏi lịch cá nhân (`_is_personal_schedule_query` -> 0 LLM).
-  2. **Chuẩn hóa & Mở rộng truy vấn:** `sanitize_prompt`, `normalize_text`, ghép mã môn `_SPLIT_COURSE_CODE_RE`, bung `_expand_kb_abbreviations`. Kiểm tra `rag.is_academic_e5_active(...)`: nếu E5 hoạt động -> bỏ qua `_translate_query_to_vietnamese_keywords`; chỉ khi ở chế độ fallback hash và `_is_english_academic_query` đúng mới gọi `vLLM` dịch từ khóa ngắn (`<= 4s`, `connect <= 2.5s`, lỗi rơi về từ điển tĩnh).
-  3. **Truy xuất 3 luồng song song:**
+  1. **Chốt chặn đầu vào & Chuẩn hóa (`Algo 3`):** Chặn `is_scheduling_command` (`chat_home`) và `_is_personal_schedule_query` (`My Schedule`, 0 LLM); chạy `sanitize_prompt`, `normalize_text`, ghép mã môn `_SPLIT_COURSE_CODE_RE`, bung `_expand_kb_abbreviations`. Kiểm tra `rag.is_academic_e5_active(...)`: nếu E5 hoạt động -> bỏ qua `_translate_query_to_vietnamese_keywords`; chỉ khi chạy fallback hash và `_is_english_academic_query` đúng mới dịch từ khóa ngắn (`<= 4s`, `connect <= 2.5s`, lỗi rơi về từ điển tĩnh).
+  2. **Truy xuất 3 luồng song song (`Algo 3`):**
      * **Luồng A (`_retrieve_structured_kb_hits`):** Quét 7 trong 8 bảng `kb_*` trong MySQL (`KbSource`, `KbFaculty`, `KbDepartment`, `KbLecturer`, `KbProgram`, `KbCourse`, `KbAchievement`; lọc `review_status == "APPROVED"` ở 5 bảng nội dung, `is_active == True` với `KbLecturer`; không lọc `review_status` trên `KbFaculty` và `KbSource`), khớp `_token_set` và `_contains_whole_phrase`, ưu tiên chức vụ+khoa (`0.96`), fallback URL công khai `DEFAULT_PUBLIC_KB_URL`.
      * **Luồng B (`rag.retrieve_bm25`):** Xây/tái sử dụng `BM25Index` ($k_1 = 1.5, b = 0.75$) trên token đã chuẩn hóa (`BM25_MIN_SCORE = 0.5`).
      * **Luồng C (`rag.retrieve_dense`):** Nạp chỉ mục từ `_INDEX_CACHE` theo `mtime`, tính Cosine trên `intfloat/multilingual-e5-small` với `ACADEMIC_DENSE_MIN_SCORE = 0.72` (hoặc `MIN_SCORE = 0.22` khi fallback `feature-hash-512`).
-  4. **Hợp nhất & Lọc thực thể (`_rank_academic_candidates`):** Nếu `_is_direct_entity_lookup` đúng và có `direct_entity_hits` (`>= 0.90` cho `"Giảng viên:"`/`"Học phần:"`), lọc nhiễu chéo chỉ giữ ứng viên trùng khớp cao; các câu hỏi quy chế/chủ đề rộng giữ toàn bộ ứng viên hợp lệ. Sau đó lấy hợp (Union) tối đa Top-5 từ mỗi nguồn (`kb_*`, `BM25`, `Dense`) tạo thành tối đa `15` cặp `(query, chunk)` duy nhất đưa qua `rag.rerank_academic_pairs` (`cross-encoder/mmarco-mMiniLMv2-L12-H384-v1` trên CPU, chuẩn hóa sigmoid về `(0, 1)`) để chọn `top_k` `citations` (tự fallback xen kẽ thứ tự ưu tiên nếu môi trường thiếu `sentence-transformers`). Nếu tập `citations` rỗng -> dừng ngay trước LLM.
-  5. **Đóng gói ngữ cảnh & Sinh câu trả lời:** `_pack_rag_context` đóng gói tối đa `MAX_RAG_CONTEXT_CHARS = 2400` ký tự cùng `ACADEMIC_RAG_SYSTEM_PROMPT` (`temperature = 0.1`, `max_tokens = 300`, khóa phạm vi HCMUS) đẩy qua hàng đợi FIFO 1-slot `broker` tới `vLLM` (`connect <= 3.0s`, timeout mặc định `8.0s`).
-  6. **Hậu kiểm & Fallback:** `_is_academic_rag_refusal` phân biệt từ chối toàn phần (ẩn `citations`) với câu trả lời bán phần; nếu từ chối sai khi có `direct_entity_hits`, trả thẳng bản ghi `kb_*`; nếu `is_english_query == True`, đính `ENGLISH_QUERY_VN_OUTPUT_NOTE`. Nếu `vLLM` lỗi/quá hạn, ghi `AiErrorLog`, bật `fallback_mode = True` và chỉ trả thông báo trạng thái kèm thẻ nguồn gốc một lần bên dưới.
+  3. **Lọc thực thể, Hợp nhất Union & Cross-Encoder (`Algo 4` - `_rank_academic_candidates`):** Nếu `_is_direct_entity_lookup` đúng và có `direct_entity_hits` (`>= 0.90` cho `"Giảng viên:"`/`"Học phần:"`), lọc nhiễu chéo chỉ giữ ứng viên trùng khớp cao. Sau đó lấy hợp (Union) tối đa Top-5 mỗi nguồn (`kb_*`, `BM25`, `Dense`) tạo thành tối đa `15` cặp `(query, chunk)` duy nhất đưa qua `rag.rerank_academic_pairs` (`cross-encoder/mmarco-mMiniLMv2-L12-H384-v1` trên CPU, sigmoid về `(0, 1)`) để chọn `top_k` `citations` (fallback xen kẽ tất định nếu thiếu `sentence-transformers`). Nếu tập `citations` rỗng -> dừng ngay trước LLM (`0` LLM).
+  4. **Tổng hợp Open-Book & Hậu kiểm (`Algo 5`):** `_pack_rag_context` đóng gói tối đa `MAX_RAG_CONTEXT_CHARS = 2400` ký tự cùng `ACADEMIC_RAG_SYSTEM_PROMPT` (`temperature = 0.1`, `max_tokens = 300`, khóa phạm vi HCMUS) đẩy qua hàng đợi FIFO 1-slot `broker` tới `vLLM` (`connect <= 3.0s`, timeout mặc định `8.0s`). `_is_academic_rag_refusal` phân biệt từ chối toàn phần (ẩn `citations`) với trả lời bán phần và trả thẳng `kb_*` nếu từ chối nhầm; nếu `is_english_query == True`, đính `ENGLISH_QUERY_VN_OUTPUT_NOTE`. Nếu `vLLM` lỗi/quá hạn, ghi `AiErrorLog`, bật `fallback_mode = True` và chỉ trả thông báo trạng thái kèm thẻ nguồn công khai một lần.
 * **Output (`HTTP 200 OK`, `AcademicRagResponse`):** `query`, `normalized_query`, `answer`, `message`, `citations` (`list[{source, text, score}]`), `fallback_mode`, `redirect_target`, `redirect_button_label`.
 
 ---
