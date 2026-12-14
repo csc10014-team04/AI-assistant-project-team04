@@ -172,6 +172,14 @@ def _bootstrap_academic_kb_if_empty() -> None:
                     f"[ACADEMIC KB BOOTSTRAP] Indexed academic vector store: "
                     f"{out['pages']} pages, {out['chunks']} chunks (failed={len(out['failed'])})"
                 )
+        if os.getenv("ACADEMIC_WARMUP_ON_STARTUP", "1").strip().lower() not in {"0", "false", "no"}:
+            try:
+                rag_svc._get_academic_embedder()
+                rag_svc._get_academic_reranker()
+                rag_svc.VectorIndex(search_engine_svc.ACADEMIC_KB_OWNER_ID, directory=kb_dir).search_bm25("hcmus", 1)
+                print("[ACADEMIC KB BOOTSTRAP] Warmed up E5, Cross-Encoder & index cache")
+            except Exception as warm_exc:
+                print(f"[ACADEMIC KB BOOTSTRAP] Warm-up skipped: {type(warm_exc).__name__}: {warm_exc}")
     except Exception as exc:
         print(f"[ACADEMIC KB BOOTSTRAP] Vector index auto-seed skipped: {type(exc).__name__}: {exc}")
 

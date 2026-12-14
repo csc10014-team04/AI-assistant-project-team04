@@ -1355,6 +1355,9 @@ def _translate_query_to_vietnamese_keywords(
         return ""
 
 
+ACADEMIC_CROSS_ENCODER_MIN_SCORE = 0.05
+
+
 def _rank_academic_candidates(
     query: str,
     structured_hits: list[rag.Hit],
@@ -1414,6 +1417,7 @@ def _rank_academic_candidates(
                 section=h.section,
             )
             for h, sc in zip(union_hits, ce_scores)
+            if is_direct_lookup or sc >= ACADEMIC_CROSS_ENCODER_MIN_SCORE
         ]
         ranked.sort(key=lambda item: item.score, reverse=True)
         return ranked[:top_k]
@@ -1525,7 +1529,7 @@ def ask_academic_knowledge_base(
     pool_k = max(top_k, 5)
     structured_hits = _retrieve_structured_kb_hits(db, kb_query, top_k=pool_k)
     bm25_hits = rag.retrieve_bm25(ACADEMIC_KB_OWNER_ID, bm25_query, k=pool_k, directory=kb_dir)
-    dense_query = clean_query if e5_active else bm25_query
+    dense_query = kb_query if e5_active else bm25_query
     dense_hits = rag.retrieve_dense(
         ACADEMIC_KB_OWNER_ID,
         dense_query,

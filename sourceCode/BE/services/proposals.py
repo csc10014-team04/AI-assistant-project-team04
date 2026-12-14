@@ -707,11 +707,20 @@ def update_proposal(
                     f"end time must not exceed task deadline ({proposal.task.deadline.isoformat()})",
                 )
 
+        kept_extra = _slots_of(proposal)[1:] if proposal.extra_slots_json else []
+        if kept_extra:
+            new_slot = TimeSlot(new_start, new_end)
+            if any(new_slot.overlaps(extra_slot) for extra_slot in kept_extra):
+                raise ProposalError(409, "adjusted slot overlaps another block of this split proposal")
+
         _validate_slots_against_calendar(db, owner_id, [TimeSlot(new_start, new_end)])
         proposal.start_time = to_db_utc(new_start)
         proposal.end_time = to_db_utc(new_end)
-        proposal.extra_slots_json = None
-        proposal.task.duration_minutes = actual_dur
+        if kept_extra:
+            proposal.task.duration_minutes = actual_dur + sum(s.duration_minutes() for s in kept_extra)
+        else:
+            proposal.extra_slots_json = None
+            proposal.task.duration_minutes = actual_dur
         proposal.rationale = f"Manually adjusted to {new_start:%H:%M}-{new_end:%H:%M} on {new_start:%d/%m}."
 
     db.flush()
@@ -741,6 +750,13 @@ def request_proposal_slot(
         raise ProposalError(422, "invalid proposal time range (must be 15..720 minutes)")
     if _is_past(new_start, now=now):
         raise ProposalError(422, "start time must not be in the past")
+    if parent.task.deadline is not None:
+        deadline_end = datetime.combine(parent.task.deadline, time(23, 59, 59), tzinfo=VN_TZ)
+        if new_end > deadline_end:
+            raise ProposalError(
+                422,
+                f"end time must not exceed task deadline ({parent.task.deadline.isoformat()})",
+            )
 
     req_slot = TimeSlot(new_start, new_end)
     _validate_slots_against_calendar(db, owner_id, [req_slot])
@@ -766,6 +782,7 @@ def request_proposal_slot(
             priority_source=parent.task.priority_source,
             status=TaskStatus.PENDING,
             is_queued=False,
+            deadline=parent.task.deadline,
         )
         db.add(task)
         db.flush()
@@ -847,6 +864,15 @@ def unsplit_proposal(
     window_end = datetime.combine(first_day + timedelta(days=DEFAULT_WINDOW_DAYS), time(0, 0), tzinfo=VN_TZ)
     if window_end <= window_start:
         window_end = window_start + timedelta(days=DEFAULT_WINDOW_DAYS)
+    deadline_dt: datetime | None = None
+    if proposal.task.deadline is not None:
+        deadline_dt = datetime.combine(proposal.task.deadline, time(23, 59, 59), tzinfo=VN_TZ)
+        window_end = min(window_end, deadline_dt)
+        if window_end <= window_start:
+            raise ProposalError(
+                409,
+                f"no continuous {total_duration}-minute slot fits before task deadline ({proposal.task.deadline.isoformat()})",
+            )
 
     gaps = find_user_free_slots(db, owner_id, window_start, window_end, total_duration, respect_preferences=True)
     daily_busy = _compute_daily_busy_minutes(db, owner_id, window_start, window_end)
@@ -858,6 +884,7 @@ def unsplit_proposal(
         excluded=[],
         daily_busy_minutes=daily_busy,
         reference_date=first_day,
+        deadline_dt=deadline_dt,
     )
     if chosen is None:
         raise ProposalError(
@@ -1061,16 +1088,8 @@ def schedule_pending_tasks(
             select(Proposal.task_id).where(Proposal.owner_id == owner_id, Proposal.status == ProposalStatus.PROPOSED)
         )
     }
-    latest: dict[int, ProposalStatus] = {
-        task_id: status
-        for task_id, status in db.execute(
-            select(Proposal.task_id, Proposal.status).where(Proposal.owner_id == owner_id).order_by(Proposal.id)
-        )
-    }
-    # the user said no (REJECTED), or a reschedule moved the request to another task (RESCHEDULED is the last word)
-    closed = {task_id for task_id, status in latest.items()
-              if status in (ProposalStatus.REJECTED, ProposalStatus.RESCHEDULED)}
-    queue = sort_queue([t for t in pending if t.id not in waiting and t.id not in closed])
+    # keep rejected queued tasks schedulable on later AUTO-SCHEDULE ALL rounds; only skip active PROPOSED drafts
+    queue = sort_queue([t for t in pending if t.id not in waiting])
     pref = db.scalar(select(UserPreference).where(UserPreference.user_id == owner_id))
     min_break = pref.min_break_minutes if pref else 0
     step = max(1, pref.slot_step_minutes if pref else 15)
