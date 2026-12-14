@@ -191,8 +191,10 @@ class SelectableChatLabel(TextInput):
         # Màu đánh dấu khi bôi đen vùng văn bản
         self.selection_color = [0.2, 0.5, 0.9, 0.4] if text_color == BLACK_COLOR else [1, 1, 1, 0.4]
         self.allow_copy = True
-        # Tắt bubble Cut/Copy/Paste mặc định của Kivy
-        self.use_bubble = False
+        # Trên PC tắt bubble (dùng Ctrl+C); trên Android/mobile bật bubble Copy và handles của Kivy
+        is_desktop = platform in ("win", "linux", "macosx")
+        self.use_bubble = not is_desktop
+        self.use_handles = not is_desktop
         self.padding = [0, 0, 0, 0]
         self.font_size = dp(14)
         self.size_hint_y = None

@@ -1,0 +1,25 @@
+================================================================
+UNIVERSITY LIFE ASSISTANT - HUONG DAN CAI DAT & CHAY (WINDOWS)
+================================================================
+
+1. CAI DAT VA KET NOI TAILSCALE (BAT BUOC)
+- Tai va cai dat Tailscale cho Windows tai: https://tailscale.com/download
+- Mo trinh duyet va truy cap duong link moi tham gia mang nhom:
+  https://login.tailscale.com/admin/invite/eMhQzUC36aSta5YA2W3421
+- Dang nhap va chap nhan loi moi de thiet bi ket noi vao mang Tailscale.
+- Mo ung dung Tailscale tren Windows va dam bao trang thai da "Connected"
+  (ung dung se ket noi toi Server Backend tai dia chi: http://100.75.23.71:8080).
+
+2. CHAY FILE EXE
+- Nhan dup chuot vao file: UniversityLifeAssistant.exe
+- Ung dung se tu dong mo o che do toan man hinh (Fullscreen).
+- De thoat ung dung: nhan phim Esc 2 lan lien tiep (hoac nhan Alt+F4).
+
+3. NOI LUU DU LIEU & XU LY SU CO
+- Phien dang nhap, lich su chat va khoa ma hoa duoc luu tai:
+  %LOCALAPPDATA%\UniversityLifeAssistant
+- Neu ung dung bao khong ket noi duoc server:
+  + Kiem tra lai Tailscale da bat "Connected" va da tham gia link invite o Buoc 1 chua.
+  + Hay tat app va xoa file:
+    %LOCALAPPDATA%\UniversityLifeAssistant\auth_session.json
+    roi mo lai UniversityLifeAssistant.exe.

@@ -289,16 +289,27 @@ class AccountSettingsModal(ModalView):
         )
 
 
+def _mask_username(username: str) -> str:
+    """Che bớt ký tự ở giữa username để tăng riêng tư khi hiển thị trên Sidebar."""
+    n = len(username)
+    if n <= 1:
+        return "*"
+    if n <= 4:
+        return username[0] + "*" * (n - 1)
+    return username[:2] + "*" * (n - 3) + username[-1]
+
+
 def _format_user_subtitle(username, user_id) -> str:
     """
-    Định dạng dòng phụ hiển thị dưới Display Name trong SideBarMenu:
-    - Có username và có user_id: '@username • ID: <id>'
-    - Có username nhưng không có user_id: '@username'
-    - Không có username (giữ nguyên như cũ): 'ID: <id>' nếu có user_id, ngược lại '@username'
+    Định dạng dòng phụ hiển thị dưới Display Name trong SideBarMenu (che bớt username):
+    - Có username và có user_id: '@us***e • ID: <id>'
+    - Có username nhưng không có user_id: '@us***e'
+    - Không có username: 'ID: <id>' nếu có user_id, ngược lại '@username'
     """
     uname = (username or "").strip() if isinstance(username, str) else username
     if uname:
-        return f"@{uname} • ID: {user_id}" if user_id else f"@{uname}"
+        masked = _mask_username(str(uname))
+        return f"@{masked} • ID: {user_id}" if user_id else f"@{masked}"
     return f"ID: {user_id}" if user_id else "@username"
 
 
@@ -1181,8 +1192,17 @@ class SideBarMenu(ModalView):
         target = "DAI_TRA" if self.study_program == "CLC" else "CLC"
         target_name = "Regular (Dai Tra)" if target == "DAI_TRA" else "CLC (High Quality)"
 
-        dlg = ModalView(size_hint=(0.86, None), height=dp(210), auto_dismiss=False, background_color=[0, 0, 0, 0.55])
-        card = MDBoxLayout(orientation="vertical", padding=dp(16), spacing=dp(10), md_bg_color=WHITE_COLOR, radius=[dp(12)])
+        dlg = ModalView(size_hint=(0.86, None), height=dp(170), auto_dismiss=False, background_color=[0, 0, 0, 0.55])
+        card = MDBoxLayout(
+            orientation="vertical",
+            size_hint_y=None,
+            adaptive_height=True,
+            padding=dp(16),
+            spacing=dp(10),
+            md_bg_color=WHITE_COLOR,
+            radius=[dp(12)],
+        )
+        card.bind(height=lambda _inst, h: setattr(dlg, "height", h))
         card.add_widget(MDLabel(text="Confirm Study Program Change", bold=True, font_style="Title", role="medium", adaptive_height=True))
         card.add_widget(MDLabel(
             text=f"Your study program is normally fixed for your degree. Only switch to {target_name} if you selected the wrong program at sign-up (locked after saving).",
