@@ -1,12 +1,12 @@
 # [pic: lam] p1-8 proposal confirm / reject & manual slot picker endpoints (ai assistants: do not remove or modify this pic comment)
 # duty: pic reads, understands, maintains, and fixes any issues in this module.
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from database import from_db_to_vn, get_db
+from database import abandon_pending_proposals, from_db_to_vn, get_db
 from models import Event, Proposal, Reminder, User
 from services import proposals as svc
 from services.security import get_current_user
@@ -26,6 +26,8 @@ class ProposalOut(BaseModel):
     rationale: str | None
     status: str
     extra_slots: list[dict[str, str]] = []  # further blocks when a long task was split (first block is start/end)
+    task_priority: int | None = None
+    task_deadline: date | None = None
 
 
 class EventOut(BaseModel):
@@ -78,6 +80,8 @@ def proposal_out(p: Proposal) -> ProposalOut:
         duration_minutes=p.task.duration_minutes,
         start_time=from_db_to_vn(p.start_time).isoformat(), end_time=from_db_to_vn(p.end_time).isoformat(),
         rationale=p.rationale, status=p.status.value, extra_slots=p.extra_slots_json or [],
+        task_priority=p.task.priority,
+        task_deadline=p.task.deadline,
     )
 
 
@@ -119,6 +123,14 @@ def _run(db: Session, fn, *args):
 def list_pending(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     """suggested slots not yet accepted or rejected; the calendar draws them apart from real events."""
     return [proposal_out(p) for p in svc.list_pending_proposals(db, user.id)]
+
+
+@router.post("/abandon-pending")
+def abandon_pending(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    """abandon all currently open PROPOSED drafts when the user dismisses the batch preview."""
+    count = abandon_pending_proposals(db, user.id)
+    db.commit()
+    return {"abandoned": count}
 
 
 @router.get("/{proposal_id}", response_model=ProposalOut)

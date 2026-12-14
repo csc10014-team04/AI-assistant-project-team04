@@ -1882,6 +1882,37 @@ def test_priority_queue_no_ai_infer_and_optional_deadline(client):
     assert by_title["Task soon"]["end_time"][:10] <= dl_soon
     assert by_title["Task later"]["end_time"][:10] <= dl_later
 
+    # 4. GET /api/v1/proposals exposes task_priority & task_deadline, and PATCH rejects moving past deadline
+    pending_props = client.get("/api/v1/proposals", headers=u["h"]).json()
+    soon_prop = next(p for p in pending_props if p["task_title"] == "Task soon")
+    assert soon_prop["task_priority"] == 2
+    assert soon_prop["task_deadline"] == dl_soon
+
+    past_dl_day = (today + timedelta(days=5)).isoformat()
+    move_past = client.patch(
+        f"/api/v1/proposals/{soon_prop['id']}",
+        headers=u["h"],
+        json={
+            "start_time": f"{past_dl_day}T10:00:00+07:00",
+            "end_time": f"{past_dl_day}T11:00:00+07:00",
+        },
+    )
+    assert move_past.status_code == 422
+
+    # 5. POST /api/v1/proposals/abandon-pending clears unconfirmed suggestions cleanly
+    ab = client.post("/api/v1/proposals/abandon-pending", headers=u["h"])
+    assert ab.status_code == 200 and ab.json()["abandoned"] >= 1
+    assert client.get("/api/v1/proposals", headers=u["h"]).json() == []
+
+    # 6. PATCH /api/v1/tasks/{id} can edit and clear deadline while keeping priority intact
+    tid = b_no_dl["id"]
+    upd_dl = client.patch(f"/api/v1/tasks/{tid}", headers=u["h"], json={"deadline": dl_later})
+    assert upd_dl.status_code == 200
+    assert upd_dl.json()["deadline"] == dl_later and upd_dl.json()["priority"] == 3
+    clr_dl = client.patch(f"/api/v1/tasks/{tid}", headers=u["h"], json={"deadline": None})
+    assert clr_dl.status_code == 200
+    assert clr_dl.json()["deadline"] is None and clr_dl.json()["priority"] == 3
+
 
 def test_academic_structure_chunking_bm25_cache_and_e5_skip_translation(tmp_path, monkeypatch):
     # 1. structure-aware chunking isolates chapters, keeps short sections whole, and adds contextual headers

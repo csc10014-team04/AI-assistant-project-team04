@@ -997,6 +997,10 @@ class APIClient:
         self._request(f"/api/v1/proposals/{proposal_id}/unsplit", method="POST",
                       on_success=on_success, on_failure=on_failure, on_error=on_error)
 
+    def abandon_pending_proposals(self, on_success=None, on_failure=None, on_error=None):
+        self._request("/api/v1/proposals/abandon-pending", method="POST", payload={},
+                      on_success=on_success, on_failure=on_failure, on_error=on_error)
+
     def create_manual_event(self, title, duration_minutes, slot_start, slot_end, on_success, on_failure, on_error):
         payload = {"title": title, "duration_minutes": duration_minutes,
                    "slot_start": slot_start, "slot_end": slot_end}
@@ -1024,6 +1028,16 @@ class APIClient:
     def update_task_priority(self, task_id, priority, on_success=None, on_failure=None, on_error=None):
         self._request(f"/api/v1/tasks/{task_id}", method="PATCH", payload={"priority": int(priority)},
                       on_success=on_success, on_failure=on_failure, on_error=on_error)
+
+    def update_task_deadline(self, task_id, deadline, on_success=None, on_failure=None, on_error=None):
+        self._request(
+            f"/api/v1/tasks/{task_id}",
+            method="PATCH",
+            payload={"deadline": str(deadline) if deadline else None},
+            on_success=on_success,
+            on_failure=on_failure,
+            on_error=on_error,
+        )
 
     def delete_task(self, task_id, on_success=None, on_failure=None, on_error=None):
         self._request(f"/api/v1/tasks/{task_id}", method="DELETE",
