@@ -2011,6 +2011,61 @@ def test_academic_structure_chunking_bm25_cache_and_e5_skip_translation(tmp_path
     assert reranked[0].score > 0.9
 
 
+def test_bootstrap_rebuilds_corrupted_or_legacy_encrypted_academic_idx(tmp_path, monkeypatch):
+    import importlib
+    import main as main_mod
+    from services import search_engine
+
+    uniinfo_dir = tmp_path / "UniInfo"
+    crawler_dir = tmp_path / "crawler"
+    kb_dir = tmp_path / "academic_kb"
+    uniinfo_dir.mkdir()
+    crawler_dir.mkdir()
+    kb_dir.mkdir()
+
+    # simulate an unreadable legacy Fernet-encrypted or corrupted owner_0.idx on disk
+    idx_file = kb_dir / f"owner_{search_engine.ACADEMIC_KB_OWNER_ID}.idx"
+    idx_file.write_text("gAAAAABlegacy_encrypted_payload_cannot_json_decode", encoding="utf-8")
+
+    # minimal stub loader scripts inside tmp crawler_dir
+    (crawler_dir / "kb_load.py").write_text(
+        "def load(db, uniinfo_dir, approve=True):\n    return {}\n",
+        encoding="utf-8",
+    )
+    (crawler_dir / "load_into_backend_kb.py").write_text(
+        "def load(uniinfo_dir, rebuild=False):\n"
+        "    (uniinfo_dir.parent / 'rebuilt.flag').write_text(str(rebuild), encoding='utf-8')\n"
+        "    return {'pages': 1, 'chunks': 2, 'failed': []}\n",
+        encoding="utf-8",
+    )
+
+    monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
+    monkeypatch.setenv("AUTO_SEED_ACADEMIC_KB", "1")
+    monkeypatch.setattr(main_mod, "_academic_seed_dirs", lambda _p: (uniinfo_dir, crawler_dir))
+    monkeypatch.setattr(search_engine, "_get_academic_kb_dir", lambda _d=None: kb_dir)
+    monkeypatch.setattr(main_mod.KbBase.metadata, "create_all", lambda **_kw: None)
+
+    class _DummySession:
+        def __init__(self, *_a, **_kw):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_a):
+            return False
+
+        def scalar(self, *_a, **_kw):
+            return 1  # skip SQL kb_* load, exercise vector recovery check
+
+    monkeypatch.setattr(main_mod, "Session", _DummySession)
+    importlib.invalidate_caches()
+    main_mod._bootstrap_academic_kb_if_empty()
+
+    flag = tmp_path / "rebuilt.flag"
+    assert flag.is_file() and flag.read_text(encoding="utf-8") == "True"
+
+
 
 
 

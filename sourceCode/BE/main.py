@@ -159,9 +159,11 @@ def _bootstrap_academic_kb_if_empty() -> None:
         idx_path = kb_dir / f"owner_{search_engine_svc.ACADEMIC_KB_OWNER_ID}.idx"
         needs_vec_upgrade = not idx_path.is_file()
         if not needs_vec_upgrade:
-            needs_vec_upgrade = rag_svc.VectorIndex(
-                search_engine_svc.ACADEMIC_KB_OWNER_ID, directory=kb_dir
-            ).has_sources_matching(lambda s: not s.startswith(("http://", "https://")) and s.endswith(".md"))
+            existing_idx = rag_svc.VectorIndex(search_engine_svc.ACADEMIC_KB_OWNER_ID, directory=kb_dir)
+            # also rebuild when an unreadable/legacy-encrypted or empty file reset to 0 items
+            needs_vec_upgrade = len(existing_idx) == 0 or existing_idx.has_sources_matching(
+                lambda s: not s.startswith(("http://", "https://")) and s.endswith(".md")
+            )
         if needs_vec_upgrade:
             vec_mod = _load_script("load_into_backend_kb")
             if vec_mod is not None:
