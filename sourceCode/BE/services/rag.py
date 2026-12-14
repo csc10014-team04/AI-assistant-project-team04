@@ -782,6 +782,28 @@ def is_academic_e5_active(owner_id: int, directory: Path | None = None) -> bool:
     return VectorIndex(owner_id, directory).uses_dense_model()
 
 
+def warmup_academic_models(owner_id: int = 0, directory: Path | None = None) -> dict[str, bool | int]:
+    """preload owner_0.idx, BM25, E5 embedder, and Cross-Encoder into RAM to avoid first-query cold start."""
+    idx = VectorIndex(owner_id, directory)
+    embedder = _get_academic_embedder()
+    if embedder is not None:
+        try:
+            embedder.encode(["query: warmup"], normalize_embeddings=True)
+        except Exception:
+            pass
+    reranker = _get_academic_reranker()
+    if reranker is not None:
+        try:
+            reranker.predict([("warmup", "warmup")])
+        except Exception:
+            pass
+    return {
+        "chunks": len(idx),
+        "e5_loaded": embedder is not None,
+        "reranker_loaded": reranker is not None,
+    }
+
+
 def retrieve_bm25(
     owner_id: int,
     query: str,
