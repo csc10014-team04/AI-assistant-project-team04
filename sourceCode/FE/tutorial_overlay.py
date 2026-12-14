@@ -493,6 +493,18 @@ class SpotlightTutorialOverlay(FloatLayout):
         y2 = min(H, max(b[3] for b in boxes) + pad)
         return (x1, y1, max(0, x2 - x1), max(0, y2 - y1))
 
+    @staticmethod
+    def _layout_tree(widget):
+        if widget is None:
+            return
+        if hasattr(widget, "do_layout"):
+            try:
+                widget.do_layout()
+            except Exception:
+                pass
+        for child in getattr(widget, "children", ()):
+            SpotlightTutorialOverlay._layout_tree(child)
+
     def _force_targets_layout(self):
         app = MDApp.get_running_app()
         root = getattr(app, "root", None)
@@ -501,23 +513,15 @@ class SpotlightTutorialOverlay(FloatLayout):
                 root.do_layout()
                 curr_scr = getattr(root, "current_screen", None)
                 if curr_scr is not None:
-                    curr_scr.do_layout()
+                    curr_scr.pos = root.pos
+                    curr_scr.size = root.size
+                    self._layout_tree(curr_scr)
             except Exception:
                 pass
-        for group in (self._current_targets, *self._extra_targets):
-            if not group:
-                continue
-            items = group if isinstance(group, (list, tuple)) else [group]
-            for w in items:
-                if w is None:
-                    continue
-                try:
-                    if w.parent is not None and hasattr(w.parent, "do_layout"):
-                        w.parent.do_layout()
-                    if hasattr(w, "do_layout"):
-                        w.do_layout()
-                except Exception:
-                    pass
+        if self._active_modal is not None:
+            self._layout_tree(self._active_modal)
+        if self.sidebar is not None and self.sidebar.parent is not None:
+            self._layout_tree(self.sidebar)
 
     def _apply_spotlight_current(self):
         self._force_targets_layout()
