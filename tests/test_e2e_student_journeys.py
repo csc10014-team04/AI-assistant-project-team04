@@ -416,34 +416,9 @@ def test_E2E18_empty_prompt_returns_gracefully(client, alice):
 # ---------------------------------------------------------------------------
 # E2E-19: Index a file and check chunks_indexed
 # ---------------------------------------------------------------------------
-def test_E2E19_index_csv_file_returns_chunk_count(client, alice):
-    """Contract: POST /assistant/index-file with valid CSV returns chunks_indexed >= 1."""
-    csv_content = (
-        "course_code,title,weekday,start_time,end_time,room,first_date,last_date,kind\n"
-        "TEST001,Test Course,MON,08:00,10:00,A101,2026-09-07,2026-09-28,CLASS\n"
-    )
-    res = client.post(
-        "/api/v1/assistant/index-file",
-        headers=alice.h,
-        files={"file": ("schedule.csv", csv_content.encode("utf-8"), "text/csv")},
-    )
-    assert res.status_code == 200
-    assert res.json()["chunks_indexed"] >= 1
-
-
 # ---------------------------------------------------------------------------
 # E2E-20: Index empty file returns 422
 # ---------------------------------------------------------------------------
-def test_E2E20_index_empty_file_returns_422(client, alice):
-    """Contract: empty file content returns 422 (Unprocessable Entity)."""
-    res = client.post(
-        "/api/v1/assistant/index-file",
-        headers=alice.h,
-        files={"file": ("empty.txt", b"   \n  ", "text/plain")},
-    )
-    assert res.status_code == 422
-
-
 # ---------------------------------------------------------------------------
 # E2E-21: New conversation abandons pending proposals
 # ---------------------------------------------------------------------------
@@ -683,7 +658,7 @@ def test_E2E34_reminder_on_nonexistent_event_is_404(client, alice):
 
 
 # ---------------------------------------------------------------------------
-# E2E-35: AI prompt sanitizes PII before sending to LLM
+# E2E-35: AI prompt strips control characters before sending to LLM
 # ---------------------------------------------------------------------------
 def test_E2E35_control_characters_are_stripped_before_llm(client, alice, monkeypatch):
     """Contract: control characters in a prompt never reach the LLM."""

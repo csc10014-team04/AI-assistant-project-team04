@@ -26,6 +26,7 @@ CREATE DATABASE IF NOT EXISTS university_assistant
     COLLATE utf8mb4_unicode_ci;
 
 USE university_assistant;
+SET NAMES utf8mb4;
 
 -- 1. WHERE THE DATA CAME FROM
 

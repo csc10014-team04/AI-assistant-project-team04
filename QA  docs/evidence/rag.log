@@ -1,0 +1,39 @@
+﻿...
+[rag] 72 answerable queries over 2 corpora (A timetable 24 chunks, B regulations 20 chunks)
+group         n   Hit@1   Hit@3   Rec@3     MRR  nDCG@3
+exact        33    0.97    1.00    1.00    0.98    0.99
+code          5    0.80    1.00    1.00    0.87    0.90
+room          6    1.00    1.00    1.00    1.00    1.00
+noaccent     13    0.92    1.00    1.00    0.95    0.96
+weekday       6    0.17    0.83    0.37    0.44    0.37
+paraphrase    9    0.67    0.89    0.83    0.76    0.75
+ALL          72    0.85    0.97    0.93    0.90    0.90
+Hit@1 = 61/72 = 84.7%  Wilson 95% CI [74.7%, 91.2%]
+queries with the right chunk NOT in top 3 (2):
+   [A/weekday] 'môn học thứ 7 buổi sáng'  wanted=['T11', 'T23']  got=['T12', 'T01', 'T19']  top_score=0.25
+   [B/paraphrase] 'làm sao để được miễn học phí'  wanted=['R11']  got=['R05', 'R09', 'R02']  top_score=0.41
+....
+[rag] out-of-scope rejected: 20/24 = 83.3% (MIN_SCORE=0.22)
+   answered although out of scope: ('B', 'thời tiết hôm nay thế nào', 0.23, 'R09')
+   answered although out of scope: ('B', 'công thức tính đạo hàm', 0.29, 'R02')
+   answered although out of scope: ('B', 'lương lập trình viên ở Mỹ', 0.29, 'R18')
+   answered although out of scope: ('B', 'kể chuyện cười', 0.24, 'R10')
+[rag] answerable queries wrongly rejected (top score < 0.22): 2/72
+   'thứ 5 buổi sáng' top_score=0.20
+   'mã CSC20003' top_score=0.18
+[rag] threshold sweep   min_score  out-of-scope rejected  answerable wrongly rejected
+                              0.12                   29%                          0%
+                              0.15                   50%                          0%
+                              0.20                   83%                          3%
+                              0.25                   92%                          7%
+                              0.30                  100%                         17%
+                              0.35                  100%                         33%
+                              0.40                  100%                         42%
+..
+============================== warnings summary ===============================
+.venv\Lib\site-packages\starlette\testclient.py:37
+  C:\Users\LOQ\Downloads\HarryLearnCoding-86\University team\AI-assistant-project-team04\.venv\Lib\site-packages\starlette\testclient.py:37: DeprecationWarning: The anyio.abc.BlockingPortal alias is deprecated, use anyio.from_thread.BlockingPortal instead.
+    _PortalFactoryType = typing.Callable[[], typing.ContextManager[anyio.abc.BlockingPortal]]
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+9 passed, 1 warning in 1.52s

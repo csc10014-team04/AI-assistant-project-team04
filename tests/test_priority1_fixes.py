@@ -35,12 +35,28 @@ def _ask(client, user, prompt):
     return res.json()
 
 
-def test_P1F01_a_rejected_task_is_not_proposed_again(client, alice):
+def test_P1F01_a_rejected_queued_task_is_offered_again_on_the_next_round(client, alice):
+    """Rejecting drops that draft only; the task stays in the AUTO-SCHEDULE queue (changed in 9dca5c5)."""
     rejected, kept = _new_task(client, alice, "Rejected one"), _new_task(client, alice, "Other one")
     first = {p["task_id"]: p["id"] for p in _schedule(client, alice)}
     assert client.post(f"{PROPOSALS}/{first[rejected]}/reject", headers=alice.h).status_code == 200
-    for _ in range(2):  # a pending proposal of another task is still re-planned on every round
-        assert [p["task_id"] for p in _schedule(client, alice)] == [kept]
+    again = {p["task_id"]: p["id"] for p in _schedule(client, alice)}
+    assert set(again) == {rejected, kept}
+    assert again[rejected] != first[rejected]
+
+
+@pytest.mark.xfail(strict=True, reason="open bug: request-slot with a new title leaves the old task in the queue")
+def test_P1F01b_renaming_a_draft_does_not_bring_the_old_task_back(client, alice):
+    _new_task(client, alice, "Old name")
+    draft = _schedule(client, alice)[0]
+    later = timedelta(days=1)
+    res = client.post(f"{PROPOSALS}/{draft['id']}/request-slot", headers=alice.h, json={
+        "title": "New name",
+        "start_time": (datetime.fromisoformat(draft["start_time"]) + later).isoformat(),
+        "end_time": (datetime.fromisoformat(draft["end_time"]) + later).isoformat()})
+    assert res.status_code == 200, res.text
+    assert client.post(f"{PROPOSALS}/{res.json()['id']}/confirm", headers=alice.h).status_code == 200
+    assert [p["task_title"] for p in _schedule(client, alice)] == []
 
 
 @pytest.mark.parametrize("action", ["confirm", "patch"])

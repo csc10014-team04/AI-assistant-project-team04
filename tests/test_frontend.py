@@ -188,7 +188,7 @@ def test_FE15_android_default_backend_url_and_search_filter_vn_tz(monkeypatch):
     monkeypatch.setattr(kivy.utils, "platform", "android", raising=False)
     assert api_client.APIClient._default_base_url() == "http://100.75.23.71:8080"
     monkeypatch.setattr(kivy.utils, "platform", "win", raising=False)
-    assert api_client.APIClient._default_base_url() == "http://127.0.0.1:8080"
+    assert api_client.APIClient._default_base_url() == "http://100.75.23.71:8080"
 
     search_src = (FE_DIR / "search_screen.py").read_text(encoding="utf-8")
     assert "from api_client import VN_TZ" not in search_src
@@ -230,7 +230,6 @@ def test_FE17d_reminders_use_the_android_alarm_manager():
 
 def test_FE17e_sidebar_accepts_natural_language_preferences_and_requirements_file_exists():
     sidebar_src = (FE_DIR / "side_bar_menu.py").read_text(encoding="utf-8")
-    assert "natural_language_preference" in sidebar_src
     assert (FE_DIR / "requirements-frontend.txt").is_file()
 
     

@@ -1,7 +1,7 @@
 import json
 import time as py_time
 import uuid
-from datetime import date, datetime, time, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from pathlib import Path
 
 import httpx
@@ -369,6 +369,7 @@ def test_b08_b09_b12_b15_security_rag_and_deadlock_fixes(monkeypatch, tmp_path):
     # b-08: production mode refuses default jwt secret
     monkeypatch.setenv("APP_ENV", "production")
     monkeypatch.delenv("JWT_SECRET_KEY", raising=False)
+    monkeypatch.setattr(security, "JWT_SECRET_KEY", security._DEFAULT_JWT_SECRET)
     with pytest.raises(RuntimeError):
         security.validate_security_config()
 
@@ -1226,6 +1227,8 @@ def test_reschedule_title_change_and_patch_proposal(client, db_session):
     from services.nlu import NluResult
 
     u = _register(client, "resched_patch")
+    d = datetime.now(VN_TZ).date() + timedelta(days=7)
+    day = d.isoformat()
     # add a hard CLASS event on 2026-12-10 09:00-11:00 +07:00
     cls_res = client.post(
         "/api/v1/events",
@@ -1233,22 +1236,22 @@ def test_reschedule_title_change_and_patch_proposal(client, db_session):
         json={
             "title": "Operating Systems",
             "kind": "CLASS",
-            "start_time": "2026-12-10T09:00:00+07:00",
-            "end_time": "2026-12-10T11:00:00+07:00",
+            "start_time": f"{day}T09:00:00+07:00",
+            "end_time": f"{day}T11:00:00+07:00",
             "is_hard": True,
         },
     )
     assert cls_res.status_code in (200, 201), cls_res.text
 
-    now = datetime(2026, 12, 9, 8, 0, tzinfo=VN_TZ)
+    now = datetime.combine(d - timedelta(days=1), time(8, 0), tzinfo=VN_TZ)
     base_nlu = NluResult(
         intent="schedule_task",
         title="play basketball",
         duration_minutes=90,
         requested_start="13:00",
         requested_end="14:30",
-        window_start=datetime(2026, 12, 10, 0, 0, tzinfo=VN_TZ).date(),
-        window_end=datetime(2026, 12, 10, 0, 0, tzinfo=VN_TZ).date(),
+        window_start=d,
+        window_end=d,
         date_assumed=False,
     )
     parent = proposal_svc.create_proposal(
@@ -1266,16 +1269,16 @@ def test_reschedule_title_change_and_patch_proposal(client, db_session):
     assert patch_title.status_code == 200, patch_title.text
     p_body = patch_title.json()
     assert p_body["task_title"] == "play badminton"
-    assert p_body["start_time"].startswith("2026-12-10T13:00:00")
-    assert p_body["end_time"].startswith("2026-12-10T14:30:00")
+    assert p_body["start_time"].startswith(f"{day}T13:00:00")
+    assert p_body["end_time"].startswith(f"{day}T14:30:00")
 
     # 2. PATCH editing time into hard CLASS conflict returns 409
     patch_clash = client.patch(
         f"/api/v1/proposals/{parent.id}",
         headers=u["h"],
         json={
-            "start_time": "2026-12-10T09:30:00+07:00",
-            "end_time": "2026-12-10T10:30:00+07:00",
+            "start_time": f"{day}T09:30:00+07:00",
+            "end_time": f"{day}T10:30:00+07:00",
         },
     )
     assert patch_clash.status_code == 409
@@ -1286,15 +1289,15 @@ def test_reschedule_title_change_and_patch_proposal(client, db_session):
         headers=u["h"],
         json={
             "title": "play badminton singles",
-            "start_time": "2026-12-10T15:00:00+07:00",
-            "end_time": "2026-12-10T17:00:00+07:00",
+            "start_time": f"{day}T15:00:00+07:00",
+            "end_time": f"{day}T17:00:00+07:00",
         },
     )
     assert patch_ok.status_code == 200, patch_ok.text
     ok_body = patch_ok.json()
     assert ok_body["task_title"] == "play badminton singles"
     assert ok_body["duration_minutes"] == 120
-    assert ok_body["start_time"].startswith("2026-12-10T15:00:00")
+    assert ok_body["start_time"].startswith(f"{day}T15:00:00")
 
     # 4. Conversational reschedule changing title only keeps parent start/end time (no slot push-down)
     child = proposal_svc.create_proposal(
@@ -1318,8 +1321,8 @@ def test_reschedule_title_change_and_patch_proposal(client, db_session):
         headers=u["h"],
         json={
             "title": "play tennis",
-            "start_time": "2026-12-10T09:30:00+07:00",
-            "end_time": "2026-12-10T10:30:00+07:00",
+            "start_time": f"{day}T09:30:00+07:00",
+            "end_time": f"{day}T10:30:00+07:00",
         },
     )
     assert conflict_req.status_code == 409
@@ -1330,8 +1333,8 @@ def test_reschedule_title_change_and_patch_proposal(client, db_session):
         headers=u["h"],
         json={
             "title": "play tennis",
-            "start_time": "2026-12-10T18:30:00+07:00",
-            "end_time": "2026-12-10T20:00:00+07:00",
+            "start_time": f"{day}T18:30:00+07:00",
+            "end_time": f"{day}T20:00:00+07:00",
         },
     )
     assert ok_req.status_code == 200, ok_req.text
@@ -1339,7 +1342,7 @@ def test_reschedule_title_change_and_patch_proposal(client, db_session):
     assert req_body["parent_id"] == child.id
     assert req_body["task_title"] == "play tennis"
     assert req_body["duration_minutes"] == 90
-    assert req_body["start_time"].startswith("2026-12-10T18:30:00")
+    assert req_body["start_time"].startswith(f"{day}T18:30:00")
     assert "no conflicts" in req_body["rationale"]
     assert client.get(f"/api/v1/proposals/{child.id}", headers=u["h"]).json()["status"] == "RESCHEDULED"
 
@@ -1351,8 +1354,8 @@ def test_reschedule_title_change_and_patch_proposal(client, db_session):
         headers=u["h"],
         json={
             "title": "play tennis",
-            "start_time": "2026-12-10T18:30:00+07:00",
-            "end_time": "2026-12-10T20:00:00+07:00",
+            "start_time": f"{day}T18:30:00+07:00",
+            "end_time": f"{day}T20:00:00+07:00",
         },
     )
     assert abandoned_req.status_code == 409

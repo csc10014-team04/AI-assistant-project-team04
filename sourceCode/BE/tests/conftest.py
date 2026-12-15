@@ -18,6 +18,7 @@ BE_ROOT_DIR = Path(__file__).resolve().parent.parent
 if str(BE_ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(BE_ROOT_DIR))
 
+import main  # noqa: E402
 from database import ensure_schema_compatibility, get_db, resolve_database_url  # noqa: E402
 from main import app  # noqa: E402
 from models import Base  # noqa: E402
@@ -130,13 +131,17 @@ def db_session(mysql_engine: Engine) -> Generator[Session, None, None]:
 
 
 @pytest.fixture()
-def client(db_session: Session) -> Generator[TestClient, None, None]:
+def client(db_session: Session, monkeypatch) -> Generator[TestClient, None, None]:
     """
     input: db_session (Session) bound to the isolated mysql transaction of current test.
     core logic: override fastapi get_db dependency so all HTTP endpoints share db_session.
     output: generator yielding a FastAPI TestClient wired to real mysql 8.0.
     typical flow: set dependency_overrides[get_db] -> yield TestClient(app) -> clear overrides.
     """
+    # startup runs create_all + the schema guard on main.engine (the developer's MySQL on 3307): keep tests off it,
+    # and do not wait ~4 s per refused connection when Docker is stopped
+    monkeypatch.setattr(main, "engine", _sqlite_fallback_engine())
+
     def _override_get_db() -> Generator[Session, None, None]:
         yield db_session
 

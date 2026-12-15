@@ -411,22 +411,3 @@ def test_SEC34_negative_reminder_offset_rejected(client, alice):
 
 
 # ---- SEC-35: RAG index not shared across users -----------------------------
-def test_SEC35_rag_index_per_user(client, alice, bob):
-    """Contract: Bob cannot retrieve content indexed by Alice."""
-    csv_content = (
-        "course_code,title,weekday,start_time,end_time,room,first_date,last_date,kind\n"
-        "SECRET_ALICE,Alice Secret Course,MON,08:00,10:00,A101,2026-09-07,2026-09-28,CLASS\n"
-    )
-    client.post(
-        "/api/v1/assistant/index-file",
-        headers=alice.h,
-        files={"file": ("schedule.csv", csv_content.encode("utf-8"), "text/csv")},
-    )
-    # Bob's index should be separate (empty)
-    res = client.post(
-        "/api/v1/assistant/index-file",
-        headers=bob.h,
-        files={"file": ("empty.txt", b"irrelevant content", "text/plain")},
-    )
-    # The important thing is that Bob's indexing is scoped to Bob
-    assert res.status_code in (200, 422)

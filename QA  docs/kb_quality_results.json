@@ -1,5 +1,5 @@
 {
-  "measured_at": "2026-11-19T20:57:38",
+  "measured_at": "2026-12-13T19:38:09",
   "tables": {
     "kb_sources": {
       "rows": 146,
@@ -12,19 +12,19 @@
     "kb_departments": {
       "rows": 13,
       "review_status": {
-        "PENDING": 13
+        "APPROVED": 13
       }
     },
     "kb_lecturers": {
       "rows": 340,
       "review_status": {
-        "PENDING": 340
+        "APPROVED": 340
       }
     },
     "kb_programs": {
       "rows": 17,
       "review_status": {
-        "PENDING": 17
+        "APPROVED": 17
       }
     },
     "kb_courses": {
@@ -38,7 +38,7 @@
     "kb_achievements": {
       "rows": 453,
       "review_status": {
-        "PENDING": 453
+        "APPROVED": 453
       }
     }
   },
@@ -146,10 +146,12 @@
     "privacy_contact_leaks": {},
     "grounding": {
       "kb_lecturers": {
-        "found": 340,
+        "found": 339,
         "checked": 340,
         "source_file_missing": 0,
-        "examples_not_found": []
+        "examples_not_found": [
+          "Nguyễn Tuấn Nam"
+        ]
       },
       "kb_programs": {
         "found": 9,
@@ -173,7 +175,7 @@
     "currentness": {
       "oldest_fetch": "2026-11-09 00:04:51",
       "newest_fetch": "2026-11-09 01:15:01",
-      "newest_age_days": 10
+      "newest_age_days": 34
     },
     "coverage": {
       "pages_per_site": {
