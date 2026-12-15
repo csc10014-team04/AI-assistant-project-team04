@@ -470,10 +470,8 @@ class SearchScreen(MDScreen):
                 orientation='horizontal',
                 size_hint_x=None,
                 width=min(dp(440), Window.width * 0.9),
-                pos_hint={"center_x": 0.5},
                 spacing=dp(10)
             )
-            mode_bar_outer.add_widget(Widget(size_hint_x=1))
             mode_bar_outer.add_widget(mode_bar)
             mode_bar_outer.add_widget(Widget(size_hint_x=1))
         else:

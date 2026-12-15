@@ -1885,6 +1885,37 @@ def test_priority_queue_no_ai_infer_and_optional_deadline(client):
     assert by_title["Task soon"]["end_time"][:10] <= dl_soon
     assert by_title["Task later"]["end_time"][:10] <= dl_later
 
+    # 4. GET /api/v1/proposals exposes task_priority & task_deadline, and PATCH rejects moving past deadline
+    pending_props = client.get("/api/v1/proposals", headers=u["h"]).json()
+    soon_prop = next(p for p in pending_props if p["task_title"] == "Task soon")
+    assert soon_prop["task_priority"] == 2
+    assert soon_prop["task_deadline"] == dl_soon
+
+    past_dl_day = (today + timedelta(days=5)).isoformat()
+    move_past = client.patch(
+        f"/api/v1/proposals/{soon_prop['id']}",
+        headers=u["h"],
+        json={
+            "start_time": f"{past_dl_day}T10:00:00+07:00",
+            "end_time": f"{past_dl_day}T11:00:00+07:00",
+        },
+    )
+    assert move_past.status_code == 422
+
+    # 5. POST /api/v1/proposals/abandon-pending clears unconfirmed suggestions cleanly
+    ab = client.post("/api/v1/proposals/abandon-pending", headers=u["h"])
+    assert ab.status_code == 200 and ab.json()["abandoned"] >= 1
+    assert client.get("/api/v1/proposals", headers=u["h"]).json() == []
+
+    # 6. PATCH /api/v1/tasks/{id} can edit and clear deadline while keeping priority intact
+    tid = b_no_dl["id"]
+    upd_dl = client.patch(f"/api/v1/tasks/{tid}", headers=u["h"], json={"deadline": dl_later})
+    assert upd_dl.status_code == 200
+    assert upd_dl.json()["deadline"] == dl_later and upd_dl.json()["priority"] == 3
+    clr_dl = client.patch(f"/api/v1/tasks/{tid}", headers=u["h"], json={"deadline": None})
+    assert clr_dl.status_code == 200
+    assert clr_dl.json()["deadline"] is None and clr_dl.json()["priority"] == 3
+
 
 def test_academic_structure_chunking_bm25_cache_and_e5_skip_translation(tmp_path, monkeypatch):
     # 1. structure-aware chunking isolates chapters, keeps short sections whole, and adds contextual headers
@@ -2012,6 +2043,234 @@ def test_academic_structure_chunking_bm25_cache_and_e5_skip_translation(tmp_path
     assert len(reranked) == 3
     assert "138 tín chỉ" in reranked[0].text
     assert reranked[0].score > 0.9
+
+
+def test_bootstrap_rebuilds_corrupted_or_legacy_encrypted_academic_idx(tmp_path, monkeypatch):
+    import importlib
+    import main as main_mod
+    from services import search_engine
+
+    uniinfo_dir = tmp_path / "UniInfo"
+    crawler_dir = tmp_path / "crawler"
+    kb_dir = tmp_path / "academic_kb"
+    uniinfo_dir.mkdir()
+    crawler_dir.mkdir()
+    kb_dir.mkdir()
+
+    # simulate an unreadable legacy Fernet-encrypted or corrupted owner_0.idx on disk
+    idx_file = kb_dir / f"owner_{search_engine.ACADEMIC_KB_OWNER_ID}.idx"
+    idx_file.write_text("gAAAAABlegacy_encrypted_payload_cannot_json_decode", encoding="utf-8")
+
+    # minimal stub loader scripts inside tmp crawler_dir
+    (crawler_dir / "kb_load.py").write_text(
+        "def load(db, uniinfo_dir, approve=True):\n    return {}\n",
+        encoding="utf-8",
+    )
+    (crawler_dir / "load_into_backend_kb.py").write_text(
+        "def load(uniinfo_dir, rebuild=False):\n"
+        "    (uniinfo_dir.parent / 'rebuilt.flag').write_text(str(rebuild), encoding='utf-8')\n"
+        "    return {'pages': 1, 'chunks': 2, 'failed': []}\n",
+        encoding="utf-8",
+    )
+
+    monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
+    monkeypatch.setenv("AUTO_SEED_ACADEMIC_KB", "1")
+    monkeypatch.setattr(main_mod, "_academic_seed_dirs", lambda _p: (uniinfo_dir, crawler_dir))
+    monkeypatch.setattr(search_engine, "_get_academic_kb_dir", lambda _d=None: kb_dir)
+    monkeypatch.setattr(main_mod.KbBase.metadata, "create_all", lambda **_kw: None)
+
+    class _DummySession:
+        def __init__(self, *_a, **_kw):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_a):
+            return False
+
+        def scalar(self, *_a, **_kw):
+            return 1  # skip SQL kb_* load, exercise vector recovery check
+
+    monkeypatch.setattr(main_mod, "Session", _DummySession)
+    importlib.invalidate_caches()
+    main_mod._bootstrap_academic_kb_if_empty()
+
+    flag = tmp_path / "rebuilt.flag"
+    assert flag.is_file() and flag.read_text(encoding="utf-8") == "True"
+
+
+def test_consistency_fixes_backlog_reject_deadline_unsplit_patch_and_ce_floor(client, db_session, monkeypatch):
+    from datetime import date, datetime, time, timedelta
+    from database import VN_TZ
+    from models import UserPreference
+    from services import rag, search_engine
+    from sqlalchemy import select
+
+    u = _register(client, "consist_fix_u")
+    today = datetime.now(VN_TZ).date()
+    d_target = today + timedelta(days=2)
+    dl = d_target
+
+    # 1. Queued task stays schedulable after its preview draft is removed (rejected)
+    t_res = client.post(
+        "/api/v1/tasks",
+        headers=u["h"],
+        json={"title": "Queued Essay", "duration_minutes": 60, "priority": 1, "deadline": dl.isoformat()},
+    )
+    assert t_res.status_code == 201, t_res.text
+    task_id = t_res.json()["id"]
+
+    s1 = client.post(
+        "/api/v1/tasks/schedule",
+        headers=u["h"],
+        json={"window_start": d_target.isoformat(), "window_end": d_target.isoformat()},
+    )
+    assert s1.status_code == 200, s1.text
+    assert len(s1.json()["proposals"]) == 1
+    prop_id = s1.json()["proposals"][0]["id"]
+
+    rej = client.post(f"/api/v1/proposals/{prop_id}/reject", headers=u["h"])
+    assert rej.status_code == 200, rej.text
+
+    s2 = client.post(
+        "/api/v1/tasks/schedule",
+        headers=u["h"],
+        json={"window_start": d_target.isoformat(), "window_end": d_target.isoformat()},
+    )
+    assert s2.status_code == 200, s2.text
+    assert len(s2.json()["proposals"]) == 1
+    prop2_id = s2.json()["proposals"][0]["id"]
+    assert s2.json()["proposals"][0]["task_id"] == task_id
+
+    # 2. request-slot rejects end_time beyond task deadline (422) and copies deadline on title change
+    after_dl_start = datetime.combine(dl + timedelta(days=1), time(9, 0), tzinfo=VN_TZ)
+    bad_req = client.post(
+        f"/api/v1/proposals/{prop2_id}/request-slot",
+        headers=u["h"],
+        json={
+            "start_time": after_dl_start.isoformat(),
+            "end_time": (after_dl_start + timedelta(minutes=60)).isoformat(),
+        },
+    )
+    assert bad_req.status_code == 422, bad_req.text
+
+    ok_req_start = datetime.combine(dl, time(10, 0), tzinfo=VN_TZ)
+    ok_req = client.post(
+        f"/api/v1/proposals/{prop2_id}/request-slot",
+        headers=u["h"],
+        json={
+            "title": "Queued Essay v2",
+            "start_time": ok_req_start.isoformat(),
+            "end_time": (ok_req_start + timedelta(minutes=60)).isoformat(),
+        },
+    )
+    assert ok_req.status_code == 200, ok_req.text
+    assert ok_req.json()["task_deadline"] == dl.isoformat()
+
+    # 3. PATCH /proposals/{id} preserves extra_slots_json on split proposals and rejects overlap
+    pref = db_session.scalar(select(UserPreference).where(UserPreference.user_id == u["id"]))
+    pref.max_block_minutes = 60
+    db_session.commit()
+
+    split_task = client.post(
+        "/api/v1/tasks",
+        headers=u["h"],
+        json={"title": "Split Draft Task", "duration_minutes": 120, "priority": 2, "deadline": (dl + timedelta(days=2)).isoformat()},
+    )
+    assert split_task.status_code == 201, split_task.text
+    s3 = client.post(
+        "/api/v1/tasks/schedule",
+        headers=u["h"],
+        json={"window_start": (dl + timedelta(days=1)).isoformat(), "window_end": (dl + timedelta(days=1)).isoformat()},
+    )
+    assert s3.status_code == 200, s3.text
+    split_props = [p for p in s3.json()["proposals"] if p["task_id"] == split_task.json()["id"]]
+    assert split_props and len(split_props[0]["extra_slots"]) >= 1
+    sp = split_props[0]
+    kept_extra_start = datetime.fromisoformat(sp["extra_slots"][0]["start_time"])
+
+    # Overlap with extra_slots must return 409
+    ov_patch = client.patch(
+        f"/api/v1/proposals/{sp['id']}",
+        headers=u["h"],
+        json={"start_time": kept_extra_start.isoformat(), "end_time": (kept_extra_start + timedelta(minutes=60)).isoformat()},
+    )
+    assert ov_patch.status_code == 409, ov_patch.text
+
+    # Non-overlapping move of block 0 preserves extra_slots
+    mv_start = datetime.combine(dl + timedelta(days=1), time(16, 0), tzinfo=VN_TZ)
+    ok_patch = client.patch(
+        f"/api/v1/proposals/{sp['id']}",
+        headers=u["h"],
+        json={"start_time": mv_start.isoformat(), "end_time": (mv_start + timedelta(minutes=60)).isoformat()},
+    )
+    assert ok_patch.status_code == 200, ok_patch.text
+    assert len(ok_patch.json()["extra_slots"]) == len(sp["extra_slots"])
+    assert ok_patch.json()["duration_minutes"] == sp["duration_minutes"]
+
+    # 4. _rank_academic_candidates filters < 0.05 noise for general queries, preserves direct_lookup
+    monkeypatch.setattr(rag, "rerank_academic_pairs", lambda _q, texts: [0.01, 0.85][: len(texts)])
+    h_low = rag.Hit(text="noise text", score=0.5, source="https://hcmus.edu.vn/a")
+    h_high = rag.Hit(text="tuition regulation", score=0.6, source="https://hcmus.edu.vn/b")
+    ranked_general = search_engine._rank_academic_candidates(
+        "tuition", [], [h_low, h_high], [], top_k=3, is_direct_lookup=False
+    )
+    assert [h.text for h in ranked_general] == ["tuition regulation"]
+
+    ranked_direct = search_engine._rank_academic_candidates(
+        "Giảng viên X", [h_low, h_high], [], [], top_k=3, is_direct_lookup=True
+    )
+    assert len(ranked_direct) == 2
+
+
+def test_startup_warmup_preloads_academic_index_and_models(tmp_path, monkeypatch):
+    import main as main_mod
+    from services import rag as rag_svc
+    from services import search_engine
+
+    import json
+
+    kb_dir = tmp_path / "academic_kb"
+    kb_dir.mkdir(parents=True)
+    (kb_dir / "owner_0.idx").write_text(
+        json.dumps([
+            {
+                "source": "https://hcmus.edu.vn/about",
+                "doc_title": "About",
+                "current_section": "Intro",
+                "embed_model": "intfloat/multilingual-e5-small",
+                "text": "[About > Intro]\nHCMUS academic regulations",
+                "vec": [0.1] * 4,
+            }
+        ]),
+        encoding="utf-8",
+    )
+
+    calls = []
+
+    class _FakeEmbedder:
+        def encode(self, texts, normalize_embeddings=True):
+            calls.append(("encode", tuple(texts), normalize_embeddings))
+            return [[0.1] * 384]
+
+    class _FakeReranker:
+        def predict(self, pairs):
+            calls.append(("predict", tuple(pairs)))
+            return [0.5]
+
+    monkeypatch.setattr(rag_svc, "_get_academic_embedder", lambda: _FakeEmbedder())
+    monkeypatch.setattr(rag_svc, "_get_academic_reranker", lambda: _FakeReranker())
+    monkeypatch.setattr(search_engine, "_get_academic_kb_dir", lambda _d=None: kb_dir)
+    monkeypatch.setattr(main_mod, "_bootstrap_academic_kb_if_empty", lambda: calls.append(("bootstrap",)))
+    monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
+    monkeypatch.setenv("AUTO_WARMUP_ACADEMIC_MODELS", "1")
+
+    main_mod._startup_academic_kb_and_warmup()
+
+    assert ("bootstrap",) in calls
+    assert any(c[0] == "encode" for c in calls)
+    assert any(c[0] == "predict" for c in calls)
 
 
 

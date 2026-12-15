@@ -51,6 +51,8 @@ def normalize(raw: dict) -> dict | None:
         "course_id": raw.get("course_id"),
         "task_id": raw.get("task_id"),
         "proposal_id": raw.get("proposal_id"),
+        "task_priority": raw.get("task_priority"),
+        "task_deadline": raw.get("task_deadline"),
     }
 
 
@@ -163,8 +165,15 @@ class EventStore:
             for proposal in result if isinstance(result, list) else []:
                 first = {"start_time": proposal.get("start_time"), "end_time": proposal.get("end_time")}
                 for slot in [first, *(proposal.get("extra_slots") or [])]:
-                    block = normalize({**slot, "title": proposal.get("task_title"), "kind": SUGGESTED,
-                                       "proposal_id": proposal.get("id"), "is_hard": False})
+                    block = normalize({
+                        **slot,
+                        "title": proposal.get("task_title"),
+                        "kind": SUGGESTED,
+                        "proposal_id": proposal.get("id"),
+                        "task_priority": proposal.get("task_priority"),
+                        "task_deadline": proposal.get("task_deadline"),
+                        "is_hard": False,
+                    })
                     if block:
                         blocks.append(block)
             apply(blocks)

@@ -48,9 +48,9 @@ Trong hệ thống này ([services/nlu.py](services/nlu.py), [services/normalize
 
 ---
 
-## Phần 2: Kỹ thuật Xử lý trong Tính năng Xếp lịch cùng AI (`Scheduling with AI`) `[PIC: Khôi & Lâm]`
+## Phần 2: Kỹ thuật Xử lý trong Tính năng Xếp lịch cùng AI (`Scheduling with AI`: `Algo 1` - `Algo 6`) `[PIC: Khôi & Lâm]`
 
-### 2.1. Giới hạn vai trò AI, Few-Shot Prompting và Structured Output `[PIC: Khôi]`
+### 2.1. Giới hạn vai trò AI, Few-Shot Prompting và Structured Output (`Feature 1 - Algo 1`) `[PIC: Khôi]`
 
 * **Bản chất LLM:** Mô hình ngôn ngữ lớn (`Meta-Llama-3.1-8B-Instruct-AWQ-INT4` chạy trên `vLLM`) là mô hình dự đoán token tiếp theo. Nó rất mạnh ở khả năng hiểu ngữ nghĩa linh hoạt nhiều cách diễn đạt nhưng có nhược điểm cố hữu là tính toán số học/lịch dương không chính xác và có thể **ảo giác (hallucination)**, tức tự bịa ra dữ liệu nghe hợp lý nhưng sai sự thật.
 * **Cách hệ thống kiểm soát ([services/nlu.py](services/nlu.py#L42-L125)):**
@@ -58,7 +58,7 @@ Trong hệ thống này ([services/nlu.py](services/nlu.py), [services/normalize
   2. **Few-Shot Prompting + `temperature = 0.0`:** Gắn kèm các cặp câu hỏi - JSON mẫu trong `FEW_SHOT` để định hướng phân biệt giữa xếp lịch (`schedule_task`), hỏi lịch (`query_schedule`), đổi lịch (`reschedule`), xóa (`delete_event`) và câu xã giao (`unknown`), cùng `temperature = 0.0` nghĩa là yêu cầu LLM luôn ưu tiên chọn từ hoặc token có xác suất cao nhất thay vì lấy mẫu ngẫu nhiên (temp cao hơn là tăng tính sáng tạo/đa dạng).
   3. **Structured Output, Retry & Deferred Abandonment:** Yêu cầu `response_format = {"type": "json_object"}` và kiểm tra bằng `Pydantic` (`NluResult`). Nếu JSON vỡ cấu trúc hoặc lệch kiểu dữ liệu, hệ thống từ chối kết quả và tự động thử lại tối đa 1 lần trước khi rơi về bộ quy tắc dự phòng (`rule_based_understand`, có tập động từ hoạt động phổ biến `_COMMON_ACTIVITY_VERB_RE` loại trừ xã giao/câu hỏi). Tại tầng điều phối [`routers/assistant.py`](routers/assistant.py), các đề xuất cũ chỉ chuyển sang `ABANDONED` sau khi NLU xác nhận yêu cầu xếp lịch mới (hoặc hủy/reset), giúp tránh hủy nhầm thẻ đề xuất khi người dùng gõ câu điều chỉnh ngắn hoặc bị nhận nhầm sang `query_schedule`/`unknown`.
 
-### 2.2. Chốt chặn Chống Ảo giác bằng Đối chiếu Chữ gốc (Literal-Text Guards) `[PIC: Khôi]`
+### 2.2. Chốt chặn Chống Ảo giác bằng Đối chiếu Chữ gốc (`Literal-Text Guards` - `Feature 1 - Algo 1`) `[PIC: Khôi]`
 
 * AI không được phép điền bừa những trường người dùng chưa nói. Trong [`_finalize`](services/nlu.py#L709-L829) cùng các bộ parser phụ trợ trong [`services/nlu.py`](services/nlu.py):
   * **Thời lượng (`duration_minutes`):** Hỗ trợ cả cụm tự nhiên tiếng Anh/Việt qua `_extract_casual_duration` ([services/nlu.py#L205-L305](services/nlu.py#L205-L305), ví dụ `"one and a half hr"`, `"half an hour"`, `"hai tiếng rưỡi"`, `"nửa tiếng"`). Chỉ nhận khi nằm trong `15..720` phút và câu gốc thực sự chứa cụm chỉ thời lượng; nếu người dùng không nêu thời lượng, hệ thống đặt lại thành `None` để hỏi làm rõ.
@@ -66,7 +66,7 @@ Trong hệ thống này ([services/nlu.py](services/nlu.py), [services/normalize
   * **Tiêu đề, Mức ưu tiên & Buổi trong ngày:** `_title_grounded_in_prompt` ([services/nlu.py#L699-L706](services/nlu.py#L699-L706)) loại bỏ tiêu đề do LLM tự bịa không có token nào trong prompt; `_PRIORITY_CUE_WORDS_FOLDED` xóa `priority` nếu thiếu từ khóa ưu tiên/gấp; `_prompt_supports_tod` cùng `_NEGATION_FOLDED` ([services/nlu.py#L686-L696, L794-L821](services/nlu.py#L686-L696)) loại bỏ `preferred_time_of_day` / `avoid_time_of_day` không có căn cứ chữ gốc.
   * **Ràng buộc giờ một phía (`parse_clock_constraint`):** Bên cạnh khoảng hai phía (`"9am - 11am"`), bộ parser ([services/nlu.py#L367-L394](services/nlu.py#L367-L394)) còn quy đổi được `"after 3pm"` / `"sau 3h"`, `"before 5pm"`, `"at 4pm"`.
 
-### 2.3. Quy đổi Ngày Tương đối Tất định & Chặn Cận trên Hạn chót `[PIC: Lâm]` *(phối hợp `_DATE_HINT_RE` & `_finalize` của `[PIC: Khôi]`)*
+### 2.3. Quy đổi Ngày Tương đối Tất định & Chặn Cận trên Hạn chót (`Feature 1 - Algo 1`) `[PIC: Lâm]` *(phối hợp `_DATE_HINT_RE` & `_finalize` của `[PIC: Khôi]`)*
 
 * Hàm [`resolve_date_hint`](services/temporal.py#L37-L209) biến các chuỗi tự nhiên tiếng Việt và tiếng Anh (*"hôm nay"*, *"ngày mai"*, *"thứ sáu"*, *"tuần sau"*, *"Friday"*, *"2nd of Jan"*, *"3rd of Jan"*, kể cả lỗi gõ số thứ tự như *"2rd of Jan"*, *"2026-12-18"*) thành khoảng ngày `[start, end]` cố định dựa duy nhất vào đồng hồ `reference_now` theo múi giờ `+07:00`.
 * Nếu câu vừa có phạm vi tìm lịch (`date_hint = "tuần này"`) vừa có hạn chót (`deadline_hint = "thứ sáu"`), hệ thống áp dụng phép chặn cận trên `window_end = min(window_end, deadline)` để thuật toán tìm slot không bao giờ gợi ý khung giờ trễ hạn.
@@ -77,7 +77,7 @@ Trong hệ thống này ([services/nlu.py](services/nlu.py), [services/normalize
   * Trường hợp câu hoàn toàn không nhắc tới ngày (`hint is None`): theo `resolve_date_hint` ([services/temporal.py#L53-L56](services/temporal.py#L53-L56)) là **không hỏi lại**, mà đặt `assumed = True` với cửa sổ mặc định `7` ngày tới (`[today, today + 6 days]`) để hệ thống gợi ý luôn khung giờ trống sớm nhất trong 7 ngày tới, không phải tốn lượt hỏi lại ngày cụ thể, cứ đưa ra khung rảnh sớm nhất, nếu user không thích thì user tự reschedule và thêm ngày cụ thể vào.
 
 
-### 2.4. Thuật toán Tìm Khung giờ Trống Sort-and-Sweep ($O(N \log N)$) `[PIC: Lâm]`
+### 2.4. Thuật toán Tìm Khung giờ Trống Sort-and-Sweep ($O(N \log N)$) & Kiểm tra Xung đột (`Feature 1 - Algo 2`) `[PIC: Lâm]`
 
 * Thay vì kiểm tra từng ô thời gian (lãng phí khi khoảng tìm kiếm dài nhiều tuần), hàm [`find_free_slots`](services/search_engine.py#L1711-L1785) dùng kỹ thuật quét đoạn (Sort-and-Sweep / Merge Intervals):
   1. Thu thập mọi sự kiện chiếm thời gian (tức bỏ qua deadline vì deadline là thời điểm, không phải khoảng thời gian), mở rộng hai đầu thêm khoảng nghỉ đệm `min_break_minutes`, và sinh các đoạn giờ ngủ hằng đêm (`_build_sleep_intervals`).
@@ -115,33 +115,27 @@ TRỤC GIỜ : 08:00   08:45  09:00  09:30  09:45  10:00  10:15  10:45  11:00   
 ```
 
 
-### 2.5. Chấm điểm Slot, Bộ nhớ Từ chối, Chia nhỏ Việc dài (thành nhiều khối), Chỉnh sửa Đề xuất có nhiều khối và Hàng đợi FIFO `[PIC: Lâm]`
+### 2.5. Chấm điểm (`Algo 3`), Chia khối (`Algo 4`), Commit (`Algo 5`), Hàng đợi Ưu tiên (`Algo 6`) & Hàng đợi FIFO `[PIC: Lâm]`
 
-* **Chọn khung giờ tối ưu theo thang 35 điểm & Khung giờ rộng ([services/proposals.py](services/proposals.py#L77-L235)):** Hàm `_pick_slot` trượt bước `15` phút trong các khoảng trống khả dụng và dùng trực tiếp hàm `score_candidate_35` (kết hợp `_score` và `_compute_daily_busy_minutes`) để chấm đồng thời 4 yếu tố: 
-   - tuân thủ buổi mong muốn (`preferred_time_of_day`) / né toàn khoảng với buổi cần tránh (`avoid_time_of_day`)
-   - cân bằng tải ngày (`S1_balance`)
-   - khoảng đệm trước `deadline` (không để sát deadline, `S2_margin`)
-   - chống phân mảnh khoảng trống (`S4_packing`, ưu tiên đặt sát mép đầu/cuối của `gap` thay vì băm vụn giữa khoảng) <br>
-kèm hệ số suy giảm nhẹ theo số ngày trễ (`-0.5 * day_offset`) để tránh dồn việc ngày nhẹ sang cuối tuần. Khi người dùng chỉ định khung giờ cụ thể (kể cả khoảng rộng như *"từ 2pm đến 5pm trong 1 tiếng"*), `_pick_slot` tìm khối phù hợp nằm gọn trong `[want_start, want_end]` thay vì ép độ dài phải bằng đúng cả khoảng.
+* **Chọn khung giờ tối ưu theo thang 35 điểm (`Algo 3`) & Khung giờ rộng ([services/proposals.py](services/proposals.py)):** Hàm `_pick_slot` trượt bước `15` phút trong các khoảng trống khả dụng và dùng trực tiếp `score_candidate_35` chấm đồng thời 4 yếu tố: tuân thủ buổi mong muốn (`preferred_time_of_day`) / né buổi cần tránh (`avoid_time_of_day`), cân bằng tải ngày (`S1_balance`), khoảng đệm trước `deadline` (`S2_margin`), và chống phân mảnh khoảng trống (`S4_packing`, ưu tiên đặt sát mép đầu/cuối `gap`), kèm suy giảm `-0.5 * day_offset`. Khi nêu cửa sổ rộng (như *"từ 2pm đến 5pm trong 1 tiếng"*), `_pick_slot` tìm khối lọt trong `[want_start, want_end]`.
 
-* **Bộ nhớ Từ chối (`excluded_slots`):** Khi người dùng bấm `Reschedule` để nhờ AI tìm giờ khác, hệ thống truy ngược chuỗi `parent_id` của đề xuất để thu thập mọi khung giờ đã từng gợi ý trước đó và cắt bỏ ra khỏi các khoảng trống, tránh đề xuất lặp lại đúng giờ người dùng vừa từ chối. Khi người dùng đổi ý và nêu rõ giờ cụ thể bằng ngôn ngữ tự nhiên (`requested_start` và `requested_end`), hàm `_filter_ancestor_excluded` bỏ lọc các khung giờ tiền nhiệm trùng với khoảng giờ tường minh đó để người dùng có thể lấy lại khung giờ cũ.
+* **Bộ nhớ Từ chối (`excluded_slots`):** Khi bấm `Reschedule`, hệ thống truy ngược `parent_id` cắt bỏ các khung giờ vừa từ chối ra khỏi khoảng trống. Nếu người dùng nêu rõ giờ cụ thể (`requested_start`/`requested_end`), `_filter_ancestor_excluded` bỏ lọc các slot trùng khoảng giờ tường minh đó.
 
-* **Chia nhỏ Việc dài (`split_task`), Ghi đè 1 khối (`unsplit_proposal`) & Fallback khi vượt ngưỡng tập trung:** Nếu thời lượng vượt quá giới hạn làm việc liên tục (`max_block_minutes`, mặc định `180` phút) hoặc không có một khoảng trống đơn lẻ đủ dài, hàm đệ quy `split_task` chia công việc thành nhiều khối (mỗi khối tối thiểu `30` phút, tối đa `6` mảnh), chừa khoảng nghỉ `min_break_minutes` giữa các khối và lưu phần phụ vào `extra_slots_json`. Ngay cả khi AI bận (`fallback_mode = True`), nếu `duration > max_block_minutes`, hệ thống vẫn chạy `split_task` tất định để trả về thẻ `Proposal` chia khối thay vì bắt người dùng chọn tay toàn bộ (còn khi `duration <= max_block_minutes`, `ManualFallbackModal` gom các slot trống theo chip ngày, tối đa 5 slot/ngày, kèm nút `Pick Time Manually`). Đối với những hoạt động ngoại lệ cần liền mạch (như đi concert hay teambuilding), người dùng có thể bấm nút `"Keep as 1 continuous block"` trên thẻ `ProposalCard` gọi `POST /api/v1/proposals/{id}/unsplit`: hệ thống vẫn giữ nguyên `max_block_minutes` cho các lần sau và chỉ tìm 1 khoảng trống liên tục (`<= 720` phút, tránh lịch học và giờ ngủ) cho riêng đề xuất hiện tại (hoặc trả `409` nếu không đủ chỗ).
+* **Chia nhỏ Việc dài (`Algo 4` `split_task`), Ghi đè 1 khối (`unsplit_proposal`) & Tái sử dụng `Algo 3`/`Algo 4` ở Fallback:** Nếu thời lượng vượt `max_block_minutes` (mặc định `180` phút) hoặc không có khoảng liền mạch đủ dài, `split_task` chia nhỏ (tối thiểu `30` phút/khối, tối đa `6` mảnh, chừa `min_break_minutes`) và lưu vào `extra_slots_json`. Ngay cả khi AI bận (`fallback_mode = True`), hệ thống vẫn chạy `Algo 2`: nếu `duration > max_block_minutes`, chạy `Algo 4` trả thẻ `Proposal` chia khối; ngược lại (`duration <= max_block_minutes`), chạy `Algo 3` (`score_candidate_35`) chấm điểm và gắn `reason_tags` (giới hạn `20` slot) để `ManualFallbackModal` hiển thị danh sách có nhãn lý do kèm `Pick Time Manually`. Với ngoại lệ cần liền mạch, nút `"Keep as 1 continuous block"` (`POST /api/v1/proposals/{id}/unsplit`) tìm 1 khối liên tục (`<= 720` phút) cho riêng đề xuất hiện tại mà không đổi `max_block_minutes`.
 
-* **Chỉnh sửa Đề xuất có nhiều khối (`slots`):** Với thẻ đề xuất bị chia nhỏ nhiều khối (`extra_slots`), cửa sổ chỉnh sửa `Edit Proposal` hiển thị danh sách tick chọn (`All slots`, `Slot 1`, `Slot 2`, ...) để giữ nguyên các khối không được tick chọn (khóa kèm đệm nghỉ `min_break_minutes`) và chỉ xếp lại phần được chọn thông qua `target_slot_indices` trên cả `POST /api/v1/assistant/understand` lẫn `POST /api/v1/proposals/{id}/request-slot`.
-**Lưu ý:**
-   * Chỉ khi đúng 1 slot được chọn thì mới hiện bộ chọn ngày/giờ đóng (`DatePickerModal`, `Time30mPickerModal`) khóa ngày quá khứ và làm mờ các mốc giờ kết thúc nhỏ hơn hoặc bằng giờ bắt đầu; `Date`, `Start Time`, `End Time` được mở khóa và tự điền đúng ngày, giờ bắt đầu, giờ kết thúc của slot đang chọn. Khi sửa ngày/giờ cụ thể, FE gọi `POST /api/v1/proposals/{id}/request-slot` để kiểm tra xung đột lịch và giờ ngủ rồi sinh thẻ `Proposal` mới kèm lý do (`rationale`).
-   * Khi tick từ 2 slot trở lên (`len(selected) > 1`, ví dụ `All slots` hoặc `Slot 2 + Slot 3`): một bộ 3 ô `Date / Start / End` đơn lẻ không thể biểu diễn đồng thời nhiều khung giờ tách rời nhau. Hệ thống **khóa mờ (disable)** 3 ô này, trả `_time_changed()` về `False` để tránh bấm nhầm gửi một khung giờ đè lên nhiều block, và hiện hướng dẫn rõ ngay bên dưới danh sách tick: người dùng có thể sửa `Title` (`Save Changes` qua `PATCH`) hoặc bấm `Describe Time in Chat (Ask AI)` để AI dời toàn bộ các slot đã chọn.
-   * Khi bỏ tick hết (`len(selected) == 0`): khóa cả 3 ô ngày giờ lẫn nút `Describe Time in Chat (Ask AI)`, chỉ giữ lại khả năng sửa tiêu đề hoặc nhắc chọn ít nhất 1 slot.
+* **Chỉnh sửa Đề xuất có nhiều khối (`slots`):** Giao diện `Edit Proposal` cho tick từng block (`target_slot_indices`), giữ nguyên block không tick kèm `min_break_minutes`. Chỉ khi đúng `1` slot được chọn mới mở chỉnh `Date / Start Time / End Time` (`request-slot` + khóa ngày quá khứ + **chặn `HTTP 422` trên `PATCH /proposals/{id}` nếu vượt `task.deadline`**); khi chọn `>= 2` slot hoặc `0` slot thì khóa 3 ô thời gian để tránh ghi đè sai lên nhiều khối tách rời.
 
-* **Hàng đợi FIFO `InferenceBroker` ([services/inference_queue.py](services/inference_queue.py)):** Dùng hàng đợi vé `deque` kết hợp biến điều kiện `threading.Condition` để bảo đảm mỗi thời điểm chỉ có 1 yêu cầu suy luận chạy tới mô hình cục bộ, tránh quá tải GPU/VRAM; nếu đợi hàng quá `1.0s` sẽ ngắt ngay để không treo trải nghiệm người dùng.
+* **Hàng đợi FIFO `InferenceBroker` ([services/inference_queue.py](services/inference_queue.py)):** Dùng hàng đợi vé `deque` + `threading.Condition` bảo đảm mỗi thời điểm chỉ 1 yêu cầu gọi mô hình cục bộ; quá `1.0s` chờ hàng sẽ ngắt kịp thời để chuyển sang Fallback.
 
-* **Human-in-the-Loop (`Proposal` -> `Event`):** Đề xuất nháp chỉ lưu vào bảng `proposals` (`PROPOSED`). Chỉ khi người dùng bấm `Confirm`, hệ thống mới chạy kiểm tra trùng lịch cứng lần cuối (`check_hard_conflict`) rồi mới đổi trạng thái sang `CONFIRMED` và ghi vào bảng `events`. Các `Task` trung gian sinh từ luồng chat được gắn `is_queued = False` để không làm lẫn dữ liệu vào `Priority Tasks Queue` (`is_queued = True`, `status = PENDING`).
-* **Sự kiện Lặp Thủ công & Xử lý Xung đột Theo ngày (`RECURRENCE_CONFLICTS`):** Khi tạo sự kiện từ nút `+` với `recurrence_rule` (`daily`, `weekdays`, `weekends`, `weekly`, `monthly`, `yearly`) và `recurrence_end_date` (tối đa 1 năm), BE kiểm tra trùng lịch toàn chuỗi trước khi ghi DB; nếu phát hiện ngày trùng, trả `409` kèm danh sách ngày và trạng thái khóa cứng (`can_override`) để FE hiển thị bảng xử lý từng ngày (`Skip` / `Override` / khóa cứng cho `CLASS`/`EXAM`). Tương tự, `UserPreference.study_program_locked` khóa chương trình học (`CLC`/`DAI_TRA`) sau lần chỉnh sửa đầu tiên để tránh thao tác đổi nhầm liên tục.
+* **Human-in-the-Loop Commit (`Algo 5`):** Đề xuất nháp chỉ ở bảng `proposals` (`PROPOSED`). Khi bấm `Confirm`, `lock_user_calendar` + `check_hard_conflict` kiểm tra trùng lần cuối rồi mới chuyển sang `CONFIRMED`, tạo `Event (AI_CREATED)` và `Reminder` (`event_id` làm khóa chính, `CHECK offset_minutes BETWEEN 0 AND 10080`). Chat drafts luôn gắn `Task.is_queued = False`.
+
+* **Hàng đợi Ưu tiên Backlog & Weekly Draft Preview (`Algo 6`, `routers/tasks.py`):** Backlog chỉ chứa `Task(is_queued = True, status = PENDING)`, không dùng AI suy đoán priority (người dùng chọn `High`/`Medium`/`Low`, tùy chọn `deadline` với `PATCH /tasks/{id}` hỗ trợ sửa/xóa độc lập). `sort_queue` sắp theo `(priority ASC, deadline IS NULL ASC, deadline ASC, created_at ASC, id ASC)` và xếp tuần tự vào Weekly Calendar Draft Preview (`SuggestedProposalActionModal`: `Move Draft` / `Add to Calendar` / `Remove`; thoát Preview bấm `Close` hoặc Back `<-` gọi `POST /api/v1/proposals/abandon-pending`).
+
+* **Sự kiện Lặp Thủ công & Khóa Chương trình học:** `POST /events` hỗ trợ `recurrence_rule` (tối đa 1 năm) và trả `409 RECURRENCE_CONFLICTS` chi tiết từng ngày (`can_override = False` nếu đụng `CLASS`/`EXAM`). `UserPreference.study_program_locked` khóa `CLC`/`DAI_TRA` sau lần đổi đầu tiên.
 
 ---
 
-## Phần 3: Kỹ thuật Xử lý trong Tính năng Tìm kiếm Thông tin (`Information Searching` - `[Nhánh 1: Personal Schedule Query]`) `[PIC: Khôi]`
+## Phần 3: Kỹ thuật Xử lý trong Tính năng Tìm kiếm Thông tin (`Information Searching`: `Feature 2 - Algo 2` - `[Nhánh 1: Personal Schedule Query]`) `[PIC: Khôi]`
 
 ### 3.1. Tìm kiếm Lai (Hybrid SQL + Vector Search) và Tư duy Không dùng LLM (`[Nhánh 1]`)
 
@@ -168,9 +162,9 @@ kèm hệ số suy giảm nhẹ theo số ngày trễ (`-0.5 * day_offset`) đ�
 
 ---
 
-## Phần 4: Chuyên sâu về RAG - `[Nhánh 2: Academic Affairs Q&A]` và Sổ tay Chẩn đoán `[PIC: Khôi]`
+## Phần 4: Chuyên sâu về RAG - `[Nhánh 2: Academic Affairs Q&A]` (`Feature 2 - Algo 1, 3, 4, 5`) và Sổ tay Chẩn đoán `[PIC: Khôi]`
 
-### 4.1. Bản chất của RAG ("Bài thi mở sách" - Lab 6 CSC10014) & Đầu vào thực tế (`[Nhánh 2]`)
+### 4.1. Bản chất của RAG ("Bài thi mở sách" - Lab 6 CSC10014) & Đầu vào thực tế (`[Nhánh 2]`, `Algo 1`) `[PIC: Khôi]`
 
 Theo tài liệu thực hành *Lab 6 - Adding AI to the Assistant, Safely* của giảng viên TS. Lê Thanh Tùng:
 * Hỏi trực tiếp LLM giống như bắt sinh viên **thi đóng sách**: AI trả lời từ trí nhớ huấn luyện tổng quát nên không hề biết quy chế riêng của khoa/trường và có xu hướng **bịa thông tin mạch lạc** (hallucination).
@@ -184,7 +178,7 @@ Theo tài liệu thực hành *Lab 6 - Adding AI to the Assistant, Safely* của
   * **Nhóm 2 -> Kho văn bản `owner_0.idx` (`load_into_backend_kb.py`):** Toàn bộ **197 trang** Markdown được giữ nguyên phạm vi và đưa qua phân đoạn cấu trúc + đánh chỉ mục BM25/Dense vào `owner_0.idx` để trả lời câu hỏi quy chế, tuyển sinh, học phần, học phí.
 * **Biên giới bài toán (*Moderate Vocabulary Mismatch*):** Cài đặt hiện tại được thiết kế để giải quyết các câu hỏi học vụ có **độ lệch từ vựng vừa phải**: (1) lệch hình thức tiếng Việt (không dấu, teencode, mã môn tách khoảng trắng, viết tắt học vụ `dkhp`, `ctdt`, `clc`, `kltn`, `drl`...), (2) diễn đạt đồng nghĩa phổ thông hoặc song ngữ Anh-Việt nằm trong năng lực biểu diễn của `intfloat/multilingual-e5-small`, và (3) tra cứu thực thể chuẩn hóa trên `kb_*`.
 
-### 4.2. Phân rã Bài toán & Lý do Chọn Kỹ thuật cho `[Nhánh 2: Academic Affairs Q&A]`
+### 4.2. Phân rã Bài toán & Lý do Chọn Kỹ thuật cho `[Nhánh 2: Academic Affairs Q&A]` (`Algo 1`, `Algo 3`, `Algo 4`)
 
 #### 1) Vì sao nâng cấp từ cắt cứng `400` ký tự sang `Structure-aware Chunking + Contextual Header`?
 * **Vấn đề khi dùng Fixed-size chunking thuần túy:** Với tài liệu dài tới `508,078` ký tự có cấu trúc phân cấp `Chương -> Điều -> Khoản`, việc đếm ký tự mù quáng tạo ra lỗi kinh điển *"300 ký tự cuối Chương 1 dính với 180 ký tự đầu Chương 2"*, làm nhiễu vector lẫn điểm BM25 và khiến LLM ghép nhầm điều kiện giữa hai chương.
@@ -209,22 +203,16 @@ Theo tài liệu thực hành *Lab 6 - Adding AI to the Assistant, Safely* của
     2. Đưa tối đa 15 cặp này qua mô hình **`cross-encoder/mmarco-mMiniLMv2-L12-H384-v1`** (chạy CPU, chuẩn hóa logit qua hàm sigmoid về `(0, 1)`). Nhờ cơ chế full self-attention đọc chéo trực tiếp từng từ giữa câu hỏi và đoạn văn bản trong tập giới hạn $\le 15$ cặp, Cross-Encoder nâng độ chính xác xếp hạng vượt trội so với RRF mà vẫn kiểm soát được chi phí $O(K \cdot L^2)$ ($K \le 15$).
     3. Nếu máy chưa cài `sentence-transformers`, hệ thống tự động hạ cấp an toàn về thứ tự xen kẽ tất định giữa các nguồn (không dùng RRF cơ học).
 
-### 4.3. Thực thi Pipeline & Sổ tay Chẩn đoán 2 Bước (`[Nhánh 2: Academic Affairs Q&A]`)
+### 4.3. Sổ tay Chẩn đoán 2 Bước cho Pipeline `[Nhánh 2: Academic Affairs Q&A]` (`Algo 3 -> Algo 4 -> Algo 5`)
 
-1. **Tóm tắt luồng chạy hiện hành ([`services/search_engine.py`](services/search_engine.py)):**
-   * Chốt chặn đầu vào: `is_scheduling_command` (chuyển sang `AI Assistant`) và `_is_personal_schedule_query` (nhắc chuyển sang `My Schedule`, 0 LLM).
-   * Chuẩn hóa & mở rộng từ viết tắt (`_expand_kb_abbreviations`, ghép mã môn `_SPLIT_COURSE_CODE_RE`). Bỏ dịch `EN->VN` nếu `is_academic_e5_active` bật.
-   * Quét 3 luồng: `_retrieve_structured_kb_hits` (7/8 bảng `kb_*`), `rag.retrieve_bm25` (`BM25_MIN_SCORE = 0.5`), `rag.retrieve_dense` (`ACADEMIC_DENSE_MIN_SCORE = 0.72` cho E5 hoặc `MIN_SCORE = 0.22` cho fallback hash).
-   * Lọc tra cứu thực thể trực tiếp (`_is_direct_entity_lookup`, `direct_entity_hits >= 0.90`) + hợp nhất qua `_rank_academic_candidates` -> chọn tối đa `top_k` `citations`. Nếu rỗng -> dừng ngay trước LLM.
-   * `_pack_rag_context` đóng gói tối đa `MAX_RAG_CONTEXT_CHARS = 2400` ký tự -> `broker` FIFO 1-slot -> `Llama 3.1` (`temperature = 0.1`, `connect <= 3.0s`, timeout mặc định `8.0s`). Kiểm tra `_is_academic_rag_refusal` (kèm chốt trả thẳng `kb_*` nếu từ chối nhầm) và `fallback_mode = True` khi `vLLM` lỗi/quá hạn.
+*(Đặc tả từng bước của `Algo 3` -> `Algo 4` -> `Algo 5` trong `ask_academic_knowledge_base` và `services/rag.py` xem tại [feature_information_searching.md](feature_information_searching.md) Mục `3.5`; phần dưới đây tập trung vào quy trình chẩn đoán lỗi khi chất lượng trả lời chưa đạt.)*
 
-2. **Sổ tay Chẩn đoán 2 Bước khi RAG Trả lời Dở:**
-   * **Bước 1 - Kiểm tra Tầng Truy xuất (thử với `top_k = 2`):**
-     * **Nếu Top-2 lệch hoàn toàn chủ đề:** Kiểm tra trường `embed_model` trong `owner_0.idx` có khớp với mô hình runtime của `is_academic_e5_active` không (tránh trường hợp DB nạp bằng `feature-hash-512` nhưng server truy vấn bằng `intfloat/multilingual-e5-small` hoặc ngược lại -> phải chạy `load_into_backend_kb.py --rebuild`). Kiểm tra log `RAG_LOW_SCORE` trong `logs/ai_errors.jsonl`.
-     * **Nếu Top-2 có từ khóa nhưng sai quy chế/sai chương:** Kiểm tra trường `doc_title`, `current_section`, `section_path` và phần `[<doc_title> > <current_section>]` ở đầu `text` xem tài liệu nguồn Markdown gốc có phân cấp heading chuẩn không, hoặc có văn bản mới hơn sửa đổi văn bản cũ cần hợp nhất/loại bỏ trước khi `--rebuild` không.
-   * **Bước 2 - Kiểm tra Tầng Đẩy Ngữ cảnh vào LLM:**
-     * Kiểm tra `_pack_rag_context` xem 2400 ký tự đầu có bị chiếm hết bởi đoạn đứng rank 1 hoặc bảng `kb_*` làm cắt mất đoạn chứa đáp án ở rank 2 không.
-     * Mở `logs/ai_calls.jsonl` (hoặc `GET /api/v1/debug/logs` với `ENABLE_DEBUG_API=1`) để xem `academic_rag` đạt `OK` hay `FALLBACK`, và xem `logs/ai_errors.jsonl` nếu xảy ra `TIMEOUT` (`> 8.0s`) hay `INFRA_CRASH`.
+1. **Bước 1 - Kiểm tra Tầng Truy xuất (`Algo 3` & `Algo 4`, thử với `top_k = 2`):**
+   * **Nếu Top-2 lệch hoàn toàn chủ đề:** Kiểm tra trường `embed_model` trong `owner_0.idx` có khớp với mô hình runtime của `is_academic_e5_active` không (tránh trường hợp DB nạp bằng `feature-hash-512` nhưng server truy vấn bằng `intfloat/multilingual-e5-small` hoặc ngược lại -> chạy `load_into_backend_kb.py --rebuild`). Kiểm tra log `RAG_LOW_SCORE` trong `logs/ai_errors.jsonl`.
+   * **Nếu Top-2 có từ khóa nhưng sai quy chế/sai chương:** Kiểm tra trường `doc_title`, `current_section`, `section_path` và phần `[<doc_title> > <current_section>]` ở đầu `text` xem tài liệu nguồn Markdown gốc có phân cấp heading chuẩn không, hoặc có văn bản mới hơn sửa đổi văn bản cũ cần hợp nhất/loại bỏ trước khi `--rebuild` không.
+2. **Bước 2 - Kiểm tra Tầng Đẩy Ngữ cảnh vào LLM (`Algo 5`):**
+   * Kiểm tra `_pack_rag_context` xem 2400 ký tự đầu có bị chiếm hết bởi đoạn đứng rank 1 hoặc bảng `kb_*` làm cắt mất đoạn chứa đáp án ở rank 2 không.
+   * Mở `logs/ai_calls.jsonl` (hoặc `GET /api/v1/debug/logs` với `ENABLE_DEBUG_API=1`) để xem `academic_rag` đạt `OK` hay `FALLBACK`, và xem `logs/ai_errors.jsonl` nếu xảy ra `TIMEOUT` (`> 8.0s`) hay `INFRA_CRASH`.
 
 ### 4.4. Kiến trúc Kho Vector Cục bộ (`VectorIndex`), So sánh Vector DB & Bộ Câu hỏi Phản biện `[Nhánh 2]`
 
@@ -244,9 +232,10 @@ Theo tài liệu thực hành *Lab 6 - Adding AI to the Assistant, Safely* của
     "vec": [0.0441, -0.0, ...]
   }
   ```
-* **Cơ chế đọc và ghi thực tế:**
+* **Cơ chế đọc, ghi & tự phục hồi lúc khởi động:**
   * **Ghi offline (`replace_structured_sources_batch`):** Khóa luồng (`threading.Lock`) + khóa tệp liên tiến trình (`.idx.lock` qua `fcntl`/`msvcrt`), thay thế toàn bộ chunk của các `source` cần cập nhật, tính vector hàng loạt (`embed_academic_batch`), ghi `.tmp` kèm `flush` + `os.fsync`, hoán đổi nguyên tử bằng `os.replace` và xóa cache RAM tương ứng.
-  * **Đọc online (`VectorIndex` + `_INDEX_CACHE`):** Kiểm tra `os.stat(path).st_mtime_ns` và kích thước tệp; nếu không đổi so với bản đã nạp trong `_INDEX_CACHE` thì tái sử dụng trực tiếp danh sách chunk cùng `BM25Index` đã dựng sẵn trên RAM (không phải `json.loads` lặp lại 26+ MB mỗi request).
+  * **Đọc online (`VectorIndex` + `_INDEX_CACHE`):** Kiểm tra `os.stat(path).st_mtime_ns` và kích thước tệp; nếu không đổi so với bản đã nạp trong `_INDEX_CACHE` thì tái sử dụng trực tiếp danh sách chunk cùng `BM25Index` đã dựng sẵn trên RAM (không phải `json.loads` lặp lại ~35.94 MB mỗi request).
+  * **Tự phục hồi lúc khởi động (`main.py::_bootstrap_academic_kb_if_empty`):** Nếu `owner_0.idx` bị thiếu, chứa nguồn `.md` cũ chưa có URL công khai, hoặc bị hỏng JSON / còn sót định dạng mã hóa cũ khiến `VectorIndex` đọc về `len(existing_idx) == 0`, BE tự động gọi `load_into_backend_kb.py --rebuild` để dựng lại chỉ mục sạch từ `database/UniInfo`.
 
 #### 2) Đối chiếu: Kho Vector Cục bộ (`VectorIndex`) vs. Vector DB chuyên biệt (Qdrant, Milvus, ChromaDB, FAISS)
 
@@ -269,6 +258,35 @@ Theo tài liệu thực hành *Lab 6 - Adding AI to the Assistant, Safely* của
    * **Đáp:** Điểm BM25 chạy trên miền không bị chặn `[0, +inf)` còn Cosine E5 nằm trong `[-1, 1]` (thực tế `[0.72, 0.90]`), nên tổ hợp tuyến tính dễ lệch theo từng câu hỏi. RRF lại chỉ cộng thứ hạng một cách cơ học mà không đọc nội dung câu hỏi hay đoạn văn. Do đó hệ thống chốt lấy **Union tối đa Top-5 từ mỗi nguồn (`<= 15` cặp duy nhất)** rồi đưa qua **Multilingual Cross-Encoder (`cross-encoder/mmarco-mMiniLMv2-L12-H384-v1`)** để chấm tương tác ngữ nghĩa trực tiếp giữa câu hỏi và từng đoạn trước khi chọn `top_k`.
 5. **Hỏi: "Vì sao phải định nghĩa biên giới *Moderate Vocabulary Mismatch* thay vì tuyên bố trả lời mọi câu hỏi?"**
    * **Đáp:** Với giới hạn ngữ cảnh `2400` ký tự trên `Llama 3.1 8B INT4` và kho chỉ mục `197` trang công khai, hệ thống bảo đảm độ chính xác cao và 0% bịa đặt cho các câu hỏi học vụ khớp cấu trúc hoặc lệch từ vựng vừa phải (thiếu dấu, viết tắt chuẩn hóa, đồng nghĩa phổ thông, Anh-Việt), và chủ động từ chối/dừng sớm trước LLM đối với câu hỏi nằm ngoài ngữ liệu hoặc yêu cầu suy luận tổng hợp nhiều văn bản vượt khung ngữ cảnh.
+
+### 4.5. Bảng Cấu hình LLM Xuyên suốt 2 Tính năng, Tiêu chí Thiết kế `FEW_SHOT` & Suy dẫn Ngân sách Token (`max_model_len = 2048`) `[PIC: Khôi & Lâm]`
+
+Toàn bộ các tham số cấu hình quanh LLM trong cả Feature 1 lẫn Feature 2 `[Nhánh 2: Academic Affairs Q&A]` đều bắt nguồn từ ràng buộc phần cứng tại [`docker-compose.yml`](../Database/assistant_deploy/docker-compose.yml):
+* **Mô hình & lượng tử hóa:** `hugging-quants/Meta-Llama-3.1-8B-Instruct-AWQ-INT4` (nén 4-bit AWQ, đặt `--gpu-memory-utilization 0.8` để chạy ổn định trên GPU đơn host).
+* **Trần cửa sổ ngữ cảnh cứng (`--max-model-len 2048`):** Tổng `input_tokens + output_tokens <= 2048` tokens cho mỗi lượt suy luận. Theo bộ tách từ BPE của Llama 3, tiếng Anh tiêu tốn khoảng `4` ký tự/token, còn tiếng Việt có dấu tiêu tốn khoảng `2.0 - 2.5` ký tự/token.
+
+#### 1) Vị trí lưu Prompt & Tiêu chí Thiết kế 9 cặp `FEW_SHOT`
+* **Feature 1 (`Algo 1` NLU):** `SYSTEM_PROMPT` (`948` ký tự, nối thêm mốc giờ hiện tại `+07:00`) và `FEW_SHOT` (**9 cặp ví dụ = `18` messages**, `1,879` ký tự) đặt tại [`services/nlu.py`](services/nlu.py). Do nhóm phát triển thiết kế theo nguyên lý *In-Context Few-Shot Learning* và phủ ranh giới quyết định (*Decision-Boundary Coverage*) dựa trên **5 tiêu chí**:
+  1. **Phủ các lớp `intent` dễ nhầm lẫn:** `schedule_task` (cặp 1, 2, 3, 6), `delete_event` (cặp 4), `query_schedule` (cặp 5), `unknown` (cặp 7, 8, 9); riêng `reschedule` đã được neo bởi `reschedule_proposal_id` từ nút bấm nên không tốn thêm cặp mẫu.
+  2. **Phân tách cặp trường ngữ nghĩa sát nhau:** Buổi ưu tiên `preferred_time_of_day` vs. buổi tránh `avoid_time_of_day` (cặp 2 vs. cặp 1); cửa sổ tìm kiếm `date_hint` vs. hạn chót cứng `deadline_hint` (cặp 3).
+  3. **Kỷ luật trả `null` khi thiếu dữ kiện:** Cặp 6 (`"xếp lịch học bài"`) bắt buộc giữ `duration_minutes = null` để kích hoạt hỏi làm rõ thay vì tự đoán `60` phút.
+  4. **Mẫu âm tính chống nhiễu (`unknown`):** Phủ cả tán gẫu tiếng Việt (cặp 7), xã giao tiếng Anh (cặp 8) và tác vụ ngoài hệ thống (cặp 9).
+  5. **Khóa JSON rút gọn:** Đủ 8 khóa cố định, không xuống dòng hay văn xuôi giải thích để tiết kiệm token.
+* **Feature 2 `[Nhánh 2: Academic Affairs Q&A]` (`Algo 5` RAG):** `ACADEMIC_RAG_SYSTEM_PROMPT` (`1,284` ký tự) đặt tại [`services/search_engine.py`](services/search_engine.py), **chủ đích chạy Zero-Shot** (chỉ định luật khóa chặt) nhằm nhường tối đa ngân sách token cho trích đoạn tài liệu. Riêng nhánh phụ dịch từ khóa `EN->VN` (chỉ chạy khi thiếu E5) đặt prompt ngắn tại [`services/search_engine.py`](services/search_engine.py).
+
+#### 2) Bảng Tổng hợp Cấu hình & Suy dẫn Giá trị Hợp lý
+
+| Điểm gọi AI | Module | `temperature` | `max_tokens` | Timeout mặc định | Giới hạn Input & Ngữ cảnh |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **Feature 1 (`Algo 1` NLU)** | [`services/nlu.py`](services/nlu.py), [`services/privacy.py`](services/privacy.py) | `0.0` (+ `json_object`) | `200` | `3.0s` + chờ FIFO `1.0s` (`retry <= 1`) | `MAX_PROMPT_CHARS = 500` ký tự |
+| **Feature 2 `[Nhánh 2]` (`Algo 5` RAG)** | [`services/search_engine.py`](services/search_engine.py), [`services/rag.py`](services/rag.py) | `0.1` | `300` | `8.0s` (`connect <= 3.0s`) + FIFO `1.0s` | `MAX_RAG_CONTEXT_CHARS = 2400` ký tự (`top_k = 3`, `900`/`500`) |
+| **Feature 2 `[Nhánh 2]` (Dịch `EN->VN` dự phòng)** | [`services/search_engine.py`](services/search_engine.py) | `0.0` | `64` | `min(academic_timeout, 4.0s)` | Cụm 5 - 15 từ khóa tiếng Việt |
+
+* **Suy dẫn cho Feature 1 (`MAX_PROMPT_CHARS = 500`, `max_tokens = 200`, `timeout = 3.0s`):**
+  * Ngân sách đầu vào tối đa gồm `SYSTEM_PROMPT` (`~250` tokens) + 9 cặp `FEW_SHOT` (`~680` tokens) + câu người dùng tối đa `500` ký tự tiếng Việt (`~250` tokens) + thẻ chat (`~70` tokens) $\approx 1,250$ tokens. Một JSON `NluResult` 8 khóa thực tế chỉ tốn `60 - 90` tokens nên `max_tokens = 200` đủ an toàn gấp đôi mà tổng tải $1,250 + 200 = 1,450 < 2,048$ tokens (luôn dư ~`600` tokens dự phòng).
+* **Suy dẫn cho Feature 2 `[Nhánh 2]` (`MAX_RAG_CONTEXT_CHARS = 2400`, `SECTION_MAX_CHARS = 900`, `SUBCHUNK_CHARS = 500`, `max_tokens = 300`, `timeout = 8.0s`):**
+  * Lấy trần `2048` trừ đi `ACADEMIC_RAG_SYSTEM_PROMPT` (`~300` tokens), `max_tokens = 300`, câu hỏi (`~150 - 200` tokens) và thẻ chat (`~50` tokens), quỹ còn lại cho ngữ cảnh học vụ là $2048 - (300 + 300 + 200 + 50) = 1,198$ tokens. Với tiếng Việt có dấu (`~2.0 - 2.2` ký tự/token), `~1,150` tokens tương ứng **`2,400` ký tự (`MAX_RAG_CONTEXT_CHARS`)**.
+  * Với `top_k = 3`, ngân sách bình quân mỗi trích đoạn là $2400 / 3 = 800$ ký tự; do đó chọn `SECTION_MAX_CHARS = 900` và `SUBCHUNK_CHARS = 500` (gối đầu `80` ký tự) để cả 3 trích đoạn lọt vừa khung `2400` ký tự mà không cắt cụt đoạn hạng 2 hoặc 3. Câu trả lời văn xuôi tiếng Việt dài hơn JSON nên cần `max_tokens = 300` và `timeout = 8.0s` (vẫn nằm dưới ngưỡng `20s` phía FE).
 
 ---
 
@@ -307,3 +325,6 @@ Theo tài liệu thực hành *Lab 6 - Adding AI to the Assistant, Safely* của
 7. **Cross-Encoder Reranking (`cross-encoder/mmarco-mMiniLMv2-L12-H384-v1` trong `_rank_academic_candidates`):** Rodrigo Nogueira và Kyunghyun Cho, *Passage Re-ranking with BERT*, arXiv:1901.04085 (2019).
 8. **JSON Web Token (JWT):**
    * M. Jones, J. Bradley, N. Sakimura, *JSON Web Token (JWT)*, IETF RFC 7519 (2015).
+9. **In-Context Few-Shot Learning (áp dụng cho `FEW_SHOT` trong `services/nlu.py`):** T. Brown et al., *Language Models are Few-Shot Learners*, NeurIPS 2020 (arXiv:2005.14165).
+10. **vLLM & PagedAttention (triển khai phục vụ `Llama 3.1` với `--max-model-len 2048`):** W. Kwon et al., *Efficient Memory Management for Large Language Model Serving with PagedAttention*, SOSP 2023 (arXiv:2309.06180).
+11. **AWQ 4-bit Quantization (`Meta-Llama-3.1-8B-Instruct-AWQ-INT4`):** J. Lin et al., *AWQ: Activation-aware Weight Quantization for LLM Compression and Acceleration*, MLSys 2024 (arXiv:2306.00978).

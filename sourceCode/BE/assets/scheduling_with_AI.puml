@@ -1,21 +1,23 @@
 @startuml scheduling_with_AI
 left to right direction
 actor Student
-rectangle "UI (Kivy)" as UI
-rectangle "Backend API\n+ Auth guard (JWT)" as API
-rectangle "Scheduling Orchestrator\n(FIFO queue + timeout 3s\n+ PendingClarification 10m TTL)" as ORC
-rectangle "AI Processing (NLU)\nschema + literal-text guard\n+ deadline_hint + clock range" as AI
+rectangle "UI (Kivy)\nChat / Weekly Draft Preview\n& Manual Slot Picker" as UI
+rectangle "Backend API\n+ Auth guard (JWT)\n+ Tasks Queue Router (Algo 6)" as API
+rectangle "Scheduling Orchestrator\n(FIFO queue <= 1.0s wait + 3.0s timeout\n+ PendingClarification 10m TTL)" as ORC
+rectangle "Algo 1: AI NLU & Guardrails\nLlama 3.1 schema + literal-text guard\n+ deadline_hint + clock range + Temporal" as AI
 rectangle "AI Model Service\n(Llama 3.1 via vLLM)" as LLM
-rectangle "Scheduling Engine\nfree slots (<200ms)\n+ slot scorer + task splitting" as ENG
-rectangle "Fallback Handler\nrule-based NLU + 15m-aligned free slots" as FB
-database "MySQL\nevents, tasks, proposals,\npending_clarifications,\npreferences, ai_error_logs" as DB
+rectangle "Algo 2: Conflict Check & Free-Slot Search\nSort-and-Sweep (<200ms) + hard-conflict check" as ENG
+rectangle "Algo 3 & Algo 4: Scoring & Split\nAlgo 3: score_candidate_35 (35-pt scale)\nAlgo 4: split_task (> max_block_minutes)" as SEL
+rectangle "Fallback Handler\nrule_based_understand\n(reuses Algo 2, Algo 4, Algo 3 reason_tags)" as FB
+rectangle "Algo 6: Priority Tasks Queue\nis_queued=True + optional deadline (EDF)\n-> Weekly Calendar Draft Preview" as PQ
+database "MySQL\nevents, tasks, proposals,\npending_clarifications,\npreferences, ai_error_logs,\nreminders (PK=event_id)" as DB
 
-Student --> UI : 1. prompt / reset / Confirm / Reject / Reschedule
+Student --> UI : 1. prompt / reset / Confirm / Reject / Reschedule / Keep 1 Block
 UI --> API : 2. HTTP request
 API --> ORC : 3. scheduling request (or POST /reset)
 ORC --> DB : 4. load events, preferences,\nPendingClarification, excluded_slots (rejection memory)
 ORC --> AI : 5. sanitized text + context
-AI --> LLM : 6. few-shot prompt
+AI --> LLM : 6. few-shot prompt (temp=0.0)
 LLM --> AI : 7. raw JSON output
 AI --> ORC : 8. validated NluResult
 
@@ -23,24 +25,32 @@ AI --> ORC : 8. validated NluResult
 ORC ..> API : [8a: query_schedule intent]\nredirect_target = search_home
 
 ' Branch 8b: Missing required info -> ask user to clarify
-ORC ..> API : [8b: missing title/duration or vague date]\nsave PendingClarification + needs_clarification = true
+ORC ..> API : [8b: missing title/duration or vague date]\nsave PendingClarification (10m) + needs_clarification = true
 
-' Branch 8c: Complete info -> deterministic slot search, save draft proposal, return card
+' Branch 8c: Complete info -> Algo 2 -> Algo 4 / Algo 3 -> draft proposal
 ORC --> ENG : [8c: valid intent]\nwindow <= deadline, clock range,\nevents, preferences, excluded_slots
-ENG --> ORC : 9. top-scored slot / split blocks
-ORC --> DB : 10. save draft Task (PENDING)\n+ Proposal (PROPOSED) (mark parent RESCHEDULED only on success)
-ORC --> API : 11. proposal card (with proposal_id & rationale)
+ENG --> SEL : 9. conflict check OK + free gaps\n(or clashing events list if fixed time)
+SEL --> ORC : 10. Algo 3 top slot or Algo 4 split blocks\n(UNSPLIT bypasses Algo 4 on user override)
+ORC --> DB : 11. save draft Task (PENDING, is_queued=False)\n+ Proposal (PROPOSED) (mark parent RESCHEDULED)
+ORC --> API : 12. proposal card (proposal_id, rationale,\ntask_priority, task_deadline)
 
-' Branch 8d: AI timeout / crash / invalid JSON -> deterministic fallback
+' Branch 8d: AI timeout / crash / invalid JSON -> deterministic fallback reusing Algo 2, 4, 3
 ORC ..> FB : [8d: error / timeout / invalid JSON]\nlog AiErrorLog
-FB ..> ENG : 9d. find 15m-aligned free slots
-FB ..> API : 10d. fallback_mode = true + available_slots (scheduling intents only)
+FB ..> ENG : 9d. Algo 2 free-slot search (15m grid)
+FB ..> SEL : 10d-split. if duration > max_block -> Algo 4 split_task\nelse Algo 3 35-pt ranking + reason_tags
+FB ..> API : 11d. fallback_mode = true (ranked slots + tags or split Proposal)
 
-API --> UI : 12. display proposal card /\nclarification / redirect / manual picker
+API --> UI : 13. display proposal card / clarification /\nredirect / ranked manual picker
 
-' Follow-up user action on displayed Proposal Card
-API --> DB : [13: on Confirm]\ncheck_hard_conflict -> CONFIRMED + create Event (AI_CREATED) + Reminder
+' Branch Algo 6: Priority Tasks Queue batch flow
+API --> PQ : [PQ: POST /tasks & /tasks/schedule]\nno AI priority infer; EDF deadline sort
+PQ --> ENG : find free slots & buffers sequentially
+PQ --> API : Draft Proposals -> Weekly Calendar Preview\n(Move Draft / Add to Calendar / Remove /\nPOST /proposals/abandon-pending on Close)
 
-' Session / Thread reset
-API ..> DB : [on /reset]\ndelete PendingClarification + mark waiting proposals ABANDONED
+' Follow-up user action on displayed Proposal Card -> Algo 5
+API --> DB : [14: on Confirm -> Algo 5]\nlock_user_calendar + check_hard_conflict\n-> CONFIRMED + Event (AI_CREATED) + Reminder (PK=event_id)
+
+' Session / Thread reset & Draft deadline guard
+API ..> DB : [on /reset or /proposals/abandon-pending]\ndelete PendingClarification + mark PROPOSED -> ABANDONED
+API ..> DB : [on PATCH /proposals/{id}]\nenforce end_time <= task.deadline (HTTP 422)
 @enduml

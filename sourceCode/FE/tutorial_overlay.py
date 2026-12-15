@@ -10,6 +10,7 @@ CHỨC NĂNG:
   với nền backdrop trong suốt và cache sẵn để chuyển qua lại mượt mà, đồng bộ 100% giao diện thật.
 """
 
+import time
 from kivy.clock import Clock
 from kivy.core.window import Window
 from kivy.graphics import Color, Line, RoundedRectangle
@@ -47,6 +48,9 @@ class SpotlightTutorialOverlay(FloatLayout):
         self._extra_box = None
         self._current_targets = None
         self._extra_targets = []
+        self._bound_targets = []
+        self._last_nav_at = 0.0
+        self._reapply_trigger = Clock.create_trigger(lambda _dt: self._apply_spotlight_current(), 0)
         self._steps = self._build_steps()
 
         # Vẽ viền đỏ trên canvas.before của overlay để nằm dưới thẻ giải thích (card) nhưng vẫn nổi trên màn hình/modal nền
@@ -170,6 +174,7 @@ class SpotlightTutorialOverlay(FloatLayout):
     def _on_window_resize(self, *_args):
         if self.parent is not None:
             Clock.schedule_once(lambda _dt: self._apply_spotlight_current(), 0.05)
+            Clock.schedule_once(lambda _dt: self._apply_spotlight_current(), 0.25)
 
     def _build_steps(self):
         """10-step visual walkthrough in English: Sidebar -> Calendar (Month, Week) -> Search -> Chat -> History -> Real Modals."""
@@ -254,7 +259,13 @@ class SpotlightTutorialOverlay(FloatLayout):
         app = MDApp.get_running_app()
         if app and getattr(app, "root", None) and app.root.has_screen(name):
             app.root.current = name
-            return app.root.get_screen(name)
+            scr = app.root.get_screen(name)
+            try:
+                app.root.do_layout()
+                scr.do_layout()
+            except Exception:
+                pass
+            return scr
         return None
 
     def _prep_sidebar(self):
@@ -402,6 +413,10 @@ class SpotlightTutorialOverlay(FloatLayout):
         self._show_step(self.current_index)
 
     def next_step(self):
+        now = time.monotonic()
+        if now - self._last_nav_at < 0.3:
+            return
+        self._last_nav_at = now
         if self.current_index < len(self._steps) - 1:
             self.current_index += 1
             self._show_step(self.current_index)
@@ -409,11 +424,37 @@ class SpotlightTutorialOverlay(FloatLayout):
             self.close_tutorial()
 
     def prev_step(self):
+        now = time.monotonic()
+        if now - self._last_nav_at < 0.3:
+            return
+        self._last_nav_at = now
         if self.current_index > 0:
             self.current_index -= 1
             self._show_step(self.current_index)
 
+    def _unbind_targets(self):
+        for w in self._bound_targets:
+            try:
+                w.unbind(pos=self._reapply_trigger, size=self._reapply_trigger)
+            except Exception:
+                pass
+        self._bound_targets = []
+
+    def _bind_targets(self, targets):
+        for group in targets:
+            if not group:
+                continue
+            items = group if isinstance(group, (list, tuple)) else [group]
+            for w in items:
+                if w is not None and w not in self._bound_targets:
+                    try:
+                        w.bind(pos=self._reapply_trigger, size=self._reapply_trigger)
+                        self._bound_targets.append(w)
+                    except Exception:
+                        pass
+
     def _show_step(self, idx):
+        self._unbind_targets()
         step = self._steps[idx]
         self.lbl_title.text = step["title"]
         self.lbl_desc.text = step["desc"]
@@ -423,7 +464,9 @@ class SpotlightTutorialOverlay(FloatLayout):
         self.btn_next.icon = "check" if idx == len(self._steps) - 1 else "chevron-right"
 
         self._current_targets = step["prepare"]()
-        Clock.schedule_once(lambda _dt: self._apply_spotlight_current(), 0.16)
+        self._bind_targets([self._current_targets, *self._extra_targets])
+        Clock.schedule_once(lambda _dt: self._apply_spotlight_current(), 0.05)
+        Clock.schedule_once(lambda _dt: self._apply_spotlight_current(), 0.20)
 
     def on_touch_down(self, touch):
         # Chặn mọi chạm xuyên xuống màn hình/modal bên dưới khi hướng dẫn đang mở
@@ -450,7 +493,38 @@ class SpotlightTutorialOverlay(FloatLayout):
         y2 = min(H, max(b[3] for b in boxes) + pad)
         return (x1, y1, max(0, x2 - x1), max(0, y2 - y1))
 
+    @staticmethod
+    def _layout_tree(widget):
+        if widget is None:
+            return
+        if hasattr(widget, "do_layout"):
+            try:
+                widget.do_layout()
+            except Exception:
+                pass
+        for child in getattr(widget, "children", ()):
+            SpotlightTutorialOverlay._layout_tree(child)
+
+    def _force_targets_layout(self):
+        app = MDApp.get_running_app()
+        root = getattr(app, "root", None)
+        if root is not None:
+            try:
+                root.do_layout()
+                curr_scr = getattr(root, "current_screen", None)
+                if curr_scr is not None:
+                    curr_scr.pos = root.pos
+                    curr_scr.size = root.size
+                    self._layout_tree(curr_scr)
+            except Exception:
+                pass
+        if self._active_modal is not None:
+            self._layout_tree(self._active_modal)
+        if self.sidebar is not None and self.sidebar.parent is not None:
+            self._layout_tree(self.sidebar)
+
     def _apply_spotlight_current(self):
+        self._force_targets_layout()
         W, H = Window.size
         box = self._union_window_box(self._current_targets, W, H)
         if box is None:
@@ -463,8 +537,10 @@ class SpotlightTutorialOverlay(FloatLayout):
         extra_box = self._union_window_box(self._extra_targets[0], W, H) if self._extra_targets else None
         self._extra_box = extra_box
         if extra_box is not None:
+            self._extra_color.a = 1
             self._extra_border.rounded_rectangle = [extra_box[0], extra_box[1], extra_box[2], extra_box[3], dp(8)]
         else:
+            self._extra_color.a = 0
             self._extra_border.rounded_rectangle = [0, 0, 0, 0, 0]
 
         self._position_card(hx, hy, hw, hh, W, H)
@@ -515,6 +591,7 @@ class SpotlightTutorialOverlay(FloatLayout):
         self.card.pos = (cx, cy)
 
     def close_tutorial(self):
+        self._unbind_targets()
         self._close_active_modal()
         self._restore_sidebar_bg()
         if self.parent is Window:

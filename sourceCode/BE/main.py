@@ -159,9 +159,11 @@ def _bootstrap_academic_kb_if_empty() -> None:
         idx_path = kb_dir / f"owner_{search_engine_svc.ACADEMIC_KB_OWNER_ID}.idx"
         needs_vec_upgrade = not idx_path.is_file()
         if not needs_vec_upgrade:
-            needs_vec_upgrade = rag_svc.VectorIndex(
-                search_engine_svc.ACADEMIC_KB_OWNER_ID, directory=kb_dir
-            ).has_sources_matching(lambda s: not s.startswith(("http://", "https://")) and s.endswith(".md"))
+            existing_idx = rag_svc.VectorIndex(search_engine_svc.ACADEMIC_KB_OWNER_ID, directory=kb_dir)
+            # also rebuild when an unreadable/legacy-encrypted or empty file reset to 0 items
+            needs_vec_upgrade = len(existing_idx) == 0 or existing_idx.has_sources_matching(
+                lambda s: not s.startswith(("http://", "https://")) and s.endswith(".md")
+            )
         if needs_vec_upgrade:
             vec_mod = _load_script("load_into_backend_kb")
             if vec_mod is not None:
@@ -172,6 +174,24 @@ def _bootstrap_academic_kb_if_empty() -> None:
                 )
     except Exception as exc:
         print(f"[ACADEMIC KB BOOTSTRAP] Vector index auto-seed skipped: {type(exc).__name__}: {exc}")
+
+
+def _startup_academic_kb_and_warmup() -> None:
+    """seed/rebuild academic KB if needed, then preload index and CPU models into RAM."""
+    _bootstrap_academic_kb_if_empty()
+    if os.getenv("PYTEST_CURRENT_TEST") or os.getenv("AUTO_WARMUP_ACADEMIC_MODELS", "1").strip().lower() in {"0", "false", "no"}:
+        return
+    try:
+        from services import rag as rag_svc
+        from services import search_engine as search_engine_svc
+
+        info = rag_svc.warmup_academic_models(
+            search_engine_svc.ACADEMIC_KB_OWNER_ID,
+            directory=search_engine_svc._get_academic_kb_dir(),
+        )
+        print(f"[ACADEMIC KB WARMUP] ready: {info}")
+    except Exception as exc:
+        print(f"[ACADEMIC KB WARMUP] skipped: {type(exc).__name__}: {exc}")
 
 
 @asynccontextmanager
@@ -188,7 +208,7 @@ async def lifespan(_: FastAPI):
         logging.getLogger(__name__).warning("Schema compatibility check skipped: %s", exc)
     if not os.getenv("PYTEST_CURRENT_TEST"):
         threading.Thread(
-            target=_bootstrap_academic_kb_if_empty,
+            target=_startup_academic_kb_and_warmup,
             name="academic-kb-bootstrap",
             daemon=True,
         ).start()
