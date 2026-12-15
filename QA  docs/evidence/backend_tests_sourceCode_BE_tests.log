@@ -1,11 +1,10 @@
-﻿........................................................................ [ 49%]
-........................................................................ [ 98%]
-..                                                                       [100%]
+﻿........................................................................ [ 47%]
+........................................................................ [ 94%]
+........                                                                 [100%]
 ============================== warnings summary ===============================
 .venv\Lib\site-packages\starlette\testclient.py:37
   C:\Users\LOQ\Downloads\HarryLearnCoding-86\University team\AI-assistant-project-team04\.venv\Lib\site-packages\starlette\testclient.py:37: DeprecationWarning: The anyio.abc.BlockingPortal alias is deprecated, use anyio.from_thread.BlockingPortal instead.
     _PortalFactoryType = typing.Callable[[], typing.ContextManager[anyio.abc.BlockingPortal]]
 
 -- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
-146 passed, 1 warning in 65.21s (0:01:05)
-
+152 passed, 1 warning in 125.20s (0:02:05)

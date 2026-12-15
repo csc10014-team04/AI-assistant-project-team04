@@ -153,7 +153,6 @@ def test_BE17_login_does_not_reveal_which_field_was_wrong(client, alice):
     ("/api/v1/ingestion/check-conflicts", "post", {"incoming_rows": []}),
     ("/api/v1/ingestion/commit", "post", {"import_batch_id": "b", "resolved_rows": []}),
     ("/api/v1/assistant/understand", "post", {"prompt": "xếp 2 tiếng"}),
-    ("/api/v1/assistant/index-file", "post", None),
     ("/api/v1/reminders/audit", "get", None),
     ("/api/v1/reminders/1", "put", {"offset_minutes": 5}),
 ])

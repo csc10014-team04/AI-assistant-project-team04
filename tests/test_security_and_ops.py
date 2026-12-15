@@ -121,6 +121,7 @@ def test_SO07_chat_history_is_encrypted_and_old_files_are_converted(tmp_path, mo
     sealed = store["user_1"]["sealed"]
     assert secure_store.unseal(sealed[:-6] + ("AAAAAA" if sealed[-6:] != "AAAAAA" else "BBBBBB")) is None
     (tmp_path / ".device_key").write_bytes(b"k" * 32)  # another device / lost key
+    monkeypatch.setattr(secure_store, "_KEY_CACHE", None)  # same size + same mtime tick would keep the old key
     assert secure_store.load_sessions(store, "user_1") == []
     assert store["user_1__unreadable"]["sealed"] == sealed  # kept, not overwritten
 

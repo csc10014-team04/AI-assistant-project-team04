@@ -31,6 +31,7 @@ for p in (BE_DIR,):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
+import main  # noqa: E402
 from database import get_db  # noqa: E402
 from main import app  # noqa: E402
 from models import Base  # noqa: E402
@@ -81,7 +82,11 @@ def db(engine):
 
 
 @pytest.fixture()
-def client(db):
+def client(db, monkeypatch):
+    # startup runs create_all + the schema guard on main.engine (the developer's MySQL on 3307): keep tests off it,
+    # and do not wait ~4 s per refused connection when Docker is stopped
+    monkeypatch.setattr(main, "engine", create_engine("sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False}))
+
     def _override():
         yield db
 

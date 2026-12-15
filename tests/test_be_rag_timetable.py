@@ -1,4 +1,4 @@
-"""RG-01..RG-05: confirmed timetable rows are indexed for retrieval (P1-4)."""
+"""RG-01, RG-05: timetable rows stay in the calendar database only; the row description stays readable."""
 from conftest import class_row
 from services import rag
 
@@ -10,29 +10,9 @@ def commit(client, acc, batch, rows, replace=False):
     return res
 
 
-def test_RG01_commit_indexes_the_timetable_and_retrieval_finds_the_class(client, alice):
-    commit(client, alice, "b1", [class_row(code="CSC10014", title="Computational Thinking", weekday="MON", room="B11.02")])
-    hits = rag.retrieve(alice.id, "Computational Thinking thứ 2 phòng nào", k=1)
-    assert hits and "Computational Thinking" in hits[0].text and "Thứ 2" in hits[0].text and "B11.02" in hits[0].text
-    assert hits[0].source == "timetable-b1"
-
-
-def test_RG02_second_import_keeps_the_first_unless_replacing(client, alice):
-    commit(client, alice, "b1", [class_row(code="MTH1", title="Calculus", weekday="TUE")])
-    commit(client, alice, "b2", [class_row(code="PHY1", title="Physics", weekday="WED")])
-    assert {h.source for h in rag.VectorIndex(alice.id).search("class", 10)} == {"timetable-b1", "timetable-b2"}
-    commit(client, alice, "b3", [class_row(code="CHM1", title="Chemistry", weekday="THU")], replace=True)
-    assert {h.source for h in rag.VectorIndex(alice.id).search("class", 10)} == {"timetable-b3"}
-
-
-def test_RG03_each_user_has_a_private_index(client, alice, bob):
-    commit(client, alice, "b1", [class_row(title="Secret Seminar")])
-    assert rag.retrieve(bob.id, "Secret Seminar", k=3) == []
-
-
-def test_RG04_indexing_failure_never_breaks_the_import(client, alice, monkeypatch):
-    monkeypatch.setattr(rag, "index_timetable_rows", lambda *a, **k: (_ for _ in ()).throw(OSError("disk full")))
-    assert commit(client, alice, "b1", [class_row()]).json()["created_count"] > 0
+def test_RG01_commit_no_longer_creates_a_personal_index(client, alice):
+    commit(client, alice, "b1", [class_row(title="Computational Thinking")])
+    assert rag.VectorIndex(alice.id).search("Computational Thinking", 10) == []
 
 
 def test_RG05_row_description_is_readable_vietnamese_with_dates():
